@@ -31,11 +31,12 @@ sample = "full"     # parent: orders look customers up in app_next
 
   [[tables.columns]]
   # The split into first/last is the transform's choice; joined back
-  # together, nothing may be lost or truncated.
+  # together, nothing may be lost or truncated. NULLIF on both parts: an empty
+  # string counts as missing, exactly like NULL (concat_ws skips NULL but not '').
   name = "full_name"
   type = "text"
   source = "s.full_name"
-  target = "concat_ws(' ', t.first_name, t.last_name)"
+  target = "concat_ws(' ', NULLIF(t.first_name, ''), NULLIF(t.last_name, ''))"
 
   [[tables.columns]]
   name = "email"

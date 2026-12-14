@@ -1,5 +1,11 @@
 # Three Postgres databases for Amigo: source (legacy data), staging (sample
 # runs) and target (shadow load + cutover). Host ports avoid a local 5432.
+#
+# A fixed project name and named volumes, so every resource Docker creates is
+# labelled com.docker.compose.project=amigo-migrate and can be found (and
+# cleaned up with scripts/clean_docker.sh) by that label alone.
+name: amigo-migrate
+
 x-postgres: &postgres
   image: postgres:17
   shm_size: 256mb
@@ -36,6 +42,7 @@ services:
       <<: *env
       AMIGO_CREATE_WRITER: "0"
     volumes:
+      - amigo_source_data:/var/lib/postgresql/data
       - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
       - ./seed/source/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./seed/source/02_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
@@ -47,6 +54,7 @@ services:
       <<: *env
       AMIGO_CREATE_WRITER: "1"
     volumes:
+      - amigo_staging_data:/var/lib/postgresql/data
       - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
       - ./seed/target/01_app.sql:/docker-entrypoint-initdb.d/01_app.sql:ro
       - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
@@ -60,8 +68,14 @@ services:
       <<: *env
       AMIGO_CREATE_WRITER: "1"
     volumes:
+      - amigo_target_data:/var/lib/postgresql/data
       - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
       - ./seed/target/01_app.sql:/docker-entrypoint-initdb.d/01_app.sql:ro
       - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
       - ./seed/target_indexes.sql:/amigo/target_indexes.sql:ro
       - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro
+
+volumes:
+  amigo_source_data:
+  amigo_staging_data:
+  amigo_target_data:

@@ -242,3 +242,29 @@ def test_fenced_mode_end_to_end_reaches_the_sample_run(tmp_path, target):
     assert run["state"] == "AWAITING_APPROVAL" and run["use_tools"] == 0
     assert all(r.tools is None for r in fake.requests)
     assert "orders.row_count" in fake.requests[1].messages[-1].content
+
+
+# ============================================================ actionable failure reasons
+
+
+def text_reply(text: str) -> Completion:
+    return Completion(text=text, finish_reason="stop")
+
+
+AS_TEXT = '{"name": "submit_transform", "arguments": {"table": "customers", "sql": "..."}}'
+
+
+def test_tool_calls_written_as_text_give_an_actionable_reason(tmp_path, target):
+    orch, store, _fake, run_id = orchestrate(tmp_path, [text_reply(AS_TEXT)] * 3, max_attempts=1)
+    run = orch.run(run_id)
+    assert run["state"] == "FAILED" and run["failure_reason"] == "tool_calls_as_text"
+    assert "supports_tools = false" in run["failure_detail"] and "local-ollama" in run["failure_detail"]
+    assert {e["payload"]["kind"] for e in store.events(run_id, "malformed_call")} == {"tool_call_as_text"}
+
+
+def test_mixed_malformed_calls_keep_the_generic_reason(tmp_path, target):
+    bad_json = Completion(text="", tool_calls=[ToolCall("x", "read_schema", "{bad")], finish_reason="tool_calls")
+    orch, _store, _fake, run_id = orchestrate(tmp_path, [text_reply(AS_TEXT), bad_json, text_reply("I think...")],
+                                              max_attempts=1)
+    run = orch.run(run_id)
+    assert run["failure_reason"] == "attempts_exhausted"

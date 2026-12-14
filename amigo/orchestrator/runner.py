@@ -232,8 +232,21 @@ class Orchestrator:
         return self._go(ctx, "PLANNING") if state != "PLANNING" else "PLANNING"
 
     def _fail(self, ctx: "_Ctx", reason: str, detail: str) -> None:
+        reason, detail = self._actionable(ctx, reason, detail)
         self.store.update_run(ctx.run_id, failure_reason=reason, failure_detail=detail)
         self._go(ctx, "FAILED", {"reason": reason, "detail": detail})
+
+    def _actionable(self, ctx: "_Ctx", reason: str, detail: str) -> tuple[str, str]:
+        """Name the likely fix when the failure has one clear cause."""
+        malformed = self.store.events(ctx.run_id, "malformed_call")
+        if malformed and all(e["payload"].get("kind") == "tool_call_as_text" for e in malformed):
+            endpoint = self.store.get_run(ctx.run_id)["endpoint"]
+            return "tool_calls_as_text", (
+                f"every malformed call in this run ({len(malformed)}) was a tool call written as plain text: "
+                f"the model behind endpoint {endpoint!r} does not emit OpenAI-format tool calls. "
+                f"Set supports_tools = false for {endpoint!r} in configs/models.toml (fenced-SQL mode), "
+                f"or run with --no-tools. (Originally: {reason}: {detail})")
+        return reason, detail
 
     def _go(self, ctx: "_Ctx", new: str, payload: dict | None = None) -> str:
         run = self.store.get_run(ctx.run_id)
