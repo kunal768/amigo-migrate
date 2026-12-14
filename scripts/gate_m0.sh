@@ -27,6 +27,42 @@ check() {
   fi
 }
 
+# denied <label> <dsn> <sql>: PASS only if Postgres refuses with "permission denied".
+# The read_only GUC is switched off in its own statement first, so the write
+# runs in a fresh read-write transaction and only the grants can stop it.
+denied() {
+  local label=$1 dsn=$2 sql=$3 out
+  out=$(psql "$dsn" -X -At -v ON_ERROR_STOP=1 \
+        -c "set default_transaction_read_only = off" -c "$sql" 2>&1)
+  if [[ $? -ne 0 && $out == *"permission denied"* ]]; then
+    out=${out#*ERROR:  }; printf "PASS  %-58s %s\n" "$label" "refused: ${out%%$'\n'*}"
+  else
+    printf "FAIL  %-58s %s\n" "$label" "NOT refused: $out"; fails=$((fails + 1))
+  fi
+}
+
+# reader_locked <db label> <reader dsn> <schema> <table>: SELECT-only, enforced by grants.
+reader_locked() {
+  local db=$1 dsn=$2 schema=$3 table=$4
+  check "$db: amigo_reader holds only SELECT on tables" "$dsn" \
+    "select count(*) = 0, coalesce(string_agg(distinct privilege_type, ','), 'only SELECT')
+     from information_schema.role_table_grants
+     where grantee = 'amigo_reader' and privilege_type <> 'SELECT'"
+  check "$db: amigo_reader is not superuser / createdb / createrole" "$dsn" \
+    "select not (rolsuper or rolcreatedb or rolcreaterole), 'plain login role'
+     from pg_roles where rolname = 'amigo_reader'"
+  denied "$db: INSERT refused (read_only turned off)" "$dsn" \
+    "insert into $schema.$table (id) values (-1)"
+  denied "$db: DELETE refused (read_only turned off)" "$dsn" \
+    "delete from $schema.$table"
+  denied "$db: CREATE TABLE refused in $schema" "$dsn" \
+    "create table $schema.amigo_probe (x int)"
+  denied "$db: CREATE TABLE refused in public" "$dsn" \
+    "create table public.amigo_probe (x int)"
+  denied "$db: CREATE TEMP TABLE refused" "$dsn" \
+    "create temp table amigo_probe (x int)"
+}
+
 S=$SOURCE_DSN
 echo; echo "== Source: size"
 check "customers ~100,000 (95k-105k)" "$S" \
@@ -62,8 +98,10 @@ check "one-word names" "$S" \
   "select count(*) > 0, count(*) from legacy.customers where full_name !~ ' '"
 check "three-word names" "$S" \
   "select count(*) > 0, count(*) from legacy.customers where array_length(string_to_array(full_name, ' '), 1) = 3"
-check "unicode names" "$S" \
-  "select count(*) > 0, count(*) from legacy.customers where octet_length(full_name) > char_length(full_name)"
+check "non-ASCII names are ~15% (12-18%)" "$S" \
+  "select avg((octet_length(full_name) > char_length(full_name))::int) between 0.12 and 0.18,
+          round(100 * avg((octet_length(full_name) > char_length(full_name))::int), 1) || '%'
+   from legacy.customers"
 check "300-character names" "$S" \
   "select count(*) > 0, count(*) from legacy.customers where char_length(full_name) = 300"
 check "300-character emails" "$S" \
@@ -95,10 +133,10 @@ check "hard-case orphans at start, middle, end (orders)" "$S" \
    where id in (8, 9, 520008, 520009, 1044996, 1044997)
      and not exists (select 1 from legacy.customers c where c.id = o.customer_id)"
 
-echo; echo "== Source: access"
-check "amigo_reader cannot write to the source" "$S" \
-  "select current_setting('default_transaction_read_only') = 'on',
-          'default_transaction_read_only=' || current_setting('default_transaction_read_only')"
+echo; echo "== Read-only access is enforced by grants"
+reader_locked source  "$SOURCE_DSN"       legacy customers
+reader_locked staging "$STAGING_READ_DSN" app    customers
+reader_locked target  "$TARGET_READ_DSN"  app    customers
 
 for side in staging target; do
   if [[ $side == staging ]]; then D=$STAGING_READ_DSN; else D=$TARGET_READ_DSN; fi
@@ -110,7 +148,10 @@ for side in staging target; do
        select enum_range(null::app.order_status)) e, pg_type t join pg_namespace n on n.oid = t.typnamespace
      where t.typname = 'order_status' and n.nspname = 'app'"
   check "orders -> customers foreign key present" "$D" \
-    "select count(*) = 1, string_agg(conname, ',') from pg_constraint where conname = 'orders_customer_id_fkey'"
+    "select count(*) = 1 and bool_and(convalidated), string_agg(conname || ' validated=' || convalidated, ',')
+     from pg_constraint where conname = 'orders_customer_id_fkey'"
+  check "secondary index orders_customer_id_idx present" "$D" \
+    "select count(*) = 1, string_agg(indexname, ',') from pg_indexes where schemaname = 'app' and indexname = 'orders_customer_id_idx'"
   check "schema app is owned by amigo_writer" "$D" \
     "select nspowner::regrole::text = 'amigo_writer', nspowner::regrole::text from pg_namespace where nspname = 'app'"
 done

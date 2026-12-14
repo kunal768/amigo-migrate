@@ -50,6 +50,7 @@ services:
       - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
       - ./seed/target/01_app.sql:/docker-entrypoint-initdb.d/01_app.sql:ro
       - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
+      - ./seed/target_indexes.sql:/amigo/target_indexes.sql:ro
       - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro
 
   target:
@@ -62,4 +63,5 @@ services:
       - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
       - ./seed/target/01_app.sql:/docker-entrypoint-initdb.d/01_app.sql:ro
       - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
+      - ./seed/target_indexes.sql:/amigo/target_indexes.sql:ro
       - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro

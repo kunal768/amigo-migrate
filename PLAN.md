@@ -54,6 +54,14 @@ If a run dies, `amigo resume <run_id>` reads the ledger, skips finished chunks, 
 
 **Why a shadow schema?** Chunks commit one at a time, so a half-finished run would otherwise leave the live `app` schema half migrated. Instead, every chunk goes into `app_next`. When all chunks pass and the whole-table checks pass, cutover renames the schemas in one transaction (`app` becomes `app_prev`, `app_next` becomes `app`). That swap is instant, and rollback is the same rename in reverse. The live schema is never in a partial state.
 
+**Constraints and indexes come after the load.** `app_next` is created with tables, primary keys and the enum only (`seed/target_schema.sql`). There is no foreign key and no secondary index during `LOADING`, which keeps chunk inserts fast and means a bad transform's rows land where the checker can see and name them, instead of failing with a Postgres error. During `FINAL_CHECK`, before approval, the engine:
+
+1. creates the secondary indexes (`seed/target_indexes.sql`);
+2. adds each foreign key with `ADD CONSTRAINT ... NOT VALID` (instant, guards new writes only);
+3. runs `VALIDATE CONSTRAINT`, which scans the existing rows (`seed/target_constraints.sql`).
+
+A validation failure is recorded in the report as a failed check (for example `fk_orders_customer_id`), exactly like a checker failure, and the run can't reach `AWAITING_APPROVAL`. The person approving the cutover is approving a schema that already has every constraint in place.
+
 ## Architecture
 
 ```mermaid
@@ -79,8 +87,8 @@ flowchart LR
 
 **Checker (`amigo/checker/`).** Takes a TOML config and connections, and returns a JSON report. It never imports from the agent, and the agent never imports from it. Two levels of checks:
 
-- Per chunk: row count, and a hash over the columns that should be copied unchanged (IDs, emails), computed in SQL as an ordered aggregate over the key range. Values are normalized inside the SQL expression before hashing: timestamps to UTC, numbers to a fixed scale, NULL and empty string handled the same way on both sides.
-- Whole table, before cutover: total row counts, and invariants from the config, written as pairs of SQL queries that must return equal results on source and target. Examples: `sum(amount)*100` over non-orphan source orders equals `sum(amount_cents)` on target; every `orders.customer_id` exists in `customers`; no NULLs in `email`.
+- Per chunk: row count, and a hash over the columns listed in the config, computed in SQL as an ordered aggregate over the key range. Each column is a pair of SQL expressions, one per side, plus a type. Columns copied unchanged (IDs, emails) use the same expression on both sides. Columns the transform reshapes use the expected mapping, written by a person in the config: for example `s.full_name` on the source against `concat_ws(' ', t.first_name, t.last_name)` on the target, or `trim(s.amount)::numeric` against `t.amount_cents / 100.0`. Values are normalized by type inside the SQL before hashing: timestamps to UTC, numbers to a fixed scale, NULL and empty string handled the same way on both sides.
+- Whole table, before cutover: total row counts, and invariants from the config, written as pairs of SQL queries that must return equal results on source and target. An invariant can also compare a target query against a fixed expected value. Examples: `sum(amount)*100` over non-orphan source orders equals `sum(amount_cents)` on target; every `orders.customer_id` exists in `customers`; the NULL-or-empty `email` count matches on both sides; no NULLs in `orders.amount_cents`; no NULLs in `customers.created_at`.
 - Quarantine, for tables that can reject rows (`orders` in the demo). The checker finds orphans on its own, with an anti-join on the source (`legacy.orders` with no matching `legacy.customers`). It never trusts the transform's idea of what an orphan is. It then verifies two things, per chunk and for the whole table:
   1. Source order count = loaded orders + rejected orders.
   2. The set of rejected keys exactly equals the set of orphan keys. Both sides compute a count and an ordered SQL hash of their keys over the key range, and the checker compares them. Only when they differ does it fetch the keys in that one chunk, to report which are missing from quarantine and which were quarantined wrongly. Counts alone can't catch a transform that quarantines the wrong rows while loading an orphan in their place, but the set comparison can.
@@ -95,7 +103,9 @@ The checker always compares against the real source database, never against land
 
 `PENDING → PLANNING → SAMPLE_RUN → SAMPLE_CHECK → (back to PLANNING on failure) → LOADING → FINAL_CHECK → AWAITING_APPROVAL → CUTOVER → DONE`, or `FAILED` / `REJECTED` / `ROLLED_BACK`.
 
-`LOADING` writes only to `app_next`, which nothing reads, so it doesn't need approval. Approval guards the cutover, the only step that changes what the live schema contains. Every state change, agent step and chunk result is written to SQLite as an event and streamed to the UI.
+`LOADING` writes only to `app_next`, which nothing reads, so it doesn't need approval. `FINAL_CHECK` builds secondary indexes, adds and validates foreign keys (see "Constraints and indexes come after the load"), and runs the checker's whole-table checks; any failure there fails the run. Approval guards the cutover, the only step that changes what the live schema contains. Every state change, agent step and chunk result is written to SQLite as an event and streamed to the UI.
+
+**Database roles.** Every read connection (agent, checker, API) logs in as `amigo_reader`, which holds `CONNECT`, schema `USAGE` and `SELECT` and nothing else, not even `TEMP`. Read-only access is enforced by the database's grants, not by naming or by a session setting. Writes to staging and target go through `amigo_writer`, which owns the `app*`, `amigo_landing` and `amigo_meta` schemas. The source has no write role at all.
 
 **Cutover (`amigo/cutover/`).** The only code allowed to rename schemas in the target. It requires an approval record (who approved and when), performs the rename in one transaction, and keeps `app_prev` for rollback. `amigo rollback <run_id>` swaps the schemas back.
 
@@ -146,7 +156,7 @@ Target (`app`):
 - `customers(id, first_name, last_name, email, phone, created_at timestamptz)`
 - `orders(id, customer_id, amount_cents bigint, status order_status, placed_at timestamptz)`, where `order_status` is an enum
 
-The seed generator uses `generate_series` in SQL so it runs in seconds. It creates about 100,000 customers and 1,000,000 orders, with gaps in the ID sequences (so chunks aren't all the same size), NULL emails and phones, one-word and three-word names, unicode names, 300-character strings, amounts with odd formats (`"12.5"`, `" 7.00 "`), and timestamps near daylight-saving changes.
+The seed generator uses `generate_series` in SQL so it runs in seconds. It creates about 100,000 customers and 1,000,000 orders, with gaps in the ID sequences (so chunks aren't all the same size), NULL emails and phones, one-word and three-word names, unicode names (about 15% of customers), 300-character strings, amounts with odd formats (`"12.5"`, `" 7.00 "`), and timestamps near daylight-saving changes.
 
 ### Orphan orders and quarantine
 
@@ -218,6 +228,7 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - The checker always reads the real source database, never landing tables.
 - Never weaken, skip or delete a checker or engine test to make a gate pass. If a test seems wrong, stop and explain why.
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
+- Every read connection uses `amigo_reader`, which has SELECT-only grants. Read-only access must be enforced by the database, never just by naming or a session setting.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.
 

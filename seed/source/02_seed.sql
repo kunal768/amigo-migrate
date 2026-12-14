@@ -74,16 +74,24 @@ SELECT
 FROM (
     SELECT
         g AS id,
-        pg_temp.pick(ARRAY['James','Mary','John','Patricia','Robert','Jennifer',
-            'Michael','Linda','David','Elizabeth','José','Zoë','Søren','Björk',
-            'Łukasz','François','Nguyễn','李','Øyvind','Siobhán','Ana','Mei',
-            'Oluwaseun','Анна','محمد','Chloé','Jürgen','Renée'], g, 1) AS fn,
-        pg_temp.pick(ARRAY['Ann','Lee','Marie','Van','de','María','Jean',
-            'Kumar','O.','Thi'], g, 2) AS mn,
-        pg_temp.pick(ARRAY['Smith','Johnson','Williams','Brown','Jones','García',
-            'Müller','Øster','Żółć','Nguyễn','王','O''Brien','Dubois',
-            'Kowalski','Иванов','Guðmundsdóttir','Smith-Jones','Rossi',
-            'Tanaka','Okafor'], g, 3) AS ln,
+        -- ~15% of rows draw first and last name from the non-ASCII pools.
+        CASE WHEN pg_temp.rnd(g, 7) < 0.15
+            THEN pg_temp.pick(ARRAY['José','Zoë','Søren','Björk','Łukasz',
+                'François','Nguyễn','李','Øyvind','Siobhán','Анна','محمد',
+                'Chloé','Jürgen','Renée'], g, 1)
+            ELSE pg_temp.pick(ARRAY['James','Mary','John','Patricia','Robert',
+                'Jennifer','Michael','Linda','David','Elizabeth','Ana','Mei',
+                'Oluwaseun','Priya','Omar','Grace'], g, 1)
+        END AS fn,
+        pg_temp.pick(ARRAY['Ann','Lee','Marie','Van','de','Jean','Kumar',
+            'O.','Thi','Ray'], g, 2) AS mn,
+        CASE WHEN pg_temp.rnd(g, 7) < 0.15
+            THEN pg_temp.pick(ARRAY['García','Müller','Øster','Żółć','Nguyễn',
+                '王','Иванов','Guðmundsdóttir','Dubois','Rossi'], g, 3)
+            ELSE pg_temp.pick(ARRAY['Smith','Johnson','Williams','Brown',
+                'Jones','O''Brien','Kowalski','Smith-Jones','Tanaka',
+                'Okafor'], g, 3)
+        END AS ln,
         pg_temp.rnd(g, 4) AS r_name,
         pg_temp.rnd(g, 5) AS r_email,
         pg_temp.rnd(g, 6) AS r_phone

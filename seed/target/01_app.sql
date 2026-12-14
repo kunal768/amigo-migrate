@@ -7,6 +7,7 @@ GRANT USAGE ON SCHEMA app TO amigo_reader;
 SET ROLE amigo_writer;
 SET search_path = app;
 \i /amigo/target_schema.sql
+\i /amigo/target_indexes.sql
 \i /amigo/target_constraints.sql
 RESET ROLE;
 RESET search_path;
