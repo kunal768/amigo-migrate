@@ -1,0 +1,40 @@
+# Model endpoints. Admin-owned. Keys are NEVER stored here: `api_key_env`
+# names an environment variable that is read at call time.
+#
+# locality: "internal" = runs inside your boundary (local model, or a gateway
+# you operate); "external" = a third-party service. Tables with columns tagged
+# `sensitive` in the checker config may only use internal endpoints.
+
+default_endpoint = "local-ollama"
+
+[budgets]                 # per run
+max_tokens = 400000
+max_cost_usd = 5.0
+max_wall_seconds = 1800
+context_fraction = 0.9    # share of the context window one prompt may use
+
+[endpoints.local-ollama]
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5-coder:7b"
+api_key_env = ""          # Ollama needs no key
+locality = "internal"
+context_window = 16384    # run Ollama with OLLAMA_CONTEXT_LENGTH=16384
+max_output_tokens = 4096
+timeout_seconds = 300
+supports_tools = true     # set after the M3 harness gate (tools vs fenced SQL)
+supports_strict_schema = false
+supports_prompt_caching = false
+max_malformed_calls_per_attempt = 3
+prices = { input = 0, cached_input = 0, output = 0 }
+
+# Example external endpoint through a gateway (uncomment and adjust):
+# [endpoints.gateway]
+# base_url = "https://litellm.example.internal/v1"
+# model = "your-model-name"
+# api_key_env = "AMIGO_GATEWAY_KEY"
+# locality = "external"
+# context_window = 200000
+# supports_tools = true
+# supports_strict_schema = true
+# supports_prompt_caching = true
+# prices = { input = 3.0, cached_input = 0.3, output = 15.0 }

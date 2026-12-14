@@ -1,0 +1,223 @@
+"""The agent loop against a scripted fake model: tool validation, malformed
+calls, fenced fallback, refusals, timeouts, budgets, events and the prompt prefix."""
+
+import json
+
+import pytest
+
+from amigo.agent.budget import Budget
+from amigo.agent.loop import Agent, parse_fenced
+from amigo.agent.tools import Malformed, Rejected, parse_call
+from amigo.models import Completion, ModelRefused, ModelTimeout, ToolCall
+from amigo.models.endpoints import Endpoint
+from amigo.models.fake import FakeModelClient
+
+TABLES = ["customers", "orders"]
+SQL = {t: f"INSERT INTO app_next.{t} SELECT * FROM amigo_landing.{t} WHERE id >= :lo AND id < :hi" for t in TABLES}
+
+
+def call(name: str, args, id_: str = "c") -> ToolCall:
+    return ToolCall(id_, name, args if isinstance(args, str) else json.dumps(args))
+
+
+def reply(*calls: ToolCall, text: str = "", tokens=(1000, 200), cached=None, latency=0.5) -> Completion:
+    return Completion(text=text, tool_calls=list(calls), input_tokens=tokens[0], output_tokens=tokens[1],
+                      cached_tokens=cached, latency_s=latency, finish_reason="tool_calls" if calls else "stop")
+
+
+def submit_all() -> Completion:
+    return reply(*(call("submit_transform", {"table": t, "sql": SQL[t]}, f"s{i}") for i, t in enumerate(TABLES)))
+
+
+def make(script, use_tools=True, clock=None, budget=None, **endpoint_kw):
+    ep = Endpoint(name="ep", base_url="http://x/v1", model="m", locality="internal",
+                  context_window=endpoint_kw.pop("context_window", 32000), **endpoint_kw)
+    fake = FakeModelClient(script)
+    events: list[tuple[str, dict]] = []
+    b = Budget(**({"max_tokens": 1_000_000, "max_cost_usd": 100.0, "max_wall_seconds": 3600,
+                   "context_limit_tokens": int(ep.context_window * 0.9) - ep.max_output_tokens,
+                   "max_output_tokens": ep.max_output_tokens} | (budget or {})),
+               **({"clock": clock} if clock else {}))
+    agent = Agent(fake, ep, TABLES, read_schema=lambda side: f"<schema {side}>",
+                  summarize=lambda n, tr, failed: f"Summary of attempt {n}: failed {failed}",
+                  budget=b, on_event=lambda t, p: events.append((t, p)), use_tools=use_tools)
+    agent.start("PREFIX: task + schemas")
+    return agent, fake, events
+
+
+# ============================================================ tool-call validation
+
+
+@pytest.mark.parametrize("args", [{"side": "../configs/demo.toml"}, {"side": "configs"}, {"side": "source", "path": "x"},
+                                  {}, {"side": 1}])
+def test_read_schema_accepts_only_source_or_target(args):
+    with pytest.raises(Malformed):
+        parse_call(call("read_schema", args), TABLES)
+
+
+@pytest.mark.parametrize("bad", [
+    call("read_file", {"path": "configs/demo.toml"}),
+    call("read_schema", "{not json"),
+    call("read_schema", "[1, 2]"),
+    call("submit_transform", {"table": "customers"}),
+    call("submit_transform", {"table": "secrets", "sql": SQL["customers"]}),
+    call("submit_transform", {"table": "customers", "sql": SQL["customers"], "extra": 1}),
+])
+def test_malformed_calls_are_rejected(bad):
+    with pytest.raises(Malformed):
+        parse_call(bad, TABLES)
+
+
+def test_transform_without_chunk_bounds_is_rejected_but_not_malformed():
+    with pytest.raises(Rejected, match=":lo"):
+        parse_call(call("submit_transform", {"table": "customers", "sql": "INSERT INTO app_next.customers SELECT 1"}),
+                   TABLES)
+
+
+def test_the_tools_cannot_reach_configs():
+    """Behavioral: whatever the model asks for, read_schema returns a schema or an error, never a file."""
+    agent, _, _ = make([reply(call("read_schema", {"side": "../../configs/demo.toml"}, "a"),
+                              call("read_schema", {"side": "source"}, "b")), submit_all()])
+    agent.attempt(1, "go")
+    tool_results = [m.content for m in agent.messages() if m.role == "tool"]
+    assert tool_results[0].startswith("Error: malformed call")
+    assert tool_results[1] == "<schema source>"
+    assert not any("[[tables" in r or "orphan_condition" in r for r in tool_results)
+
+
+# ============================================================ malformed calls per attempt
+
+
+def test_three_malformed_calls_fail_the_attempt_by_default():
+    agent, fake, events = make([reply(call("read_schema", "{bad")) for _ in range(3)])
+    result = agent.attempt(1, "go")
+    assert result.failure == "malformed" and result.malformed == 3 and len(fake.requests) == 3
+    assert sum(1 for t, _ in events if t == "malformed_call") == 3
+    errors = [m.content for m in agent.messages() if m.role == "tool"]
+    assert all(e.startswith("Error: malformed call") for e in errors)
+
+
+def test_malformed_limit_is_a_per_endpoint_setting():
+    agent, fake, _ = make([reply(call("read_schema", "{bad"))], max_malformed_calls_per_attempt=1)
+    assert agent.attempt(1, "go").failure == "malformed" and len(fake.requests) == 1
+
+
+def test_tool_calls_written_as_plain_text_count_as_malformed():
+    text = 'submit_transform({"table": "customers", "sql": "..."})'
+    agent, _, _ = make([reply(text=text), submit_all()])
+    result = agent.attempt(1, "go")
+    assert result.failure is None and result.malformed == 1
+    assert any("Do not write tool calls as plain text" in m.content for m in agent.messages() if m.role == "user")
+
+
+def test_rejected_submission_gets_an_error_and_can_be_fixed():
+    bad = call("submit_transform", {"table": "customers", "sql": "INSERT INTO app_next.customers SELECT 1"}, "x")
+    agent, _, _ = make([reply(bad), submit_all()])
+    result = agent.attempt(1, "go")
+    assert result.transforms == SQL and result.malformed == 0
+
+
+# ============================================================ fenced fallback
+
+
+FENCED_OK = "Here you go.\n```sql\n-- table: customers\n" + SQL["customers"] + "\n```\n```sql\n-- table: orders\n" + \
+            SQL["orders"] + "\n```"
+
+
+def test_fenced_mode_parses_one_block_per_table():
+    agent, fake, _ = make([reply(text=FENCED_OK)], use_tools=False)
+    result = agent.attempt(1, "go")
+    assert result.transforms == SQL
+    assert fake.requests[0].tools is None
+    assert "fenced code block" in fake.requests[0].messages[0].content
+
+
+@pytest.mark.parametrize("text, error", [
+    ("```sql\n-- table: customers\n" + SQL["customers"] + "\n```", "no block for table"),
+    (FENCED_OK + "\n```sql\n-- table: orders\n" + SQL["orders"] + "\n```", "more than one block"),
+    ("```sql\n" + SQL["customers"] + "\n```", "no `-- table"),
+    ("no code at all", "no block for table"),
+])
+def test_fenced_mode_rejects_bad_answers(text, error):
+    with pytest.raises(Malformed, match=error):
+        parse_fenced(text, TABLES)
+
+
+def test_fenced_mode_counts_bad_answers_against_the_attempt():
+    agent, _, _ = make([reply(text="no code"), reply(text="still none"), reply(text=FENCED_OK)], use_tools=False)
+    result = agent.attempt(1, "go")
+    assert result.transforms == SQL and result.malformed == 2
+
+
+# ============================================================ refusals and timeouts
+
+
+def test_refusal_and_timeout_fail_the_attempt():
+    agent, _, _ = make([ModelRefused("declined")])
+    assert agent.attempt(1, "go").failure == "refusal"
+    agent, _, _ = make([ModelTimeout("slow")])
+    assert agent.attempt(1, "go").failure == "timeout"
+
+
+# ============================================================ budgets
+
+
+def test_token_budget_stops_before_the_call():
+    agent, fake, _ = make([submit_all()], budget={"max_tokens": 100})
+    assert agent.attempt(1, "go").failure == "budget_tokens" and fake.requests == []
+
+
+def test_cost_budget():
+    agent, fake, _ = make([reply(text="no call", tokens=(600_000, 0)), submit_all()],
+                          budget={"max_cost_usd": 0.5}, prices={"input": 1.0})
+    result = agent.attempt(1, "go")
+    assert result.failure == "budget_cost" and len(fake.requests) == 1
+
+
+def test_wall_clock_budget():
+    ticks = iter(range(0, 10_000, 400))
+    agent, fake, _ = make([reply(text="no call"), reply(text="no call"), submit_all()], clock=lambda: next(ticks),
+                          budget={"max_wall_seconds": 1000})
+    assert agent.attempt(1, "go").failure == "budget_wall_clock" and len(fake.requests) < 3
+
+
+def test_context_budget():
+    agent, fake, _ = make([submit_all()], context_window=4200, max_output_tokens=4096)
+    assert agent.attempt(1, "go").failure == "budget_context" and fake.requests == []
+
+
+# ============================================================ events and context
+
+
+def test_every_model_call_records_latency_tokens_cost_and_cache_hit_rate():
+    agent, _, events = make([reply(call("read_schema", {"side": "target"}), cached=800, latency=1.25), submit_all()],
+                            prices={"input": 2.0, "cached_input": 0.5, "output": 10.0})
+    agent.attempt(1, "go")
+    calls = [p for t, p in events if t == "model_call"]
+    assert len(calls) == 2
+    assert calls[0]["latency_s"] == 1.25 and calls[0]["cache_hit_rate"] == 0.8
+    assert calls[0]["cost_usd"] == pytest.approx((200 * 2.0 + 800 * 0.5 + 200 * 10.0) / 1e6)
+    assert calls[1]["cache_hit_rate"] is None  # not reported by the endpoint: not guessed
+
+
+def test_prefix_is_byte_identical_across_attempts():
+    agent, fake, _ = make([submit_all(), submit_all(), submit_all()])
+    for n in (1, 2, 3):
+        agent.attempt(n, f"attempt {n} feedback")
+        agent.record_failure(["orders.row_count"])
+    prefixes = {json.dumps([m.__dict__ for m in r.messages[:2]], default=str) for r in fake.requests}
+    tools = {json.dumps([t.__dict__ for t in r.tools]) for r in fake.requests}
+    assert len(prefixes) == 1 and len(tools) == 1
+
+
+def test_older_attempts_are_summarized_when_the_context_would_overflow():
+    big = "x" * 30_000  # ~8.6k tokens of feedback per attempt
+    agent, fake, events = make([submit_all(), submit_all(), submit_all()], context_window=16384, max_output_tokens=1000)
+    for n in (1, 2, 3):
+        result = agent.attempt(n, f"{big} attempt {n}")
+        assert result.failure is None, result
+        agent.record_failure(["customers.content_hash"])
+    last = fake.requests[-1].messages
+    assert any(m.content.startswith("Summary of attempt 1") for m in last)
+    assert ("context_compacted", {"attempt": 1}) in events
+    assert last[:2] == fake.requests[0].messages[:2]  # the prefix is never summarized

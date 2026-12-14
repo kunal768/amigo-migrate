@@ -5,13 +5,13 @@ description = "Amigo: a harness for AI-written data migrations, with chunked loa
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "anthropic",
     "fastapi",
     "psycopg[binary]>=3.2",
     "psycopg-pool>=3.2",
     "pydantic>=2",
     "python-dotenv",
     "uvicorn[standard]",
+    "httpx>=0.29.0",
 ]
 
 [project.scripts]

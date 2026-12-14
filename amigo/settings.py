@@ -43,3 +43,8 @@ def target_read_dsn() -> str:
 def target_write_dsn() -> str:
     """Target database, as amigo_writer. Engine and cutover only."""
     return _require("TARGET_WRITE_DSN")
+
+
+def state_db_path() -> Path:
+    """SQLite file for orchestrator runs, events and the audit log."""
+    return Path(os.environ.get("AMIGO_STATE_DB") or REPO_ROOT / "amigo.sqlite")

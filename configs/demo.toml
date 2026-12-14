@@ -42,12 +42,14 @@ sample = "full"     # parent: orders look customers up in app_next
   type = "text"
   source = "s.email"
   target = "t.email"
+  sensitive = true    # PII: never sent to a model as a value
 
   [[tables.columns]]
   name = "phone"
   type = "text"
   source = "s.phone"
   target = "t.phone"
+  sensitive = true    # PII: never sent to a model as a value
 
   [[tables.columns]]
   # Legacy values are local wall-clock time; the target stores instants.

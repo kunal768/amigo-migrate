@@ -1,7 +1,10 @@
 """`amigo` command line.
 
-M2 commands drive the chunk engine directly with hand-written transforms.
-M3 adds `amigo run`, which lets the agent write the transforms.
+`amigo run` starts an orchestrated run (the agent writes the transforms).
+The engine commands (load, finalize, abandon, cutover, discard-prev) drive the
+chunk engine directly with hand-written transforms. `resume`, `rollback` and
+`status` accept either kind of id: `mig-...` is an orchestrator run, `run-...`
+an engine run.
 """
 
 import argparse
@@ -18,6 +21,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="amigo", description="Chunked, verified data migrations.")
     parser.add_argument("--version", action="version", version=f"amigo {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
+    p.add_argument("--config", default="configs/demo.toml")
+    p.add_argument("--task", default="tasks/demo.md")
+    p.add_argument("--models", default="configs/models.toml")
+    p.add_argument("--endpoint", help="endpoint name from the models file (default: its default_endpoint)")
+    p.add_argument("--policy", choices=["schema_only", "masked", "raw"], default="masked")
+    p.add_argument("--max-attempts", type=int, default=3)
+    p.add_argument("--workers", type=int, default=4)
+    tools = p.add_mutually_exclusive_group()
+    tools.add_argument("--tools", dest="use_tools", action="store_true", default=None,
+                       help="use tool calls (overrides the endpoint's supports_tools)")
+    tools.add_argument("--no-tools", dest="use_tools", action="store_false",
+                       help="fenced-SQL fallback mode (overrides the endpoint's supports_tools)")
 
     p = sub.add_parser("load", help="start a new run with hand-written transforms")
     p.add_argument("--config", default="configs/demo.toml")
@@ -79,7 +96,38 @@ def cmd_load(args) -> int:
                          run_id=args.run_id, on_event=_progress))
 
 
+def _orchestrator():
+    from amigo import settings
+    from amigo.orchestrator.runner import Orchestrator
+    from amigo.orchestrator.store import Store
+
+    return Orchestrator(Store(settings.state_db_path()))
+
+
+def _run_summary(run: dict) -> int:
+    keys = ("id", "state", "attempt", "endpoint", "locality", "policy", "tokens", "cost_usd", "wall_seconds",
+            "failure_reason", "failure_detail", "load_run_id")
+    print(json.dumps({k: run[k] for k in keys}, indent=2))
+    return 0 if run["state"] == "AWAITING_APPROVAL" else 1
+
+
+def cmd_run(args) -> int:
+    from amigo.orchestrator.runner import RunOptions, RunRefused
+
+    orch = _orchestrator()
+    try:
+        run_id = orch.start(RunOptions(args.config, args.task, args.models, args.endpoint, args.policy,
+                                       args.max_attempts, args.workers, args.use_tools))
+    except RunRefused as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    print(f"started {run_id}", file=sys.stderr)
+    return _run_summary(orch.run(run_id))
+
+
 def cmd_resume(args) -> int:
+    if args.run_id.startswith("mig-"):
+        return _run_summary(_orchestrator().run(args.run_id))
     from amigo.engine.runner import resume
 
     return _summary(resume(args.run_id, db=args.db, workers=args.workers, on_event=_progress))
@@ -114,7 +162,14 @@ def cmd_cutover(args) -> int:
 def cmd_rollback(args) -> int:
     from amigo.cutover import rollback
 
-    rollback(args.run_id, db=args.db)
+    run_id = args.run_id
+    if run_id.startswith("mig-"):
+        run = _orchestrator().store.get_run(run_id)
+        if not run["load_run_id"]:
+            print(f"{run_id} has no full load to roll back", file=sys.stderr)
+            return 1
+        run_id = run["load_run_id"]
+    rollback(run_id, db=args.db)
     print(f"rolled back {args.run_id}: app_prev is app again")
     return 0
 
@@ -134,6 +189,17 @@ def cmd_discard_prev(args) -> int:
 
 
 def cmd_status(args) -> int:
+    if args.run_id.startswith("mig-"):
+        orch = _orchestrator()
+        _run_summary(orch.store.get_run(args.run_id))
+        for e in orch.store.events(args.run_id):
+            if e["type"] != "chunk":
+                print(f"{e['ts']}  {e['state']:<17} a{e['attempt']}  {e['type']:<16} {json.dumps(e['payload'])[:160]}")
+        return 0
+    return _engine_status(args)
+
+
+def _engine_status(args) -> int:
     from amigo.engine import ledger
     from amigo.engine.connections import connect_reader
 
@@ -145,7 +211,7 @@ def cmd_status(args) -> int:
 
 
 COMMANDS = {
-    "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
+    "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
     "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 

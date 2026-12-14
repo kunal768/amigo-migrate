@@ -126,6 +126,7 @@ Endpoints are defined by admins in `configs/models.toml`:
 - `base_url`, `model`, and `api_key_env`: the *name* of an environment variable holding the key. Keys are never stored in the file.
 - `context_window` (tokens) and prices per million tokens (`input`, `cached_input`, `output`), defaulting to 0 for local endpoints.
 - Capability flags: `supports_tools`, `supports_strict_schema`, `supports_prompt_caching`.
+- `max_malformed_calls_per_attempt` (default 3): malformed tool calls tolerated in one attempt before it fails.
 - `locality = "internal" | "external"`: internal means the endpoint runs inside the organization's boundary (a local model, or a gateway the organization controls).
 
 **Budgets per run:** total tokens, total cost (from the endpoint's prices), wall-clock time, and a context budget derived from the endpoint's context window. A per-call timeout applies to every model call. Exceeding any budget fails the run cleanly (`FAILED`, with the reason in the events). Every model call writes an event with latency, input/cached/output tokens, cost, and the cache hit rate when the endpoint reports cached tokens.
@@ -136,13 +137,20 @@ Endpoints are defined by admins in `configs/models.toml`:
 - Feedback is compacted before it is sent. Identical failures across chunks (same check, same kind of difference) are grouped into one pattern with a count and a few example key ranges, and sample rows are capped at 3 per failed check. Planted bug 7's 101 failing chunks become one grouped entry.
 - If the conversation would exceed the context budget, older attempts are replaced by a short summary: their SQL plus which checks failed.
 
-**Data exposure.** Each run has a policy, recorded on the run together with the endpoint used:
+**Data exposure.** Each run has a policy, `schema_only`, `masked` (default) or `raw`, recorded on the run together with the endpoint used. What a model may see depends on the policy and on the kind of column:
 
-- `schema_only`: the model sees schemas, check names, key ranges and counts, never row values.
-- `masked` (default): sample values are replaced with shape-preserving fakes. Text keeps its length and character classes (letters stay letters in the same case and script, accents stay accented, digits stay digits, punctuation and spaces stay in place), so a truncation stays visible. Timestamps are shifted by one run-wide offset in whole days, so a time-zone shift stays visible. Numbers keep their fractional part and shift their integer part by one run-wide offset, so rounding stays visible. Masking is deterministic within a run, so equal values mask equally and a truncated target is still a prefix of its masked source.
-- `raw`: real values (still subject to column tags).
+| Column | `raw` | `masked` | `schema_only` |
+|---|---|---|---|
+| Tagged sensitive (any type) | description only | description only | nothing |
+| Untagged text and timestamps | real values | deterministic fakes | nothing |
+| Untagged numbers | real values | real values | nothing |
 
-Admins tag sensitive columns in the checker config. Tagged columns are always masked, whatever the policy. A table with any tagged column may only be sent to an endpoint marked `internal`; a run that would break this refuses to start. Key columns can't be tagged (key ranges are how failures are located). Masking runs in `amigo/orchestrator/feedback.py`, before anything reaches a model adapter, and sample values travel inside clearly marked untrusted-data blocks that the system prompt says are data, never instructions.
+- **Tagged sensitive columns are never sent as values, under any policy.** Under `raw` and `masked` the model gets a description instead: length, the character classes present, and the count of accented or non-ASCII characters, for example `[300 chars: letters, spaces; 2 accented]`. A truncation still shows, because the two sides' lengths differ. Under `schema_only`, nothing is sent for them.
+- **Untagged text and timestamps** under `masked` get shape-preserving fakes. Each character is replaced by another of the same class (letters stay letters in the same case and script, accented letters stay accented, digits stay digits, punctuation and spaces stay in place), so lengths and prefixes survive and a truncation stays visible. Timestamps are shifted by one run-wide offset in whole days, so a time-zone shift stays visible. The substitution is deterministic within a run (keyed by a per-run secret and the character's position), so equal values mask equally and a truncated target is still a prefix of its masked source.
+- **Untagged numbers** are sent as real values under both `raw` and `masked`, because masking them would break unit relationships such as `amount` against `amount_cents`, and with them the rounding bugs the agent needs to see.
+- **Under `schema_only`** the model sees schemas, check names, key ranges and counts, and no values or descriptions at all.
+
+Admins tag sensitive columns in the checker config (`sensitive = true`). A table with any tagged column may only be sent to an endpoint marked `internal`; a run that would break this refuses to start. Key columns can't be tagged, because key ranges are how failures are located. All of this runs in `amigo/orchestrator/feedback.py`, before anything reaches a model adapter. Sample values travel inside clearly marked untrusted-data blocks, which the system prompt says are data, never instructions.
 
 **Orchestrator (`amigo/orchestrator/`).** A state machine for each run:
 

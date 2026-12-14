@@ -1,0 +1,314 @@
+"""The orchestrator: drives one run through the state machine.
+
+PENDING -> PLANNING -> SAMPLE_RUN -> SAMPLE_CHECK -> LOADING -> FINAL_CHECK
+        -> AWAITING_APPROVAL, going back to PLANNING after a failed check while
+attempts remain, and to FAILED on budget, locality or exhausted attempts.
+M3 never cuts over: the live schema only changes after approval (M4).
+"""
+
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from amigo import settings
+from amigo.agent.budget import Budget, BudgetExceeded
+from amigo.agent.loop import Agent, AttemptResult
+from amigo.checker.config import Config, load_config
+from amigo.engine import runner as engine
+from amigo.engine.connections import connect_reader
+from amigo.engine.transform import TransformError
+from amigo.models import Endpoint, ModelClient, load_endpoints
+from amigo.models.openai_compat import OpenAICompatibleClient
+from amigo.orchestrator import feedback
+from amigo.orchestrator.schema import read_schema
+from amigo.orchestrator.states import STOPS, check_transition
+from amigo.orchestrator.store import Store
+
+ClientFactory = Callable[[Endpoint], ModelClient]
+
+
+class RunRefused(RuntimeError):
+    """The run would break a policy (e.g. sensitive columns to an external endpoint)."""
+
+
+@dataclass
+class RunOptions:
+    config_path: str = "configs/demo.toml"
+    task_path: str = "tasks/demo.md"
+    models_path: str = "configs/models.toml"
+    endpoint: str | None = None  # default: models.toml's default_endpoint
+    policy: feedback.Policy = "masked"
+    max_attempts: int = 3
+    workers: int = 4
+    use_tools: bool | None = None  # None: the endpoint's supports_tools
+    started_by: str = "cli"
+
+
+class Orchestrator:
+    def __init__(self, store: Store, client_factory: ClientFactory = OpenAICompatibleClient,
+                 clock: Callable[[], float] = time.monotonic):
+        self.store, self.client_factory, self.clock = store, client_factory, clock
+
+    # ------------------------------------------------------------------ start
+
+    def start(self, opts: RunOptions) -> str:
+        """Create the run (PENDING) after checking it may run at all."""
+        models = load_endpoints(opts.models_path)
+        endpoint = models.endpoints[opts.endpoint or models.default_endpoint]
+        cfg = load_config(opts.config_path)
+        if opts.policy not in feedback.POLICIES:
+            raise RunRefused(f"unknown policy {opts.policy!r}")
+        tagged = {t.name: sorted(t.sensitive_columns()) for t in cfg.tables if t.sensitive_columns()}
+        if tagged and endpoint.locality != "internal":
+            raise RunRefused(
+                f"tables with sensitive columns {tagged} may only use internal endpoints; "
+                f"{endpoint.name} is {endpoint.locality}")
+        run_id = f"mig-{uuid.uuid4().hex[:12]}"
+        use_tools = endpoint.supports_tools if opts.use_tools is None else opts.use_tools
+        self.store.create_run(
+            id=run_id, state="PENDING", config_path=str(Path(opts.config_path).resolve()),
+            task_path=str(Path(opts.task_path).resolve()), endpoint=endpoint.name, locality=endpoint.locality,
+            policy=opts.policy, use_tools=int(use_tools), max_attempts=opts.max_attempts,
+            budgets=models.budgets.model_dump() | {"models_path": str(Path(opts.models_path).resolve()),
+                                                   "workers": opts.workers},
+            started_by=opts.started_by,
+        )
+        self._event(run_id, "PENDING", 0, "run_created", {
+            "endpoint": endpoint.name, "model": endpoint.model, "locality": endpoint.locality,
+            "policy": opts.policy, "use_tools": use_tools, "max_attempts": opts.max_attempts})
+        return run_id
+
+    # ------------------------------------------------------------------ drive
+
+    def run(self, run_id: str) -> dict:
+        """Drive the run until it fails or waits for approval. Returns the run row."""
+        ctx = self._context(run_id)
+        try:
+            self._drive(ctx)
+        except BudgetExceeded as exc:
+            self._fail(ctx, exc.reason, str(exc))
+        finally:
+            self.store.update_run(run_id, tokens=ctx.budget.tokens_used, cost_usd=round(ctx.budget.cost_usd, 6),
+                                  wall_seconds=round(ctx.budget.elapsed(), 2))
+        return self.store.get_run(run_id)
+
+    def _drive(self, ctx: "_Ctx") -> None:
+        run = self.store.get_run(ctx.run_id)
+        state, attempt = run["state"], run["attempt"]
+        if state == "PENDING":
+            self._go(ctx, "PLANNING")
+            state = "PLANNING"
+        findings_text = run.get("last_feedback")
+        transforms = run.get("transforms")
+        outcome: Orchestrator._Load | None = None  # set by SAMPLE_RUN; None when resuming at SAMPLE_CHECK
+        while state not in STOPS:
+            ctx.budget.check_wall_clock()
+            if state == "PLANNING":
+                attempt += 1
+                self.store.update_run(ctx.run_id, attempt=attempt)
+                text = findings_text or feedback.first_attempt_text(ctx.tables)
+                result = ctx.agent.attempt(attempt, text)
+                self._event(ctx.run_id, "PLANNING", attempt, "attempt_finished", self._attempt_payload(ctx, result))
+                if result.failure:
+                    if result.failure.startswith("budget_"):
+                        return self._fail(ctx, result.failure, result.detail)
+                    ctx.agent.record_failure([f"agent:{result.failure}"])
+                    findings_text = self._retry_text(ctx, attempt, [], f"{result.failure}: {result.detail}")
+                    state = self._retry_or_fail(ctx, attempt, "PLANNING", findings_text)
+                    continue
+                transforms = result.transforms
+                self.store.update_run(ctx.run_id, transforms=transforms, load_run_id=None)
+                state = self._go(ctx, "SAMPLE_RUN")
+            elif state == "SAMPLE_RUN":
+                outcome = self._engine_load(ctx, transforms, db="staging", mode="sample")
+                state = self._go(ctx, "SAMPLE_CHECK")
+            elif state == "SAMPLE_CHECK":
+                if outcome is None:  # resumed here: the sample run's result is gone, so run it again
+                    outcome = self._engine_load(ctx, transforms, db="staging", mode="sample")
+                if outcome.ok:
+                    state = self._go(ctx, "LOADING")
+                else:
+                    findings_text = self._findings_text(ctx, attempt, outcome.findings)
+                    state = self._retry_or_fail(ctx, attempt, "SAMPLE_CHECK", findings_text)
+            elif state == "LOADING":
+                outcome = self._resume_or_load(ctx, transforms)
+                if outcome.ok:
+                    state = self._go(ctx, "FINAL_CHECK")
+                elif outcome.fatal:
+                    return self._fail(ctx, "target_busy", outcome.fatal)
+                else:
+                    findings_text = self._findings_text(ctx, attempt, outcome.findings)
+                    state = self._retry_or_fail(ctx, attempt, "LOADING", findings_text)
+            elif state == "FINAL_CHECK":
+                load_run_id = self.store.get_run(ctx.run_id)["load_run_id"]
+                if _engine_status("target", load_run_id) == "verified":  # resumed after finalize had finished
+                    state = self._go(ctx, "AWAITING_APPROVAL")
+                    continue
+                report = engine.finalize(load_run_id, db="target")
+                self._event(ctx.run_id, "FINAL_CHECK", attempt, "final_check", {
+                    "passed": report.passed, "checks_passed": report.checks_passed,
+                    "checks_total": report.checks_total, "failed": [c.name for c in report.failed()]})
+                if report.passed:
+                    state = self._go(ctx, "AWAITING_APPROVAL")
+                else:
+                    findings_text = self._findings_text(ctx, attempt, feedback.findings_from_report(report))
+                    state = self._retry_or_fail(ctx, attempt, "FINAL_CHECK", findings_text)
+
+    # ------------------------------------------------------------------ engine steps
+
+    @dataclass
+    class _Load:
+        ok: bool
+        findings: list[feedback.Finding]
+        fatal: str | None = None
+
+    def _engine_load(self, ctx: "_Ctx", transforms: dict, db: str, mode: str) -> "_Load":
+        state = "SAMPLE_RUN" if mode == "sample" else "LOADING"
+        run = self.store.get_run(ctx.run_id)
+
+        def on_engine_event(event: dict) -> None:
+            if event.get("type") == "chunk":
+                self._event(ctx.run_id, state, run["attempt"], "chunk", {
+                    k: event[k] for k in ("table", "seq", "lo", "hi", "status", "worker", "failed_checks")})
+            else:
+                self._event(ctx.run_id, state, run["attempt"], "engine_run", event)
+
+        try:
+            summary = engine.load(run["config_path"], transforms, db=db, mode=mode, workers=ctx.workers,
+                                  on_event=on_engine_event)
+        except TransformError as exc:
+            return self._Load(False, [feedback.Finding(check="sql_error", sql_error=str(exc))])
+        except engine.EngineError as exc:
+            return self._Load(False, [], fatal=str(exc))
+        if mode == "sample":
+            self.store.update_run(ctx.run_id, sample_run_ids=[*run["sample_run_ids"], summary.run_id])
+        else:
+            self.store.update_run(ctx.run_id, load_run_id=summary.run_id)
+        ok = summary.status in ("verified", "loaded")
+        self._event(ctx.run_id, state, run["attempt"], "engine_finished",
+                    {"engine_run_id": summary.run_id, "status": summary.status, "chunks": summary.chunks})
+        return self._Load(ok, [] if ok else self._ledger_findings(db, summary.run_id))
+
+    def _resume_or_load(self, ctx: "_Ctx", transforms: dict) -> "_Load":
+        """LOADING: resume this attempt's interrupted full load, or start one."""
+        load_run_id = self.store.get_run(ctx.run_id)["load_run_id"]
+        if load_run_id and _engine_status("target", load_run_id) in ("loading", "loaded"):
+            summary = engine.resume(load_run_id, db="target", workers=ctx.workers)
+            ok = summary.status in ("loaded", "verified")
+            return self._Load(ok, [] if ok else self._ledger_findings("target", load_run_id))
+        return self._engine_load(ctx, transforms, db="target", mode="full")
+
+    def _ledger_findings(self, db: str, engine_run_id: str) -> list[feedback.Finding]:
+        with connect_reader(db) as conn:
+            cur = conn.execute(
+                "SELECT table_name, seq, lo, hi, status, error, failure FROM amigo_meta.chunks "
+                "WHERE run_id = %s AND status IN ('failed', 'error') ORDER BY table_name, seq", (engine_run_id,))
+            cols = [d.name for d in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        return feedback.findings_from_ledger(rows)
+
+    # ------------------------------------------------------------------ retry / fail
+
+    def _findings_text(self, ctx: "_Ctx", attempt: int, findings: list[feedback.Finding]) -> str:
+        checks = sorted({f.check for f in findings})
+        ctx.agent.record_failure(checks)
+        self._event(ctx.run_id, self.store.get_run(ctx.run_id)["state"], attempt, "checks_failed", {"checks": checks})
+        return self._retry_text(ctx, attempt, findings, None)
+
+    def _retry_text(self, ctx: "_Ctx", attempt: int, findings: list[feedback.Finding], agent_problem: str | None) -> str:
+        if agent_problem:
+            return (f"Attempt {attempt} did not produce a usable submission ({agent_problem}).\n"
+                    f"Attempt {attempt + 1}. Submit one transform for each table: {', '.join(ctx.tables)}.")
+        return feedback.render_feedback(findings, ctx.exposure, attempt + 1, ctx.tables)
+
+    def _retry_or_fail(self, ctx: "_Ctx", attempt: int, state: str, text: str) -> str:
+        run = self.store.get_run(ctx.run_id)
+        if attempt >= run["max_attempts"]:
+            self._fail(ctx, "attempts_exhausted", f"{attempt} attempts failed")
+            return "FAILED"
+        self.store.update_run(ctx.run_id, last_feedback=text)
+        return self._go(ctx, "PLANNING") if state != "PLANNING" else "PLANNING"
+
+    def _fail(self, ctx: "_Ctx", reason: str, detail: str) -> None:
+        self.store.update_run(ctx.run_id, failure_reason=reason, failure_detail=detail)
+        self._go(ctx, "FAILED", {"reason": reason, "detail": detail})
+
+    def _go(self, ctx: "_Ctx", new: str, payload: dict | None = None) -> str:
+        run = self.store.get_run(ctx.run_id)
+        check_transition(run["state"], new)
+        self.store.update_run(ctx.run_id, state=new)
+        self._event(ctx.run_id, new, run["attempt"], "state", {"from": run["state"], "to": new, **(payload or {})})
+        return new
+
+    def _event(self, run_id: str, state: str, attempt: int, type_: str, payload: dict) -> None:
+        self.store.add_event(run_id, state, attempt, type_, payload)
+
+    def _attempt_payload(self, ctx: "_Ctx", r: AttemptResult) -> dict:
+        calls = [e["payload"] for e in self.store.events(ctx.run_id, "model_call") if e["attempt"] == r.number]
+        return {
+            "ok": r.failure is None, "failure": r.failure, "detail": r.detail, "malformed_calls": r.malformed,
+            "model_calls": len(calls),
+            "input_tokens": sum(c["input_tokens"] for c in calls),
+            "output_tokens": sum(c["output_tokens"] for c in calls),
+            "cached_tokens": sum(c["cached_tokens"] or 0 for c in calls),
+            "latency_s": round(sum(c["latency_s"] for c in calls), 3),
+            "cost_usd": round(sum(c["cost_usd"] for c in calls), 6),
+            "tables": sorted(r.transforms or {}),
+        }
+
+    # ------------------------------------------------------------------ context
+
+    def _context(self, run_id: str) -> "_Ctx":
+        run = self.store.get_run(run_id)
+        cfg = load_config(run["config_path"])
+        budgets = run["budgets"]
+        models = load_endpoints(budgets["models_path"])
+        endpoint = models.endpoints[run["endpoint"]]
+        budget = Budget(
+            max_tokens=budgets["max_tokens"], max_cost_usd=budgets["max_cost_usd"],
+            max_wall_seconds=budgets["max_wall_seconds"],
+            context_limit_tokens=int(endpoint.context_window * budgets["context_fraction"]) - endpoint.max_output_tokens,
+            max_output_tokens=endpoint.max_output_tokens, clock=self.clock,
+        )
+        exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker())
+        tables = [t.name for t in cfg.tables]
+        schemas = load_schemas()
+        agent = Agent(
+            self.client_factory(endpoint), endpoint, tables,
+            read_schema=lambda side: feedback.untrusted(f"{side} schema", schemas[side]),
+            summarize=feedback.render_summary, budget=budget,
+            on_event=lambda type_, payload: self._event(run_id, self.store.get_run(run_id)["state"],
+                                                        payload.get("attempt", 0), type_, payload),
+            use_tools=bool(run["use_tools"]),
+        )
+        agent.start(feedback.render_prefix(Path(run["task_path"]).read_text(), schemas["source"], schemas["target"]))
+        return _Ctx(run_id, cfg, tables, agent, budget, exposure, budgets.get("workers", 4))
+
+
+@dataclass
+class _Ctx:
+    run_id: str
+    cfg: Config
+    tables: list[str]
+    agent: Agent
+    budget: Budget
+    exposure: feedback.Exposure
+    workers: int
+
+
+def _engine_status(db: str, engine_run_id: str | None) -> str | None:
+    if not engine_run_id:
+        return None
+    with connect_reader(db) as conn:
+        row = conn.execute("SELECT status FROM amigo_meta.runs WHERE run_id = %s", (engine_run_id,)).fetchone()
+    return row[0] if row else None
+
+
+def load_schemas() -> dict:
+    """Both sides' structure, read through amigo_reader. Stable across attempts and runs."""
+    import psycopg
+
+    with psycopg.connect(settings.source_dsn()) as src, connect_reader("target") as tgt:
+        return {"source": read_schema(src, "legacy"), "target": read_schema(tgt, "app")}

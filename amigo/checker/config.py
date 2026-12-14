@@ -25,6 +25,8 @@ class Column(BaseModel):
     source: str
     target: str
     scale: int = 2  # numeric only: digits after the point before hashing
+    # Admin tag: values of this column never reach a model, under any policy.
+    sensitive: bool = False
 
 
 class Quarantine(BaseModel):
@@ -51,6 +53,15 @@ class Table(BaseModel):
         if self.source_table.split(".")[0] == "amigo_landing":
             raise ValueError("the checker must read the real source, never amigo_landing")
         return self
+
+    @model_validator(mode="after")
+    def _key_is_not_sensitive(self) -> "Table":
+        if any(c.sensitive and c.name == self.key for c in self.columns):
+            raise ValueError(f"{self.name}.{self.key} is the key; key columns can't be tagged sensitive")
+        return self
+
+    def sensitive_columns(self) -> set[str]:
+        return {c.name for c in self.columns if c.sensitive}
 
 
 class Invariant(BaseModel):
