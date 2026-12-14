@@ -21,7 +21,8 @@ locality = "internal"
 context_window = 16384    # run Ollama with OLLAMA_CONTEXT_LENGTH=16384
 max_output_tokens = 4096
 timeout_seconds = 300
-supports_tools = true     # set after the M3 harness gate (tools vs fenced SQL)
+supports_tools = false    # M3 harness gate: qwen2.5-coder:7b writes tool calls as plain text
+                          # (0 usable calls in 3 attempts); fenced-SQL mode produced valid SQL every time
 supports_strict_schema = false
 supports_prompt_caching = false
 max_malformed_calls_per_attempt = 3

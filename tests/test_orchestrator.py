@@ -54,10 +54,12 @@ def target(cfg):
 
 
 def orchestrate(tmp_path, script, **opts):
+    """The fake model answers with tool calls, so these runs use tools mode explicitly
+    (the local endpoint's default is fenced SQL; see configs/models.toml)."""
     fake = FakeModelClient(script)
     store = Store(tmp_path / "state.sqlite")
     orch = Orchestrator(store, client_factory=lambda ep: fake)
-    run_id = orch.start(RunOptions(**opts))
+    run_id = orch.start(RunOptions(**{"use_tools": True, **opts}))
     return orch, store, fake, run_id
 
 
@@ -192,3 +194,51 @@ def test_invalid_transitions_are_rejected():
         check_transition("PLANNING", "AWAITING_APPROVAL")  # can't skip the checks
     with pytest.raises(InvalidTransition):
         check_transition("SAMPLE_CHECK", "CUTOVER")  # can't skip approval
+
+
+# ============================================================ tagged vs untagged configs
+
+
+def external_models(tmp_path) -> str:
+    models = tmp_path / "models.toml"
+    models.write_text((REPO / "configs" / "models.toml").read_text().replace(
+        'locality = "internal"', 'locality = "external"'))
+    return str(models)
+
+
+def test_the_default_demo_config_refuses_external_endpoints(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    with pytest.raises(RunRefused, match="customers"):
+        Orchestrator(store, client_factory=lambda ep: FakeModelClient([])).start(
+            RunOptions(config_path="configs/demo.toml", models_path=external_models(tmp_path)))
+
+
+def test_the_untagged_synthetic_config_may_use_external_endpoints(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    run_id = Orchestrator(store, client_factory=lambda ep: FakeModelClient([])).start(
+        RunOptions(config_path="configs/demo_untagged.toml", models_path=external_models(tmp_path)))
+    assert store.get_run(run_id)["locality"] == "external"
+
+
+def test_untagged_config_differs_from_demo_only_in_tags():
+    from amigo.checker.config import load_config
+
+    tagged, untagged = load_config(REPO / "configs" / "demo.toml"), load_config(REPO / "configs" / "demo_untagged.toml")
+    assert untagged.model_dump(exclude={"tables": {"__all__": {"columns": {"__all__": {"sensitive"}}}}}) == \
+        tagged.model_dump(exclude={"tables": {"__all__": {"columns": {"__all__": {"sensitive"}}}}})
+    assert not any(c.sensitive for t in untagged.tables for c in t.columns)
+    assert "SYNTHETIC DATA ONLY" in (REPO / "configs" / "demo_untagged.toml").read_text().splitlines()[1]
+
+
+def test_fenced_mode_end_to_end_reaches_the_sample_run(tmp_path, target):
+    """The local endpoint's default mode: SQL in fenced blocks, no tools sent."""
+    sql = {t: (BUGS / f"correct.{t}.sql").read_text() for t in ("customers", "orders")}
+    text = "\n".join(f"```sql\n-- table: {t}\n{s}\n```" for t, s in sql.items())
+    bug = (BUGS / "bug7_chunk_boundary_off_by_one.orders.sql").read_text()
+    wrong = f"```sql\n-- table: customers\n{sql['customers']}\n```\n```sql\n-- table: orders\n{bug}\n```"
+    orch, _store, fake, run_id = orchestrate(tmp_path, [Completion(text=wrong), Completion(text=text)],
+                                            use_tools=False, max_attempts=2)
+    run = orch.run(run_id)
+    assert run["state"] == "AWAITING_APPROVAL" and run["use_tools"] == 0
+    assert all(r.tools is None for r in fake.requests)
+    assert "orders.row_count" in fake.requests[1].messages[-1].content
