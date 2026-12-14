@@ -31,6 +31,7 @@ RATE_WINDOW_S = 60
 RATE_PER_USERNAME = 10
 RATE_PER_CLIENT = 20
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+MIN_PASSWORD_LENGTH = 12
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -92,6 +93,14 @@ class Principal:
         return min(allowed, key=ROLES.index) if allowed else None
 
 
+def check_password_rules(username: str, password: str) -> None:
+    """At least 12 characters, and not the username (ignoring case and spaces)."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AuthError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if password.strip().casefold() == username.strip().casefold():
+        raise AuthError("password must not be the username")
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, dklen=32, **SCRYPT)
@@ -134,8 +143,7 @@ class AuthStore:
 
     def create_user(self, username: str, password: str, roles: list[str]) -> None:
         self._check_roles(roles)
-        if len(password) < 8:
-            raise AuthError("password must be at least 8 characters")
+        check_password_rules(username, password)
         if self.get_user(username):
             raise AuthError(f"user {username!r} already exists")
         self._q("INSERT INTO users (username, password_hash, roles, created_at) VALUES (?, ?, ?, ?)",
@@ -154,8 +162,7 @@ class AuthStore:
                 self._q("UPDATE tokens SET revoked_at = ? WHERE username = ? AND revoked_at IS NULL",
                         (self.clock(), username))
         if password is not None:
-            if len(password) < 8:
-                raise AuthError("password must be at least 8 characters")
+            check_password_rules(username, password)
             self._q("UPDATE users SET password_hash = ? WHERE username = ?", (hash_password(password), username))
 
     def get_user(self, username: str) -> dict | None:

@@ -495,3 +495,65 @@ def test_the_stub_server_speaks_openai_compatible_http(tmp_path):
     finally:
         server.shutdown()
 
+
+
+# ============================================================ password rules, persistence, bind warning
+
+
+@pytest.mark.parametrize("password, error", [
+    ("short-pass1", "at least 12"),         # 11 characters
+    ("newperson123", "not be the username"),
+    ("  NEWPERSON123 ", "not be the username"),
+])
+def test_password_rules_in_the_user_api(env, password, error):
+    r = env.client.post("/api/admin/users", headers=env.as_("ada"),
+                        json={"username": "newperson123", "password": password, "roles": ["viewer"]})
+    assert r.status_code == 400 and error in r.text
+    assert env.client.post("/api/admin/users", headers=env.as_("ada"), json={
+        "username": "newperson123", "password": "twelve-chars", "roles": ["viewer"]}).status_code == 201
+    r = env.client.patch("/api/admin/users/newperson123", headers=env.as_("ada"), json={"password": "too-short"})
+    assert r.status_code == 400 and "at least 12" in r.text
+
+
+@pytest.mark.parametrize("password, error", [("eleven-char", "at least 12"), ("cli-person-01", "not be the username")])
+def test_password_rules_in_create_user_cli(tmp_path, monkeypatch, capsys, password, error):
+    from amigo.cli import main
+
+    monkeypatch.setenv("AMIGO_STATE_DB", str(tmp_path / "state.sqlite"))
+    monkeypatch.setenv("PW", password)
+    assert main(["admin", "create-user", "--username", "cli-person-01", "--role", "viewer", "--password-env", "PW"]) == 1
+    assert error in capsys.readouterr().err
+    monkeypatch.setenv("PW", "a-proper-password")
+    assert main(["admin", "create-user", "--username", "cli-person-01", "--role", "viewer", "--password-env", "PW"]) == 0
+
+
+def test_lockout_survives_a_server_restart(env):
+    for _ in range(5):
+        login(env, "vera", "wrong password")
+    assert login(env, "vera").status_code == 423
+    # A brand-new app on the same state database: counters and lockouts are in SQLite.
+    restarted = create_app(state_db=env.tmp / "state.sqlite", models_path=env.configs / "models.toml",
+                           configs_dir=env.configs, ui_dist=env.tmp / "no-ui", clock=env.clock)
+    client = TestClient(restarted)
+    r = client.post("/api/auth/login", json={"username": "vera", "password": PASSWORD})
+    assert r.status_code == 423 and int(r.headers["retry-after"]) > 0
+    env.clock.now += 15 * 60 + 1
+    assert client.post("/api/auth/login", json={"username": "vera", "password": PASSWORD}).status_code == 200
+
+
+@pytest.mark.parametrize("host, secure, warns", [
+    ("127.0.0.1", "0", False), ("localhost", "0", False), ("::1", "0", False),
+    ("0.0.0.0", "0", True), ("192.168.1.20", "0", True), ("0.0.0.0", "1", False),
+])
+def test_startup_warning_when_exposed_without_secure_cookies(monkeypatch, caplog, capsys, host, secure, warns):
+    import uvicorn
+
+    from amigo.cli import main
+
+    monkeypatch.setenv("AMIGO_COOKIE_SECURE", secure)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)  # don't actually serve
+    monkeypatch.setattr("amigo.api.app.create_app", lambda *a, **k: None)
+    with caplog.at_level("WARNING", logger="amigo.api"):
+        assert main(["serve", "--host", host]) == 0
+    logged = any("AMIGO_COOKIE_SECURE" in r.getMessage() for r in caplog.records)
+    assert logged is warns and ("WARNING:" in capsys.readouterr().err) is warns

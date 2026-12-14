@@ -109,10 +109,15 @@ def cmd_load(args) -> int:
 
 
 def cmd_serve(args) -> int:
+    import logging
+
     import uvicorn
 
-    from amigo.api.app import create_app
+    from amigo.api.app import bind_warning, create_app
 
+    if warning := bind_warning(args.host):
+        logging.getLogger("amigo.api").warning(warning)
+        print(f"WARNING: {warning}", file=sys.stderr)
     uvicorn.run(create_app(), host=args.host, port=args.port)
     return 0
 

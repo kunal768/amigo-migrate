@@ -197,7 +197,8 @@ class Orchestrator:
                 if report.passed:
                     state = self._go(ctx, "AWAITING_APPROVAL")
                 else:
-                    findings_text = self._findings_text(ctx, attempt, feedback.findings_from_report(report))
+                    findings_text = self._findings_text(ctx, attempt, feedback.findings_from_report(report),
+                                                        from_engine=False)
                     state = self._retry_or_fail(ctx, attempt, "FINAL_CHECK", findings_text)
 
     # ------------------------------------------------------------------ engine steps
@@ -233,7 +234,7 @@ class Orchestrator:
         ok = summary.status in ("verified", "loaded")
         self._event(ctx.run_id, state, run["attempt"], "engine_finished",
                     {"engine_run_id": summary.run_id, "status": summary.status, "chunks": summary.chunks})
-        return self._Load(ok, [] if ok else self._ledger_findings(db, summary.run_id))
+        return self._Load(ok, [] if ok else self._ledger_findings(db, summary.run_id, ctx.tables))
 
     def _resume_or_load(self, ctx: "_Ctx", transforms: dict) -> "_Load":
         """LOADING: resume this attempt's interrupted full load, or start one."""
@@ -241,31 +242,36 @@ class Orchestrator:
         if load_run_id and _engine_status("target", load_run_id) in ("loading", "loaded"):
             summary = engine.resume(load_run_id, db="target", workers=ctx.workers)
             ok = summary.status in ("loaded", "verified")
-            return self._Load(ok, [] if ok else self._ledger_findings("target", load_run_id))
+            return self._Load(ok, [] if ok else self._ledger_findings("target", load_run_id, ctx.tables))
         return self._engine_load(ctx, transforms, db="target", mode="full")
 
-    def _ledger_findings(self, db: str, engine_run_id: str) -> list[feedback.Finding]:
+    def _ledger_findings(self, db: str, engine_run_id: str, tables: list[str]) -> list[feedback.Finding]:
         with connect_reader(db) as conn:
             cur = conn.execute(
                 "SELECT table_name, seq, lo, hi, status, error, failure FROM amigo_meta.chunks "
                 "WHERE run_id = %s AND status IN ('failed', 'error') ORDER BY table_name, seq", (engine_run_id,))
             cols = [d.name for d in cur.description]
             rows = [dict(zip(cols, r)) for r in cur.fetchall()]
-        return feedback.findings_from_ledger(rows)
+        return feedback.findings_from_ledger(rows, tables, first_only=True)
 
     # ------------------------------------------------------------------ retry / fail
 
-    def _findings_text(self, ctx: "_Ctx", attempt: int, findings: list[feedback.Finding]) -> str:
+    def _findings_text(self, ctx: "_Ctx", attempt: int, findings: list[feedback.Finding],
+                       from_engine: bool = True) -> str:
+        """`from_engine`: findings from a fail-fast engine run (first failing chunk only),
+        as opposed to a full checker report (FINAL_CHECK)."""
         checks = sorted({f.check for f in findings})
         ctx.agent.record_failure(checks)
         self._event(ctx.run_id, self.store.get_run(ctx.run_id)["state"], attempt, "checks_failed", {"checks": checks})
-        return self._retry_text(ctx, attempt, findings, None)
+        return self._retry_text(ctx, attempt, findings, None, first_only=from_engine)
 
-    def _retry_text(self, ctx: "_Ctx", attempt: int, findings: list[feedback.Finding], agent_problem: str | None) -> str:
+    def _retry_text(self, ctx: "_Ctx", attempt: int, findings: list[feedback.Finding], agent_problem: str | None,
+                    first_only: bool = False) -> str:
         if agent_problem:
             return (f"Attempt {attempt} did not produce a usable submission ({agent_problem}).\n"
                     f"Attempt {attempt + 1}. Submit one transform for each table: {', '.join(ctx.tables)}.")
-        return feedback.render_feedback(findings, ctx.exposure, attempt + 1, ctx.tables)
+        return feedback.render_feedback(findings, ctx.exposure, attempt + 1, ctx.tables,
+                                        first_failure_only=first_only)
 
     def _retry_or_fail(self, ctx: "_Ctx", attempt: int, state: str, text: str) -> str:
         run = self.store.get_run(ctx.run_id)

@@ -131,21 +131,24 @@ def blocking_runs(conn: psycopg.Connection, target_schema: str) -> list[tuple[st
     ).fetchall()
 
 
-def claim(conn: psycopg.Connection, run_id: str, table: str, wait: bool = False) -> Chunk | None:
+def claim(conn: psycopg.Connection, run_id: str, table: str, wait: bool = False,
+          below_seq: int | None = None) -> Chunk | None:
     """Lock the next pending chunk of `table` for this transaction.
 
     The row lock *is* the claim: if the worker dies, Postgres releases it and
     the chunk is simply pending again. `wait=True` blocks on chunks another
     (possibly dying) session still holds, instead of skipping them.
+    `below_seq` limits claims to chunks before a known failure (fail-fast).
     """
     lock = "FOR UPDATE" if wait else "FOR UPDATE SKIP LOCKED"
     row = conn.execute(
         f"""
         SELECT seq, lo, hi FROM amigo_meta.chunks
         WHERE run_id = %s AND table_name = %s AND status = 'pending'
+          AND (%s::int IS NULL OR seq < %s::int)
         ORDER BY seq LIMIT 1 {lock}
         """,
-        (run_id, table),
+        (run_id, table, below_seq, below_seq),
     ).fetchone()
     return Chunk(table, *row) if row else None
 

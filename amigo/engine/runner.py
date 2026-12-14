@@ -157,7 +157,7 @@ def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_
             ddl.create_landing_table(dst, src, table.source_table)
     dst.commit()
 
-    stop = threading.Event()
+    stop = FailFast()
     problems: list[ChunkResult] = []
     for table in cfg.tables:
         statement = bind(run.transforms[table.name])
@@ -182,6 +182,32 @@ def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_
     return RunSummary(run.run_id, status, counts, problems)
 
 
+class FailFast:
+    """Fail-fast that doesn't depend on worker timing.
+
+    After a chunk fails, no chunk *after* it is claimed, but every chunk *before*
+    it still runs. So the first failing chunk (lowest sequence) is the same in
+    every run of the same transform, whatever the workers' timing; later
+    in-flight chunks may also fail, and are recorded, but feedback uses only
+    the first one.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.first_failed: int | None = None
+        self.aborted = False
+
+    def failed(self, seq: int) -> None:
+        with self._lock:
+            self.first_failed = seq if self.first_failed is None else min(self.first_failed, seq)
+
+    def abort(self) -> None:
+        self.aborted = True
+
+    def is_set(self) -> bool:
+        return self.aborted or self.first_failed is not None
+
+
 def _run_workers(cfg, run, db, table, statement, stop, on_event) -> list[ChunkResult]:
     with ThreadPoolExecutor(max_workers=run.workers, thread_name_prefix="amigo") as pool:
         futures = [
@@ -193,7 +219,7 @@ def _run_workers(cfg, run, db, table, statement, stop, on_event) -> list[ChunkRe
             try:
                 problems += f.result()
             except BaseException:
-                stop.set()
+                stop.abort()
                 raise
         return problems
 
@@ -202,14 +228,14 @@ def _worker_loop(worker, cfg, run, db, table, statement, stop, on_event, wait=Fa
     """Claim and process chunks of one table until none are left or the run stops."""
     problems = []
     with connect_writer(db, autocommit=True) as dst, connect_source() as src:
-        while not stop.is_set():
-            result = _process_chunk(dst, src, cfg, run, table, statement, worker, wait)
+        while not stop.aborted:
+            result = _process_chunk(dst, src, cfg, run, table, statement, worker, wait, below_seq=stop.first_failed)
             if result is None:
                 break
             _emit(on_event, type="chunk", run_id=run.run_id, **result.__dict__)
             if result.status != "done":
                 problems.append(result)
-                stop.set()  # fail fast: no new claims; in-flight chunks finish
+                stop.failed(result.seq)  # fail fast: only chunks before this one are still claimed
     return problems
 
 
@@ -219,12 +245,12 @@ class _ChunkRejected(Exception):
 
 
 def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, statement: str, worker: str,
-                   wait: bool) -> ChunkResult | None:
+                   wait: bool, below_seq: int | None = None) -> ChunkResult | None:
     try:
         with dst.transaction():
             if wait:
                 dst.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
-            chunk = ledger.claim(dst, run.run_id, table.name, wait=wait)
+            chunk = ledger.claim(dst, run.run_id, table.name, wait=wait, below_seq=below_seq)
             if chunk is None:
                 return None
             landing = f"amigo_landing.{table.source_table.split('.')[1]}"

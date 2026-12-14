@@ -34,6 +34,7 @@ from amigo.orchestrator.states import STOPS, InvalidTransition
 from amigo.orchestrator.store import Store
 
 log = logging.getLogger("amigo.api")
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SESSION_COOKIE = "amigo_session"
 CSRF_HEADER = "x-amigo-request"
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
@@ -123,6 +124,16 @@ class ColumnTagBody(BaseModel):
     table: str
     column: str
     sensitive: bool
+
+
+def bind_warning(host: str) -> str | None:
+    """A warning when the server is reachable beyond this machine but session
+    cookies would still be sent over plain HTTP."""
+    if host in LOOPBACK_HOSTS or settings.cookie_secure():
+        return None
+    return (f"Amigo is listening on {host}, which other machines can reach, but AMIGO_COOKIE_SECURE is not set: "
+            "session cookies will be sent without the Secure flag. Serve Amigo over HTTPS (for example behind a "
+            "TLS-terminating proxy) and set AMIGO_COOKIE_SECURE=1, or bind to 127.0.0.1.")
 
 
 # ============================================================ app factory
