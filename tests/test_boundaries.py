@@ -92,3 +92,59 @@ def test_checker_never_reads_landing_tables():
 def test_config_refuses_a_landing_source_table():
     with pytest.raises(ValidationError, match="never amigo_landing"):
         Table(name="orders", source_table="amigo_landing.orders", columns=[])
+
+
+# ------------------------------------------------- the agent can't see configs/
+# The config is the independent answer key. The agent gets schemas (through
+# read_schema) and the task description (as text), nothing else. Statically:
+# the agent package does no file I/O at all, so no tool it exposes can reach
+# configs/. M3 adds a behavioral test that calls the real tools.
+
+FILE_ACCESS_MODULES = {
+    "pathlib", "tomllib", "tomli", "glob", "shutil", "subprocess", "io", "fileinput",
+    "amigo.settings",  # knows REPO_ROOT
+    "amigo.checker",  # holds load_config and the mapping
+}
+FILE_ACCESS_CALLS = {"open", "read_text", "read_bytes", "listdir", "scandir", "walk", "load_config", "__import__"}
+
+
+def file_access_in(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text())
+    found = [m for m in imported_modules(path) if any(m == f or m.startswith(f + ".") for f in FILE_ACCESS_MODULES)]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if name in FILE_ACCESS_CALLS:
+                found.append(f"{name}()")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "configs" in node.value:
+            found.append(f"string {node.value!r}")
+    return found
+
+
+def test_agent_cannot_reach_configs():
+    offenders = {str(p.relative_to(settings.REPO_ROOT)): hits for p in python_files(AMIGO / "agent") if (hits := file_access_in(p))}
+    assert not offenders, f"the agent package must do no file I/O (it could reach configs/): {offenders}"
+
+
+def test_file_access_detector_sees_every_route(tmp_path, monkeypatch):
+    """Guard the guard."""
+    monkeypatch.setattr(settings, "REPO_ROOT", tmp_path)
+    pkg = tmp_path / "amigo" / "agent"
+    pkg.mkdir(parents=True)
+    routes = [
+        "open('configs/demo.toml')",
+        "from pathlib import Path",
+        "import tomllib",
+        "from amigo.checker.config import load_config",
+        "from amigo import settings",
+        "x = 'configs/demo.toml'",
+        "import os\nos.listdir('.')",
+        "import subprocess",
+    ]
+    for i, code in enumerate(routes):
+        f = pkg / f"r{i}.py"
+        f.write_text(code + "\n")
+        assert file_access_in(f), code
+    clean = pkg / "clean.py"
+    clean.write_text("def read_schema(side: str) -> str:\n    return side\n")
+    assert not file_access_in(clean)

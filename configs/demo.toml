@@ -152,3 +152,9 @@ target = """
     SELECT status::text AS status, count(*) AS n FROM {target}.orders GROUP BY 1
   ) x
 """
+
+[[invariants]]
+name = "first_name_present"
+description = "when full_name is not empty, first_name is not empty"
+source = "SELECT count(*) FROM legacy.customers WHERE NULLIF(full_name, '') IS NOT NULL"
+target = "SELECT count(*) FROM {target}.customers WHERE NULLIF(first_name, '') IS NOT NULL"

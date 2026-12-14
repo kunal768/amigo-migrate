@@ -9,5 +9,6 @@ Rules for the coding agent working on Amigo. The full spec is in `PLAN.md`.
 - Never weaken, skip or delete a checker or engine test to make a gate pass. If a test seems wrong, stop and explain why.
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
 - Every read connection uses `amigo_reader`, which has SELECT-only grants. Read-only access must be enforced by the database, never just by naming or a session setting.
+- The agent must never read `configs/` or the checker's column mapping. It gets only the two schemas (through `read_schema`) and the task description, passed in as text. The agent package does no file I/O. Add a test that fails if the agent's tools can reach `configs/`.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.

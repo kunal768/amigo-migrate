@@ -99,6 +99,8 @@ The checker always compares against the real source database, never against land
 
 **Agent (`amigo/agent/`).** Gets both schemas and a short task description, and returns one SQL transform per target table. Each transform must use the `:lo` and `:hi` placeholders on the driving table's key; the engine rejects any transform without them. The agent has exactly two tools, `read_schema(side)` and `submit_transform(table, sql)`, and no tool that writes to any database. When checks fail, it receives the checker's report and tries again, up to 3 attempts.
 
+The agent never sees `configs/` or the checker's column mapping: the config is the independent definition of "correct", and a transform written while looking at it would be checked against its own answer key. The agent receives only the two schemas, through `read_schema`, and the task description, passed in as text. The agent package does no file I/O, and its tools take no paths.
+
 **Orchestrator (`amigo/orchestrator/`).** A state machine for each run:
 
 `PENDING → PLANNING → SAMPLE_RUN → SAMPLE_CHECK → (back to PLANNING on failure) → LOADING → FINAL_CHECK → AWAITING_APPROVAL → CUTOVER → DONE`, or `FAILED` / `REJECTED` / `ROLLED_BACK`.
@@ -138,7 +140,7 @@ The checker always compares against the real source database, never against land
 │   ├── api/
 │   └── cli.py
 ├── tests/
-│   └── planted_bugs/      # one correct and six broken hand-written transforms
+│   └── planted_bugs/      # one correct and seven broken hand-written transforms
 └── frontend/
 ```
 
@@ -176,6 +178,7 @@ Planted bugs (hand-written transforms in `tests/planted_bugs/`, one SQL file eac
 4. Rounds amounts to whole dollars before converting to cents.
 5. Inserts orders whose `customer_id` doesn't exist in the target.
 6. Drops orphan orders without recording them in `amigo_meta.rejected_rows` (an inner join to customers, with no quarantine insert).
+7. A chunk-boundary off-by-one: `id > :lo` instead of `id >= :lo`, which skips the first row of every chunk. It's only visible when the transform runs chunk by chunk with real boundaries.
 
 ## Milestones
 
@@ -185,10 +188,12 @@ This is about 14 hours of focused work, so plan for two days rather than one. Ea
 Gate: `docker compose up` starts all three databases, and the source holds about 100,000 customers and 1,000,000 orders.
 
 **M1: checker (3 hours).** Per-chunk counts and SQL-side hashes, normalization, whole-table invariants, the JSON report, `configs/demo.toml`.
-Gate: `pytest` passes, which means the correct transform passes every check, and each of the six planted bugs fails at least one check with a report that names the table and key range or invariant. Planted bug 6 must fail the quarantine check specifically.
+Gate: `pytest` passes, which means the correct transform passes every check, and each of the seven planted bugs fails at least one check with a report that names the table and key range or invariant. Planted bug 6 must fail the quarantine check specifically. Each planted-bug test first asserts that the transform executed without a SQL error, then asserts which checks failed, so a typo in a bug file can never count as a caught bug.
 
 **M2: chunk engine (3 hours).** Chunk planning, `COPY` into landing tables, transform per chunk into `app_next`, per-chunk verification, the ledger, the worker pool, resume, cutover and rollback. Use the hand-written correct transform; no agent yet.
-Gate: a full run of the correct transform loads all 1,000,000 orders into `app_next` and every chunk passes. Killing the process halfway and running `amigo resume` finishes the run without duplicating or skipping any chunk (verified by final counts and hashes). Cutover and rollback both work.
+Gate: a full run of the correct transform loads all 1,000,000 orders into `app_next` and every chunk passes. Killing the process halfway and running `amigo resume` finishes the run without duplicating or skipping any chunk (verified by final counts and hashes). Cutover and rollback both work. Also:
+- Every planted bug (1 to 7) runs through the real chunk engine, chunk by chunk with 4 workers, and is caught.
+- The resume test kills the engine with `SIGKILL` while a chunk's `COPY` is in flight, not between chunks, then resumes and verifies that no chunk is duplicated or skipped.
 
 **M3: agent and orchestrator (2 hours).** Agent with its two tools, the retry loop that feeds back the checker report, the state machine, events in SQLite, and the CLI (`amigo run`, `amigo resume`, `amigo rollback`).
 Gate: `amigo run` ends in `AWAITING_APPROVAL` with the sample run and the full load passing every check, and the live `app` schema unchanged.
@@ -229,6 +234,7 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - Never weaken, skip or delete a checker or engine test to make a gate pass. If a test seems wrong, stop and explain why.
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
 - Every read connection uses `amigo_reader`, which has SELECT-only grants. Read-only access must be enforced by the database, never just by naming or a session setting.
+- The agent must never read `configs/` or the checker's column mapping. It gets only the two schemas (through `read_schema`) and the task description, passed in as text. The agent package does no file I/O. Add a test that fails if the agent's tools can reach `configs/`.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.
 
