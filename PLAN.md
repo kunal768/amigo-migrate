@@ -35,6 +35,14 @@ Out of scope for now: other engines, files, warehouses and APIs; live migrations
 - TypeScript, React, Vite, Tailwind CSS and shadcn/ui for the UI, with TanStack Query for data fetching and Shiki for SQL highlighting.
 - Docker Compose for the three Postgres databases.
 
+### Database settings
+
+All three Postgres containers run with durability at the defaults: `fsync = on`, `synchronous_commit = on`, `full_page_writes = on`, `wal_level = replica`. Amigo never turns these off.
+
+The one write-ahead-log setting Amigo changes is `max_wal_size = 256MB` (the Postgres default is 1GB). It is a soft checkpoint trigger: once that much WAL has been written since the last checkpoint, Postgres starts a new one and can recycle the old WAL. It doesn't affect durability: every commit is still flushed to disk before it is acknowledged. The cost is more frequent checkpoints during bulk loads (more disk I/O, and somewhat more total WAL because of full-page images after each checkpoint); the benefit is that WAL can't grow to several GB per database, which filled the development machine's disk during M2. Crash recovery is also faster.
+
+One durability trade-off is deliberate and separate: landing tables (`amigo_landing.*`) are `UNLOGGED`. They skip WAL, and Postgres empties them after a server crash. That's safe because a chunk's landing rows are inserted and deleted inside the chunk's own transaction and are never committed.
+
 ## How data moves (the main design decision)
 
 Postgres can't run one SQL statement that reads from one database and writes to another, and the agent's transform is an `INSERT ... SELECT` from `legacy` tables into `app` tables. So the raw rows have to be next to the destination when the transform runs. Amigo does this the way production migration tools do: in chunks.
@@ -247,5 +255,6 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - A Go version of the checker, using the same config and report format.
 - Connectors for CSV and Parquet (pyarrow), DuckDB, a cloud warehouse, and REST APIs.
 - A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
+- Cleanup path for quarantined rows: `amigo_meta.rejected_rows` keeps every run's rows as an audit record, including runs that failed. Add `amigo prune --older-than <age>`, which deletes rejected rows (and ledger chunk rows) for runs in a final state (`failed`, `abandoned`, `rolled_back`, or `cut_over` older than the given age), records what it deleted in the audit log, and never touches a run that is loading, loaded, verified or awaiting approval.
 - Sample parents by reference: instead of loading a parent table in full during a sample run, load only the parent rows that the sampled child chunks reference.
 - Live migrations: after the chunked full load, replay changes from the source's write-ahead log (CDC) until the target catches up, then cut over. The chunk ledger and shadow schema already fit this design.
