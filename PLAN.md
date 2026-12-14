@@ -1,0 +1,229 @@
+# Amigo: build plan
+
+## Name
+
+The project is called **Amigo** (a-MIG-o, for migration). The GitHub repo and the PyPI package are both `amigo-migrate`, because `amigo` is already taken on PyPI. Use `amigo` as the CLI command and as the Python import name (`import amigo`).
+
+## What this is
+
+A harness for AI agents that do data engineering work. The agent reads a source and a target and writes the transformation. Amigo then moves the data in chunks, checks every chunk with plain code (no model involved), and loads everything into a shadow copy of the target. The live target only changes when every check has passed and a person approves the cutover.
+
+The reason it exists: AI-written migrations and pipelines often look right while silently dropping or corrupting rows. Amigo is built to catch that before production data is touched, and to work on tables too large to copy or check in one go.
+
+## Scope for the first build
+
+In scope:
+
+- Postgres to Postgres, three databases in Docker: source, staging, target.
+- Large tables from the start: about 100,000 customers and 1,000,000 orders in the demo.
+- Chunked, parallel, resumable data movement with a chunk ledger.
+- Per-chunk verification plus whole-table checks before cutover.
+- Shadow-schema loading with an atomic cutover and a one-step rollback.
+- The agent loop, an API, and a web UI.
+
+Out of scope for now: other engines, files, warehouses and APIs; live migrations with change data capture (CDC); a second model that writes an independent mapping. These are listed under "Later".
+
+## Stack
+
+- Python 3.12, managed with `uv`, for the checker, agent, chunk engine, orchestrator and API.
+  - `psycopg` (v3), using its `COPY` support for bulk transfer and `psycopg_pool` for connections
+  - `anthropic` SDK for the model
+  - `pydantic` for config, events and reports
+  - `fastapi` + `uvicorn` for the API, with server-sent events (SSE) for live updates
+  - `sqlite3` for run history and the audit log
+  - `pytest` for tests
+- TypeScript, React, Vite, Tailwind CSS and shadcn/ui for the UI, with TanStack Query for data fetching and Shiki for SQL highlighting.
+- Docker Compose for the three Postgres databases.
+
+## How data moves (the main design decision)
+
+Postgres can't run one SQL statement that reads from one database and writes to another, and the agent's transform is an `INSERT ... SELECT` from `legacy` tables into `app` tables. So the raw rows have to be next to the destination when the transform runs. Amigo does this the way production migration tools do: in chunks.
+
+1. **Plan chunks.** For each source table, split the primary key range into chunks of about 10,000 rows. Boundaries are computed once at the start of a run and stored, so every worker and every resume uses the same chunks.
+2. **Copy one chunk.** Stream that key range from the source into a landing table in the destination database (`amigo_landing.<table>`) with Postgres `COPY`. `COPY` is the fastest bulk path Postgres has. Landing tables are `UNLOGGED`, since they are temporary.
+3. **Transform one chunk.** Run the agent's SQL with the chunk's bounds filled in (`WHERE id >= :lo AND id < :hi`), writing into the shadow schema `app_next`.
+4. **Verify one chunk.** Before committing, compare the chunk's row count and hash on the source and in `app_next`. Hashes are computed inside Postgres with SQL, so rows never travel to Python just to be hashed.
+5. **Commit and record.** The chunk's rows and its ledger entry (`amigo_meta.chunks`) are committed in the same transaction. A chunk is either fully written and recorded, or not written at all.
+6. **Clean up.** Truncate that chunk's landing rows. At most a few chunks of raw data exist in the destination at any time, so disk use stays bounded no matter how large the source is.
+
+Workers process chunks in parallel (4 by default). Tables run in foreign-key order, so `customers` finishes before `orders` starts.
+
+If a run dies, `amigo resume <run_id>` reads the ledger, skips finished chunks, and continues. Nothing is copied twice and nothing is skipped.
+
+**Why not `postgres_fdw`?** FDW lets one database query another, but it doesn't reduce data movement for a migration: every row still crosses the network. A single large `INSERT ... SELECT` through FDW can't run in parallel or resume, and it holds one huge transaction. It also requires storing source credentials inside the destination databases. Chunked `COPY` is faster, resumable and simpler to secure.
+
+**Why a shadow schema?** Chunks commit one at a time, so a half-finished run would otherwise leave the live `app` schema half migrated. Instead, every chunk goes into `app_next`. When all chunks pass and the whole-table checks pass, cutover renames the schemas in one transaction (`app` becomes `app_prev`, `app_next` becomes `app`). That swap is instant, and rollback is the same rename in reverse. The live schema is never in a partial state.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["Web UI<br/>React + shadcn/ui"] -- "REST + SSE" --> API["API<br/>FastAPI"]
+  API --> ORCH["Orchestrator<br/>run state machine"]
+  ORCH --> AGENT["Agent<br/>LLM writes transform"]
+  ORCH --> ENGINE["Chunk engine<br/>COPY, workers, ledger"]
+  ORCH --> CHECK["Checker<br/>plain code, no LLM"]
+  ORCH --> CUT["Cutover<br/>only after approval"]
+  ORCH --> STORE[("SQLite<br/>runs, events, audit")]
+  AGENT -- "read schema" --> SRC[("Source DB")]
+  ENGINE -- "COPY chunks" --> SRC
+  ENGINE -- "sample run" --> STG[("Staging DB")]
+  ENGINE -- "full run into app_next" --> TGT[("Target DB")]
+  CHECK -- "compare" --> SRC
+  CHECK -- "compare" --> STG
+  CHECK -- "compare" --> TGT
+  CUT -- "rename schemas" --> TGT
+```
+
+### Components
+
+**Checker (`amigo/checker/`).** Takes a TOML config and connections, and returns a JSON report. It never imports from the agent, and the agent never imports from it. Two levels of checks:
+
+- Per chunk: row count, and a hash over the columns that should be copied unchanged (IDs, emails), computed in SQL as an ordered aggregate over the key range. Values are normalized inside the SQL expression before hashing: timestamps to UTC, numbers to a fixed scale, NULL and empty string handled the same way on both sides.
+- Whole table, before cutover: total row counts, and invariants from the config, written as pairs of SQL queries that must return equal results on source and target. Examples: `sum(amount)*100` over non-orphan source orders equals `sum(amount_cents)` on target; every `orders.customer_id` exists in `customers`; no NULLs in `email`.
+- Quarantine, for tables that can reject rows (`orders` in the demo). The checker finds orphans on its own, with an anti-join on the source (`legacy.orders` with no matching `legacy.customers`). It never trusts the transform's idea of what an orphan is. It then verifies two things, per chunk and for the whole table:
+  1. Source order count = loaded orders + rejected orders.
+  2. The set of rejected keys exactly equals the set of orphan keys. Both sides compute a count and an ordered SQL hash of their keys over the key range, and the checker compares them. Only when they differ does it fetch the keys in that one chunk, to report which are missing from quarantine and which were quarantined wrongly. Counts alone can't catch a transform that quarantines the wrong rows while loading an orphan in their place, but the set comparison can.
+
+The checker always compares against the real source database, never against landing tables. If the copy step loses rows, the checker catches it like any other bug.
+
+**Chunk engine (`amigo/engine/`).** Plans chunk boundaries, runs the copy, transform, verify and commit steps for each chunk, manages the worker pool, writes the ledger, and handles resume. It runs in two modes: a sample run in staging (a few chunks from the start, middle and end of each table) and a full run into the target's `app_next`.
+
+**Agent (`amigo/agent/`).** Gets both schemas and a short task description, and returns one SQL transform per target table. Each transform must use the `:lo` and `:hi` placeholders on the driving table's key; the engine rejects any transform without them. The agent has exactly two tools, `read_schema(side)` and `submit_transform(table, sql)`, and no tool that writes to any database. When checks fail, it receives the checker's report and tries again, up to 3 attempts.
+
+**Orchestrator (`amigo/orchestrator/`).** A state machine for each run:
+
+`PENDING → PLANNING → SAMPLE_RUN → SAMPLE_CHECK → (back to PLANNING on failure) → LOADING → FINAL_CHECK → AWAITING_APPROVAL → CUTOVER → DONE`, or `FAILED` / `REJECTED` / `ROLLED_BACK`.
+
+`LOADING` writes only to `app_next`, which nothing reads, so it doesn't need approval. Approval guards the cutover, the only step that changes what the live schema contains. Every state change, agent step and chunk result is written to SQLite as an event and streamed to the UI.
+
+**Cutover (`amigo/cutover/`).** The only code allowed to rename schemas in the target. It requires an approval record (who approved and when), performs the rename in one transaction, and keeps `app_prev` for rollback. `amigo rollback <run_id>` swaps the schemas back.
+
+**API (`amigo/api/`).** Endpoints:
+
+- `POST /runs` starts a run
+- `POST /runs/{id}/resume`
+- `GET /runs`, `GET /runs/{id}`
+- `GET /runs/{id}/events` (SSE stream)
+- `GET /runs/{id}/chunks` (ledger state for the progress grid)
+- `GET /runs/{id}/report` (latest checker report)
+- `POST /runs/{id}/approve`, `POST /runs/{id}/reject`, `POST /runs/{id}/rollback`
+
+### Repo layout
+
+```
+.
+├── PLAN.md
+├── CLAUDE.md
+├── docker-compose.yml
+├── pyproject.toml
+├── seed/                  # source schema, target schema, data generator
+├── configs/demo.toml      # checker config for the demo scenario
+├── amigo/
+│   ├── checker/
+│   ├── engine/
+│   ├── agent/
+│   ├── orchestrator/
+│   ├── cutover/
+│   ├── api/
+│   └── cli.py
+├── tests/
+│   └── planted_bugs/      # one correct and six broken hand-written transforms
+└── frontend/
+```
+
+## Demo scenario
+
+The source is a legacy schema and the target is a cleaned-up one, so the transform has to change the data. Plain copying can't pass the checks.
+
+Source (`legacy`):
+
+- `customers(id, full_name text, email text, phone text, created_at timestamp)`, where `created_at` is local time with no zone
+- `orders(id, customer_id, amount text, status int, placed_at timestamp)`, where `amount` is text like `"12.50"` and `status` is a code from 1 to 4
+
+Target (`app`):
+
+- `customers(id, first_name, last_name, email, phone, created_at timestamptz)`
+- `orders(id, customer_id, amount_cents bigint, status order_status, placed_at timestamptz)`, where `order_status` is an enum
+
+The seed generator uses `generate_series` in SQL so it runs in seconds. It creates about 100,000 customers and 1,000,000 orders, with gaps in the ID sequences (so chunks aren't all the same size), NULL emails and phones, one-word and three-word names, unicode names, 300-character strings, amounts with odd formats (`"12.5"`, `" 7.00 "`), and timestamps near daylight-saving changes.
+
+### Orphan orders and quarantine
+
+About 0.1% of source orders (around 1,000) are orphans: their `customer_id` doesn't exist in `legacy.customers`. The legacy schema has no foreign key, so this is valid source data, and the target's foreign key would reject these rows.
+
+Orphans are quarantined, never silently dropped:
+
+- The orders transform writes valid orders to `app_next.orders` and orphans to `amigo_meta.rejected_rows(run_id, table_name, source_key, reason)`, with the reason `orphan_customer_id`. Both writes happen in one statement, using a data-modifying CTE, with the `:lo`/`:hi` chunk bounds and a `:run_id` placeholder. The engine fills these in, the same way it fills in the chunk bounds.
+- Rejected rows commit in the same transaction as the chunk's ledger entry. A resumed run never duplicates or loses a quarantined row.
+- `rejected_rows` is part of the run's audit trail. Cutover doesn't move it, and the UI shows it on the run detail page.
+
+Planted bugs (hand-written transforms in `tests/planted_bugs/`, one SQL file each):
+
+1. Drops customers with NULL email (a stray `WHERE email IS NOT NULL`).
+2. Truncates `full_name` to 50 characters.
+3. Shifts `created_at` by treating local time as UTC.
+4. Rounds amounts to whole dollars before converting to cents.
+5. Inserts orders whose `customer_id` doesn't exist in the target.
+6. Drops orphan orders without recording them in `amigo_meta.rejected_rows` (an inner join to customers, with no quarantine insert).
+
+## Milestones
+
+This is about 14 hours of focused work, so plan for two days rather than one. Each milestone has a gate, which is a check that must pass before moving on. If time runs short, cut UI polish, never checker or engine tests.
+
+**M0: scaffold and seed (1 hour).** Repo layout, `docker-compose.yml`, the seed generator, the `uv` project, the Vite app.
+Gate: `docker compose up` starts all three databases, and the source holds about 100,000 customers and 1,000,000 orders.
+
+**M1: checker (3 hours).** Per-chunk counts and SQL-side hashes, normalization, whole-table invariants, the JSON report, `configs/demo.toml`.
+Gate: `pytest` passes, which means the correct transform passes every check, and each of the six planted bugs fails at least one check with a report that names the table and key range or invariant. Planted bug 6 must fail the quarantine check specifically.
+
+**M2: chunk engine (3 hours).** Chunk planning, `COPY` into landing tables, transform per chunk into `app_next`, per-chunk verification, the ledger, the worker pool, resume, cutover and rollback. Use the hand-written correct transform; no agent yet.
+Gate: a full run of the correct transform loads all 1,000,000 orders into `app_next` and every chunk passes. Killing the process halfway and running `amigo resume` finishes the run without duplicating or skipping any chunk (verified by final counts and hashes). Cutover and rollback both work.
+
+**M3: agent and orchestrator (2 hours).** Agent with its two tools, the retry loop that feeds back the checker report, the state machine, events in SQLite, and the CLI (`amigo run`, `amigo resume`, `amigo rollback`).
+Gate: `amigo run` ends in `AWAITING_APPROVAL` with the sample run and the full load passing every check, and the live `app` schema unchanged.
+
+**M4: API and approval (1 hour).** FastAPI endpoints, the SSE stream, approval, rejection and rollback.
+Gate: with `curl`, start a run, approve it, and see the cutover happen. Roll it back and see the previous schema restored.
+
+**M5: UI (3 hours).** Pages from the UI spec below, connected to the API.
+Gate: a full run can be started, watched live, inspected, approved and rolled back from the browser.
+
+**M6: demo and README (1 hour).** Add a "sabotage" toggle that swaps in planted bug 1 on the first attempt. Record two short screen captures: the checker catching the bug and the agent fixing it, and a run killed halfway then resumed. Write the README: what it is, why it's useful, how to run it, current limits.
+Gate: someone who has never seen the project can follow the README and run both demos.
+
+## UI spec
+
+Design direction: a calm, dense tool for engineers, in the style of Linear, Vercel or Supabase dashboards. Dark mode by default with a light mode toggle. One neutral palette plus one accent color, with green, amber and red reserved for status. Inter for text and JetBrains Mono for SQL, keys and numbers. No stock dashboard template, no gradients, no emoji.
+
+Pages:
+
+1. **Runs list.** Table of runs with status badge, source and target, start time, duration, rows moved, chunks done out of total, and checks passed out of total. A "New run" button.
+2. **New run.** A short form: pick the config, set chunk size and worker count, and turn the sabotage toggle on or off. Show the tables, estimated chunk counts and invariants before starting.
+3. **Run detail.** The main screen:
+   - A live timeline on the left, streamed over SSE: each state change and agent step, with timestamps and attempt numbers. A failed attempt shows the checks that failed and then the retry.
+   - A chunk grid at the top: one small cell per chunk, grouped by table, colored by status (pending, copying, verifying, done, failed). Rows per second and an estimated time remaining sit above it. Clicking a cell shows that chunk's key range, row counts and hashes on both sides.
+   - The transform in the center: highlighted SQL for the current attempt, with tabs for earlier attempts and a diff between attempts.
+   - Check results on the right: one row per check with pass or fail and source and target values. Clicking a failed check shows sample rows from both sides.
+4. **Approval panel.** Fixed at the bottom of the run detail page when the run is `AWAITING_APPROVAL`: a summary (tables, rows loaded, chunks verified, invariants passed), and Approve cutover and Reject buttons. Approve asks for the approver's name and a confirmation. After cutover, the same spot shows a Roll back button.
+5. **Audit log.** A read-only table of every approval, rejection, cutover and rollback, filterable by run.
+
+Details that make it feel finished: skeleton loading states, empty states with one line of guidance, toasts for actions, keyboard shortcut `A` to approve and `R` to reject on the approval panel, and relative times with exact times on hover.
+
+## Rules for the coding agent (copy into CLAUDE.md)
+
+- Work one milestone at a time. Run the gate at the end of each milestone, report the result, and commit before starting the next one.
+- `amigo/checker/` must not import from `amigo/agent/`, and the agent must not import from the checker. Add a test that fails if either import appears.
+- Only `amigo/engine/` may write to `app_next`, `amigo_landing` and `amigo_meta` in the target, and only `amigo/cutover/` may rename schemas. Add a test that fails if any other module uses the target's write connection.
+- The checker always reads the real source database, never landing tables.
+- Never weaken, skip or delete a checker or engine test to make a gate pass. If a test seems wrong, stop and explain why.
+- Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
+- Keep secrets in `.env` (not committed). Commit a `.env.example`.
+- Keep the checker's functions small and readable. Each check should be easy to explain in an interview.
+
+## Later
+
+- A Go version of the checker, using the same config and report format.
+- Connectors for CSV and Parquet (pyarrow), DuckDB, a cloud warehouse, and REST APIs.
+- A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
+- Live migrations: after the chunked full load, replay changes from the source's write-ahead log (CDC) until the target catches up, then cut over. The chunk ledger and shadow schema already fit this design.

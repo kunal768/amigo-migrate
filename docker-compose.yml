@@ -1,0 +1,65 @@
+# Three Postgres databases for Amigo: source (legacy data), staging (sample
+# runs) and target (shadow load + cutover). Host ports avoid a local 5432.
+x-postgres: &postgres
+  image: postgres:17
+  shm_size: 256mb
+  command:
+    - postgres
+    - -c
+    - shared_buffers=256MB
+    - -c
+    - maintenance_work_mem=256MB
+    - -c
+    - max_wal_size=2GB
+    - -c
+    - timezone=UTC
+  healthcheck:
+    # TCP check: during initdb the server listens only on a unix socket,
+    # so this stays unhealthy until seeding has finished.
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d amigo"]
+    interval: 2s
+    timeout: 3s
+    retries: 150
+
+x-env: &env
+  POSTGRES_DB: amigo
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-amigo_admin}
+  AMIGO_READER_PASSWORD: ${AMIGO_READER_PASSWORD:-amigo_reader}
+  AMIGO_WRITER_PASSWORD: ${AMIGO_WRITER_PASSWORD:-amigo_writer}
+
+services:
+  source:
+    <<: *postgres
+    ports: ["5433:5432"]
+    environment:
+      <<: *env
+      AMIGO_CREATE_WRITER: "0"
+    volumes:
+      - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
+      - ./seed/source/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./seed/source/02_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+
+  staging:
+    <<: *postgres
+    ports: ["5434:5432"]
+    environment:
+      <<: *env
+      AMIGO_CREATE_WRITER: "1"
+    volumes:
+      - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
+      - ./seed/target/01_app.sql:/docker-entrypoint-initdb.d/01_app.sql:ro
+      - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
+      - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro
+
+  target:
+    <<: *postgres
+    ports: ["5435:5432"]
+    environment:
+      <<: *env
+      AMIGO_CREATE_WRITER: "1"
+    volumes:
+      - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
+      - ./seed/target/01_app.sql:/docker-entrypoint-initdb.d/01_app.sql:ro
+      - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
+      - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro

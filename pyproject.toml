@@ -1,0 +1,31 @@
+[project]
+name = "amigo-migrate"
+version = "0.1.0"
+description = "Amigo: a harness for AI-written data migrations, with chunked loading, plain-code verification and approved cutover."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic",
+    "fastapi",
+    "psycopg[binary]>=3.2",
+    "psycopg-pool>=3.2",
+    "pydantic>=2",
+    "python-dotenv",
+    "uvicorn[standard]",
+]
+
+[project.scripts]
+amigo = "amigo.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["amigo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
