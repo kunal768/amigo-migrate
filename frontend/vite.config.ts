@@ -9,7 +9,8 @@ export default defineConfig({
     alias: { '@': path.resolve(__dirname, './src') },
   },
   server: {
-    // API lands in M4; the UI calls /api/* and Vite forwards it.
-    proxy: { '/api': { target: 'http://localhost:8000', rewrite: (p) => p.replace(/^\/api/, '') } },
+    // Same origin in development: the UI calls /api/* and Vite forwards it, unchanged,
+    // to FastAPI (`amigo serve`). In production FastAPI serves the built UI. No CORS.
+    proxy: { '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false } },
   },
 })

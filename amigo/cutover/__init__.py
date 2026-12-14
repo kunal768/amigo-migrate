@@ -4,6 +4,7 @@ rollback set amigo_meta.runs.status inside that same transaction.
 
     cutover       app -> app_prev, app_next -> app         status: cut_over
     rollback      app -> app_next, app_prev -> app         status: rolled_back
+    reject        DROP SCHEMA app_next (frees the disk)      status: rejected
     discard_prev  DROP SCHEMA app_prev (after the user retypes the run id)
 """
 
@@ -54,6 +55,18 @@ def rollback(run_id: str, db: str = "target") -> None:
         _rename(conn, PREV, LIVE)
         _comment(conn, LIVE, f"restored by rollback of amigo run {run_id} at {datetime.now(UTC).isoformat()}")
         ledger.set_run_status(conn, run_id, "rolled_back")
+
+
+def reject(run_id: str, db: str = "target") -> None:
+    """A person rejected the verified load: mark it rejected and drop app_next."""
+    with connect_writer(db, autocommit=True) as conn, conn.transaction():
+        run = ledger.get_run(conn, run_id, for_update=True)
+        if run.mode != "full" or run.status != "verified":
+            raise CutoverError(f"run {run_id} is a {run.mode} run with status {run.status}; only a verified full run "
+                               "can be rejected")
+        conn.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
+        conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(NEXT)))
+        ledger.set_run_status(conn, run_id, "rejected")
 
 
 def discard_prev(run_id: str, typed_run_id: str, db: str = "target") -> None:

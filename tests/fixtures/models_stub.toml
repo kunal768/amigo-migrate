@@ -1,0 +1,20 @@
+# TEST-ONLY endpoint config: the stub model server (scripts/stub_model.py).
+# Never copy this endpoint into configs/models.toml (a test checks that).
+default_endpoint = "stub"
+
+[budgets]
+max_tokens = 400000
+max_cost_usd = 5.0
+max_wall_seconds = 1800
+context_fraction = 0.9
+
+[endpoints.stub]
+base_url = "http://127.0.0.1:11555/v1"
+model = "stub-correct-transforms"
+api_key_env = ""
+locality = "internal"
+context_window = 32768
+max_output_tokens = 4096
+timeout_seconds = 30
+supports_tools = false
+prices = { input = 0, cached_input = 0, output = 0 }

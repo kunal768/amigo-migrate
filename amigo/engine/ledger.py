@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from amigo.engine.plan import Chunk
 
-RUN_STATUSES = ("loading", "loaded", "failed", "verified", "cut_over", "rolled_back", "abandoned")
+RUN_STATUSES = ("loading", "loaded", "failed", "verified", "cut_over", "rolled_back", "abandoned", "rejected")
 
 DDL = """
 CREATE TABLE IF NOT EXISTS amigo_meta.runs (
@@ -27,9 +27,7 @@ CREATE TABLE IF NOT EXISTS amigo_meta.runs (
     workers           int         NOT NULL,
     transforms        jsonb       NOT NULL,   -- {table: sql}, exactly as run
     transforms_sha256 text        NOT NULL,
-    status            text        NOT NULL CHECK (status IN (
-                          'loading', 'loaded', 'failed', 'verified',
-                          'cut_over', 'rolled_back', 'abandoned')),
+    status            text        NOT NULL,
     report            jsonb,                  -- final checker report
     created_at        timestamptz NOT NULL DEFAULT now(),
     updated_at        timestamptz NOT NULL DEFAULT now()
@@ -54,6 +52,11 @@ CREATE TABLE IF NOT EXISTS amigo_meta.chunks (
     failure       jsonb,         -- checker failures, keyed by check name
     PRIMARY KEY (run_id, table_name, seq)
 );
+-- Upgrades for ledgers created by earlier versions.
+ALTER TABLE amigo_meta.runs ADD COLUMN IF NOT EXISTS config_json jsonb;  -- the checker config this run uses
+ALTER TABLE amigo_meta.runs DROP CONSTRAINT IF EXISTS runs_status_check;
+ALTER TABLE amigo_meta.runs ADD CONSTRAINT runs_status_check CHECK (status IN (
+    'loading', 'loaded', 'failed', 'verified', 'cut_over', 'rolled_back', 'abandoned', 'rejected'));
 """
 
 
@@ -68,6 +71,7 @@ class Run:
     transforms: dict[str, str]
     status: str
     report: dict | None
+    config_json: dict | None = None
 
 
 def ensure_tables(conn: psycopg.Connection) -> None:
@@ -83,11 +87,11 @@ def create_run(conn: psycopg.Connection, run: Run, chunks: list[Chunk]) -> None:
     conn.execute(
         """
         INSERT INTO amigo_meta.runs (run_id, config_path, config_name, mode, target_schema,
-                                     workers, transforms, transforms_sha256, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'loading')
+                                     workers, transforms, transforms_sha256, status, config_json)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'loading', %s)
         """,
         (run.run_id, run.config_path, run.config_name, run.mode, run.target_schema, run.workers,
-         Jsonb(run.transforms), transforms_sha256(run.transforms)),
+         Jsonb(run.transforms), transforms_sha256(run.transforms), Jsonb(run.config_json)),
     )
     with conn.cursor() as cur:
         cur.executemany(

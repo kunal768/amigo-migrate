@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS runs (
     last_feedback  TEXT,                   -- policy-filtered text, for resume
     sample_run_ids TEXT NOT NULL DEFAULT '[]',
     load_run_id    TEXT,
-    started_by     TEXT
+    started_by     TEXT,
+    dry_run        INTEGER NOT NULL DEFAULT 0,
+    snapshot       TEXT,                   -- JSON: checker config, endpoint, budgets, task text
+    config_hash    TEXT                    -- sha256 of the snapshot
 );
 CREATE TABLE IF NOT EXISTS events (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,7 +57,9 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 """
 
-JSON_FIELDS = {"budgets", "transforms", "sample_run_ids"}
+JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot"}
+# Columns added after the first release, for state databases created earlier.
+MIGRATIONS = {"runs": {"dry_run": "INTEGER NOT NULL DEFAULT 0", "snapshot": "TEXT", "config_hash": "TEXT"}}
 
 
 def now() -> str:
@@ -67,7 +72,13 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()  # engine workers emit events from threads
         with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")  # the API reads while a run writes
             self._conn.executescript(SCHEMA)
+            for table, columns in MIGRATIONS.items():
+                have = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                for name, decl in columns.items():
+                    if name not in have:
+                        self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def create_run(self, **fields: Any) -> None:
         fields = {**fields, "created_at": now(), "updated_at": now()}
@@ -101,6 +112,23 @@ class Store:
         with self._lock:
             rows = self._conn.execute(sql, (run_id, type_) if type_ else (run_id,)).fetchall()
         return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+
+    def list_runs(self, limit: int = 200) -> list[dict]:
+        with self._lock:
+            ids = [r[0] for r in self._conn.execute("SELECT id FROM runs ORDER BY created_at DESC LIMIT ?", (limit,))]
+        return [self.get_run(i) for i in ids]
+
+    def events_after(self, run_id: str, after_id: int, limit: int = 500) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?",
+                                      (run_id, after_id, limit)).fetchall()
+        return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+
+    def audit(self, run_id: str | None = None, limit: int = 1000) -> list[dict]:
+        sql = "SELECT * FROM audit" + (" WHERE run_id = ?" if run_id else "") + " ORDER BY id DESC LIMIT ?"
+        with self._lock:
+            rows = self._conn.execute(sql, (run_id, limit) if run_id else (limit,)).fetchall()
+        return [{**dict(r), "detail": json.loads(r["detail"])} for r in rows]
 
     def add_audit(self, user: str, role: str, action: str, run_id: str | None, detail: dict) -> None:
         with self._lock:

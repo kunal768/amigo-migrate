@@ -22,6 +22,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"amigo {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p = sub.add_parser("serve", help="run the API (and the built UI) on one origin")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+
+    p = sub.add_parser("admin", help="local administration (needs access to the state database)")
+    admin = p.add_subparsers(dest="admin_command", required=True)
+    cu = admin.add_parser("create-user", help="create a user; the first admin is created this way")
+    cu.add_argument("--username", required=True)
+    cu.add_argument("--role", action="append", required=True, choices=["viewer", "operator", "approver", "admin"])
+    cu.add_argument("--password-env", help="read the password from this environment variable (else prompt)")
+
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
     p.add_argument("--config", default="configs/demo.toml")
     p.add_argument("--task", default="tasks/demo.md")
@@ -30,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--policy", choices=["schema_only", "masked", "raw"], default="masked")
     p.add_argument("--max-attempts", type=int, default=3)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--dry-run", action="store_true", help="sample run only (staging); never touches the target")
     tools = p.add_mutually_exclusive_group()
     tools.add_argument("--tools", dest="use_tools", action="store_true", default=None,
                        help="use tool calls (overrides the endpoint's supports_tools)")
@@ -96,6 +108,36 @@ def cmd_load(args) -> int:
                          run_id=args.run_id, on_event=_progress))
 
 
+def cmd_serve(args) -> int:
+    import uvicorn
+
+    from amigo.api.app import create_app
+
+    uvicorn.run(create_app(), host=args.host, port=args.port)
+    return 0
+
+
+def cmd_admin(args) -> int:
+    import getpass
+    import os
+
+    from amigo import settings
+    from amigo.auth import AuthError, AuthStore
+
+    password = os.environ.get(args.password_env, "") if args.password_env else getpass.getpass("Password: ")
+    try:
+        AuthStore(settings.state_db_path()).create_user(args.username, password, args.role)
+    except AuthError as exc:
+        print(f"not created: {exc}", file=sys.stderr)
+        return 1
+    from amigo.orchestrator.store import Store
+
+    Store(settings.state_db_path()).add_audit("local-cli", "admin", "user_created", None,
+                                              {"username": args.username, "roles": sorted(args.role)})
+    print(f"created {args.username} with roles {sorted(set(args.role))}")
+    return 0
+
+
 def _orchestrator():
     from amigo import settings
     from amigo.orchestrator.runner import Orchestrator
@@ -117,7 +159,7 @@ def cmd_run(args) -> int:
     orch = _orchestrator()
     try:
         run_id = orch.start(RunOptions(args.config, args.task, args.models, args.endpoint, args.policy,
-                                       args.max_attempts, args.workers, args.use_tools))
+                                       args.max_attempts, args.workers, args.use_tools, dry_run=args.dry_run))
     except RunRefused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -211,7 +253,7 @@ def _engine_status(args) -> int:
 
 
 COMMANDS = {
-    "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
+    "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
     "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 

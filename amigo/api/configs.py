@@ -1,0 +1,80 @@
+"""Admin edits to configs/: validated before writing, comments preserved
+(tomlkit), written atomically, and returned as a diff for the audit log.
+Edits apply to later runs only: a running run uses its snapshot."""
+
+import difflib
+import os
+import re
+import tempfile
+from pathlib import Path
+
+import tomlkit
+
+from amigo.checker.config import load_config
+from amigo.models.endpoints import load_endpoints
+
+NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+ENDPOINT_FIELDS = {"base_url", "model", "api_key_env", "locality", "context_window", "max_output_tokens",
+                   "timeout_seconds", "supports_tools", "supports_strict_schema", "supports_prompt_caching",
+                   "max_malformed_calls_per_attempt", "prices"}
+
+
+class ConfigEditError(ValueError):
+    pass
+
+
+def config_path(configs_dir: Path, name: str) -> Path:
+    if not NAME.match(name):
+        raise ConfigEditError(f"invalid config name {name!r}")
+    path = configs_dir / f"{name}.toml"
+    if not path.exists() or name == "models":
+        raise ConfigEditError(f"no checker config {name!r}")
+    return path
+
+
+def set_column_tag(path: Path, table: str, column: str, sensitive: bool) -> str:
+    doc = tomlkit.parse(path.read_text())
+    for t in doc.get("tables", []):
+        if t.get("name") == table:
+            for c in t.get("columns", []):
+                if c.get("name") == column:
+                    if sensitive:
+                        c["sensitive"] = True
+                    elif "sensitive" in c:
+                        del c["sensitive"]
+                    return _write_validated(path, tomlkit.dumps(doc), load_config)
+    raise ConfigEditError(f"no column {table}.{column} in {path.name}")
+
+
+def update_endpoint(path: Path, name: str, changes: dict) -> str:
+    unknown = set(changes) - ENDPOINT_FIELDS
+    if unknown:
+        raise ConfigEditError(f"unknown endpoint field(s): {sorted(unknown)} (api keys are never stored here)")
+    doc = tomlkit.parse(path.read_text())
+    endpoints = doc.setdefault("endpoints", tomlkit.table())
+    if name not in endpoints:
+        if not NAME.match(name.replace("-", "_")):
+            raise ConfigEditError(f"invalid endpoint name {name!r}")
+        endpoints[name] = tomlkit.table()
+    for key, value in changes.items():
+        endpoints[name][key] = value
+    return _write_validated(path, tomlkit.dumps(doc), load_endpoints)
+
+
+def _write_validated(path: Path, new_text: str, validate) -> str:
+    """Validate the new text as a real config file, then swap it in atomically."""
+    old_text = path.read_text()
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".toml")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(new_text)
+        try:
+            validate(tmp)
+        except Exception as exc:  # pydantic, tomllib, ValueError: all mean "not a valid config"
+            raise ConfigEditError(f"rejected, the file would be invalid: {exc}") from exc
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return "".join(difflib.unified_diff(old_text.splitlines(True), new_text.splitlines(True),
+                                        f"a/{path.name}", f"b/{path.name}"))

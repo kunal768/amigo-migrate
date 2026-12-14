@@ -143,8 +143,12 @@ def test_masked_rounding_bug_still_shows_real_amounts(cfg, engine_findings):
     text = render(engine_findings["bug4_amount_rounded.orders.sql"], "masked", cfg)
     amounts = re.findall(r'"amount": \{\s*"source": ([\d.]+),\s*"target": ([\d.]+)', text)
     assert amounts, text[:2000]
-    assert any(float(s) != float(t) and abs(float(s) - float(t)) < 1 for s, t in amounts)
-    assert ("12.5", "13.0") in amounts  # key 1: '12.5' rounded to 13 dollars
+    # Which chunks fail first is a race between workers (fail-fast), so don't depend on one key:
+    # every sample must show the real amounts, the target being the source rounded to whole dollars.
+    from decimal import ROUND_HALF_UP, Decimal
+    for s, t in amounts:
+        assert Decimal(t) == Decimal(s).quantize(Decimal(1), rounding=ROUND_HALF_UP), (s, t)
+    assert any(Decimal(s) != Decimal(t) for s, t in amounts)
 
 
 def test_masked_time_zone_bug_still_shows_the_hour_shift(cfg, engine_findings):

@@ -162,17 +162,41 @@ Admins tag sensitive columns in the checker config (`sensitive = true`). A table
 
 **Cutover (`amigo/cutover/`).** The only code allowed to rename schemas in the target. It requires an approval record (who approved and when), performs the rename and sets `amigo_meta.runs.status` to `cut_over` in one transaction, and keeps `app_prev` for rollback. `amigo rollback <run_id>` swaps the schemas back and sets `rolled_back`, also in one transaction. Cutover refuses if `app_prev` already exists. `amigo discard-prev <run_id>` drops `app_prev`, and with it the ability to roll back, but only after the user retypes the run ID.
 
-**Permissions (M4).** Roles: `viewer` (read runs, reports and the audit log), `operator` (start runs and dry runs, resume), `approver` (cutover, reject, rollback), `admin` (connections, model endpoints, data-exposure policies, column tags, users and tokens). Local users with passwords and API tokens, both stored hashed. Separation of duties is an admin setting: when it's on, whoever started a run can't approve it. Every action goes into the audit log with the user, their role, the run and the time.
+**Permissions (M4).** Users can hold several roles; their permissions combine. Admin does not automatically get operator or approver powers, and approvers can't start runs without the operator role (a one-person install gives its user all four roles).
 
-**API (`amigo/api/`).** Every endpoint requires a user session or API token and checks the role. Endpoints:
+| | viewer | operator | approver | admin |
+|---|---|---|---|---|
+| read runs, events (SSE), chunks, reports, audit log | ✓ | ✓ | ✓ | ✓ |
+| start a run or dry run; resume | | ✓ | | |
+| approve (cutover), reject, roll back | | | ✓ | |
+| users and tokens, endpoints, policies, column tags, settings; view connections | | | | ✓ |
 
-- `POST /runs` starts a run
-- `POST /runs/{id}/resume`
-- `GET /runs`, `GET /runs/{id}`
-- `GET /runs/{id}/events` (SSE stream)
-- `GET /runs/{id}/chunks` (ledger state for the progress grid)
-- `GET /runs/{id}/report` (latest checker report)
-- `POST /runs/{id}/approve`, `POST /runs/{id}/reject`, `POST /runs/{id}/rollback`
+- Local users with passwords (scrypt, per-user salt) and API tokens (stored as SHA-256 hashes, shown once, optional expiry, revocable). The first admin is created locally with `amigo admin create-user`. `POST /api/auth/login` issues a 12-hour session token as an httpOnly, SameSite=Strict cookie for the UI; scripts use `Authorization: Bearer <token>`.
+- Login protection: `POST /api/auth/login` is rate-limited per username and per client address, and an account is locked for 15 minutes after 5 consecutive failures. Failed logins and lockouts are audited.
+- CSRF: cookie-authenticated mutating requests must also carry `X-Amigo-Request: 1`; Bearer-token requests don't need it.
+- Separation of duties is an admin setting: when it's on, whoever started a run can't approve or reject it.
+- Connections are read-only in the API (host, database and role; never passwords). Changing a connection means editing `.env` and restarting.
+- Every action goes into the audit log with the user, their role, the run and the time.
+
+**Data visibility for people.** API responses follow the same column tiers as model prompts: tagged sensitive columns appear only as descriptions (length, character classes, non-ASCII count) in reports, chunk details and failure samples, for every role. Quoted literals in SQL error messages are described the same way.
+
+**Config snapshot per run.** When a run starts, the checker config, the endpoint config and the task text it will use are snapshotted and stored on the run with a SHA-256 hash. The run uses only the snapshot from then on, including on resume, and the engine stores the checker config it ran with in its ledger. Admin edits apply to later runs only. The hash is shown in `GET /api/runs/{id}` and in the audit log.
+
+**Dry runs** run the sample in staging only and end in `SAMPLE_PASSED` (or `FAILED`); they never touch the target. **Approve** performs the cutover (`AWAITING_APPROVAL → CUTOVER → DONE`); if the cutover is refused, nothing changes and the run stays in `AWAITING_APPROVAL`. **Reject** (`AWAITING_APPROVAL → REJECTED`) marks the engine's load run `rejected` and drops `app_next` to free the disk, in one transaction in `amigo/cutover/`. **Roll back** moves `DONE → ROLLED_BACK`.
+
+**API (`amigo/api/`).** Everything lives under `/api`, and the UI is served from the same origin: in development the Vite dev server proxies `/api` to FastAPI; in production FastAPI serves the built UI. There is no CORS configuration. Every endpoint except login requires a session or API token and checks the role. Endpoints:
+
+- `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/me`
+- `POST /api/runs` (with `dry_run`), `POST /api/runs/{id}/resume`
+- `GET /api/runs`, `GET /api/runs/{id}`
+- `GET /api/runs/{id}/events` (SSE stream, resumable with `Last-Event-ID`)
+- `GET /api/runs/{id}/chunks` (ledger state for the progress grid)
+- `GET /api/runs/{id}/report` (latest checker report)
+- `POST /api/runs/{id}/approve` (with the run ID retyped as confirmation), `POST /api/runs/{id}/reject`, `POST /api/runs/{id}/rollback`
+- `GET /api/audit`
+- `/api/admin/...`: users, tokens, settings, connections (read-only), endpoints, column tags. Admin edits to `configs/` are validated before writing, written atomically with comments preserved, and audited with a diff.
+
+The M4 gate uses a stub OpenAI-compatible model server (`scripts/stub_model.py`) that answers with the hand-written correct transforms. It is reachable only through a test-only endpoint config (`tests/fixtures/models_stub.toml`), never through `configs/models.toml`.
 
 ### Repo layout
 
@@ -298,6 +322,10 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - Nothing reaches a model adapter without passing through `amigo/orchestrator/feedback.py`, which applies the run's data-exposure policy. Tagged columns are always masked, and tables with tagged columns may only go to endpoints marked `internal`. Tests must fail if a raw value of a tagged column, or any mapping expression from `configs/`, appears in any prompt.
 - The prompt prefix (system prompt, tool definitions, schemas, task description) contains nothing that changes per run or per attempt. A test checks that it is byte-identical across attempts.
 - Every user action goes into the audit log with the user and role (M4).
+- The API lives under `/api` and is same-origin with the UI; never add CORS. Cookie-authenticated mutating requests require `X-Amigo-Request: 1`.
+- API responses never contain a raw value of a tagged column, for any role. A test must fail if one does.
+- A run uses only the config snapshot taken when it started (checker config, endpoint, task), including on resume.
+- The stub model server is reachable only through a test-only endpoint config, never `configs/models.toml`.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.
 
@@ -311,5 +339,6 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - Opt-in parsing of tool calls written as text: a per-endpoint setting `tool_call_format = "native" | "text_json"` for models that write `{"name": ..., "arguments": ...}` as plain text instead of emitting OpenAI-format tool calls (as `qwen2.5-coder:7b` does through Ollama). Default `native`; until then such endpoints use `supports_tools = false` (fenced SQL), and a run whose malformed calls were all text tool calls fails with reason `tool_calls_as_text` and says so.
 - Rebuild the planning conversation from the event log after a crash. Today, resuming a run that died during `PLANNING` restarts the conversation from the stable prefix plus the last feedback; earlier attempts are lost from the model's context (they remain in the event log).
 - Native model adapters (Anthropic, Bedrock, Vertex, Azure OpenAI) behind the same interface, for features the OpenAI-compatible API doesn't expose (explicit prompt-cache control, server-side fallbacks).
+- Revealing tagged values to people: an admin-granted permission that lets a specific role see raw values of tagged columns in the API and UI, with every reveal audited.
 - Single sign-on with OIDC, mapping identity-provider groups to Amigo roles.
 - Live migrations: after the chunked full load, replay changes from the source's write-ahead log (CDC) until the target catches up, then cut over. The chunk ledger and shadow schema already fit this design.

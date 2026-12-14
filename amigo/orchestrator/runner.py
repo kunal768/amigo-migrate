@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from amigo import settings
+from amigo import cutover, settings
 from amigo.agent.budget import Budget, BudgetExceeded
 from amigo.agent.loop import Agent, AttemptResult
 from amigo.checker.config import Config, load_config
@@ -23,7 +23,7 @@ from amigo.models import Endpoint, ModelClient, load_endpoints
 from amigo.models.openai_compat import OpenAICompatibleClient
 from amigo.orchestrator import feedback
 from amigo.orchestrator.schema import read_schema
-from amigo.orchestrator.states import STOPS, check_transition
+from amigo.orchestrator.states import STOPS, InvalidTransition, check_transition
 from amigo.orchestrator.store import Store
 
 ClientFactory = Callable[[Endpoint], ModelClient]
@@ -44,6 +44,7 @@ class RunOptions:
     workers: int = 4
     use_tools: bool | None = None  # None: the endpoint's supports_tools
     started_by: str = "cli"
+    dry_run: bool = False  # sample run only (staging); ends in SAMPLE_PASSED, never touches the target
 
 
 class Orchestrator:
@@ -67,18 +68,60 @@ class Orchestrator:
                 f"{endpoint.name} is {endpoint.locality}")
         run_id = f"mig-{uuid.uuid4().hex[:12]}"
         use_tools = endpoint.supports_tools if opts.use_tools is None else opts.use_tools
+        snapshot = {  # everything the run will use; later edits to configs/ or tasks/ don't affect it
+            "checker_config": cfg.model_dump(mode="json"),
+            "endpoint": endpoint.model_dump(mode="json"),
+            "budgets": models.budgets.model_dump(mode="json"),
+            "task": Path(opts.task_path).read_text(),
+        }
+        config_hash = snapshot_hash(snapshot)
         self.store.create_run(
             id=run_id, state="PENDING", config_path=str(Path(opts.config_path).resolve()),
             task_path=str(Path(opts.task_path).resolve()), endpoint=endpoint.name, locality=endpoint.locality,
             policy=opts.policy, use_tools=int(use_tools), max_attempts=opts.max_attempts,
-            budgets=models.budgets.model_dump() | {"models_path": str(Path(opts.models_path).resolve()),
-                                                   "workers": opts.workers},
-            started_by=opts.started_by,
+            budgets=models.budgets.model_dump() | {"workers": opts.workers},
+            started_by=opts.started_by, dry_run=int(opts.dry_run), snapshot=snapshot, config_hash=config_hash,
         )
         self._event(run_id, "PENDING", 0, "run_created", {
             "endpoint": endpoint.name, "model": endpoint.model, "locality": endpoint.locality,
-            "policy": opts.policy, "use_tools": use_tools, "max_attempts": opts.max_attempts})
+            "policy": opts.policy, "use_tools": use_tools, "max_attempts": opts.max_attempts,
+            "dry_run": opts.dry_run, "config_hash": config_hash, "started_by": opts.started_by})
         return run_id
+
+    # ------------------------------------------------------------------ decisions (M4)
+
+    def approve(self, run_id: str, approved_by: str) -> dict:
+        """Cut over. If the cutover is refused, nothing changes: still AWAITING_APPROVAL."""
+        run = self._require(run_id, "AWAITING_APPROVAL")
+        cutover.cutover(run["load_run_id"], approved_by)  # one transaction; raises before any change
+        for new in ("CUTOVER", "DONE"):
+            self._transition(run_id, new, {"by": approved_by})
+        return self.store.get_run(run_id)
+
+    def reject(self, run_id: str, rejected_by: str, reason: str) -> dict:
+        """Mark the verified load rejected and drop app_next (frees the disk)."""
+        run = self._require(run_id, "AWAITING_APPROVAL")
+        cutover.reject(run["load_run_id"])
+        self._transition(run_id, "REJECTED", {"by": rejected_by, "reason": reason})
+        return self.store.get_run(run_id)
+
+    def rollback(self, run_id: str, by: str) -> dict:
+        run = self._require(run_id, "DONE")
+        cutover.rollback(run["load_run_id"])
+        self._transition(run_id, "ROLLED_BACK", {"by": by})
+        return self.store.get_run(run_id)
+
+    def _require(self, run_id: str, state: str) -> dict:
+        run = self.store.get_run(run_id)
+        if run["state"] != state:
+            raise InvalidTransition(f"run {run_id} is {run['state']}, not {state}")
+        return run
+
+    def _transition(self, run_id: str, new: str, payload: dict) -> None:
+        run = self.store.get_run(run_id)
+        check_transition(run["state"], new)
+        self.store.update_run(run_id, state=new)
+        self._event(run_id, new, run["attempt"], "state", {"from": run["state"], "to": new, **payload})
 
     # ------------------------------------------------------------------ drive
 
@@ -128,7 +171,8 @@ class Orchestrator:
                 if outcome is None:  # resumed here: the sample run's result is gone, so run it again
                     outcome = self._engine_load(ctx, transforms, db="staging", mode="sample")
                 if outcome.ok:
-                    state = self._go(ctx, "LOADING")
+                    dry = self.store.get_run(ctx.run_id)["dry_run"]
+                    state = self._go(ctx, "SAMPLE_PASSED" if dry else "LOADING")
                 else:
                     findings_text = self._findings_text(ctx, attempt, outcome.findings)
                     state = self._retry_or_fail(ctx, attempt, "SAMPLE_CHECK", findings_text)
@@ -176,7 +220,7 @@ class Orchestrator:
                 self._event(ctx.run_id, state, run["attempt"], "engine_run", event)
 
         try:
-            summary = engine.load(run["config_path"], transforms, db=db, mode=mode, workers=ctx.workers,
+            summary = engine.load(ctx.cfg, transforms, db=db, mode=mode, workers=ctx.workers,
                                   on_event=on_engine_event)
         except TransformError as exc:
             return self._Load(False, [feedback.Finding(check="sql_error", sql_error=str(exc))])
@@ -275,10 +319,10 @@ class Orchestrator:
 
     def _context(self, run_id: str) -> "_Ctx":
         run = self.store.get_run(run_id)
-        cfg = load_config(run["config_path"])
-        budgets = run["budgets"]
-        models = load_endpoints(budgets["models_path"])
-        endpoint = models.endpoints[run["endpoint"]]
+        snap = run["snapshot"]  # never the files: admin edits apply to later runs only
+        cfg = Config.model_validate(snap["checker_config"])
+        endpoint = Endpoint.model_validate(snap["endpoint"])
+        budgets = snap["budgets"] | {"workers": run["budgets"].get("workers", 4)}
         budget = Budget(
             max_tokens=budgets["max_tokens"], max_cost_usd=budgets["max_cost_usd"],
             max_wall_seconds=budgets["max_wall_seconds"],
@@ -296,7 +340,7 @@ class Orchestrator:
                                                         payload.get("attempt", 0), type_, payload),
             use_tools=bool(run["use_tools"]),
         )
-        agent.start(feedback.render_prefix(Path(run["task_path"]).read_text(), schemas["source"], schemas["target"]))
+        agent.start(feedback.render_prefix(snap["task"], schemas["source"], schemas["target"]))
         return _Ctx(run_id, cfg, tables, agent, budget, exposure, budgets.get("workers", 4))
 
 
@@ -309,6 +353,13 @@ class _Ctx:
     budget: Budget
     exposure: feedback.Exposure
     workers: int
+
+
+def snapshot_hash(snapshot: dict) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def _engine_status(db: str, engine_run_id: str | None) -> str | None:

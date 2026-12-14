@@ -1,0 +1,529 @@
+"""The Amigo API (FastAPI). Everything lives under /api; the built UI is served
+from the same origin, so there is no CORS configuration.
+
+Auth: `Authorization: Bearer <token>` (API tokens) or the `amigo_session`
+cookie (UI). Cookie-authenticated mutating requests must also send
+`X-Amigo-Request: 1` (CSRF protection); Bearer requests don't need it.
+"""
+
+import json
+import logging
+import queue
+import re
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import psycopg
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from psycopg.conninfo import conninfo_to_dict
+from pydantic import BaseModel, Field
+
+from amigo import settings
+from amigo.api import configs as config_edit
+from amigo.api import visibility
+from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal
+from amigo.checker.config import Config
+from amigo.cutover import CutoverError
+from amigo.engine.connections import connect_reader
+from amigo.models.endpoints import load_endpoints
+from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
+from amigo.orchestrator.states import STOPS, InvalidTransition
+from amigo.orchestrator.store import Store
+
+log = logging.getLogger("amigo.api")
+SESSION_COOKIE = "amigo_session"
+CSRF_HEADER = "x-amigo-request"
+MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+SSE_POLL_S = 0.25
+SSE_HEARTBEAT_S = 15.0
+NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+# ============================================================ run worker
+
+
+class RunWorker:
+    """Runs orchestrations one at a time, in the background."""
+
+    def __init__(self):
+        self._queue: queue.Queue = queue.Queue()
+        self.active: set[str] = set()
+        threading.Thread(target=self._loop, daemon=True, name="amigo-run-worker").start()
+
+    def submit(self, run_id: str, fn: Callable[[], object]) -> None:
+        self.active.add(run_id)
+        self._queue.put((run_id, fn))
+
+    def _loop(self) -> None:
+        while True:
+            run_id, fn = self._queue.get()
+            try:
+                fn()
+            except Exception:  # the run's events and state record what happened; keep the worker alive
+                log.exception("run %s stopped with an unexpected error", run_id)
+            finally:
+                self.active.discard(run_id)
+
+    def idle(self) -> bool:
+        return not self.active
+
+
+# ============================================================ request models
+
+
+class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+class StartRunBody(BaseModel):
+    config: str = "demo"
+    task: str = "demo"
+    endpoint: str | None = None
+    policy: str = "masked"
+    max_attempts: int = Field(3, ge=1, le=10)
+    dry_run: bool = False
+    use_tools: bool | None = None
+
+
+class ConfirmBody(BaseModel):
+    confirm: str
+
+
+class RejectBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class NewUserBody(BaseModel):
+    username: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")
+    password: str
+    roles: list[str]
+
+
+class UpdateUserBody(BaseModel):
+    roles: list[str] | None = None
+    disabled: bool | None = None
+    password: str | None = None
+
+
+class NewTokenBody(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    expires_in_days: float | None = Field(None, gt=0)
+
+
+class SettingsBody(BaseModel):
+    separation_of_duties: bool
+
+
+class ColumnTagBody(BaseModel):
+    config: str
+    table: str
+    column: str
+    sensitive: bool
+
+
+# ============================================================ app factory
+
+
+def create_app(
+    state_db: str | Path | None = None,
+    models_path: str | Path | None = None,
+    client_factory=None,
+    configs_dir: str | Path | None = None,
+    tasks_dir: str | Path | None = None,
+    ui_dist: str | Path | None = None,
+    clock: Callable[[], float] = time.time,
+) -> FastAPI:
+    state_db = Path(state_db or settings.state_db_path())
+    models_path = Path(models_path or settings.models_path())
+    configs_dir = Path(configs_dir or settings.REPO_ROOT / "configs")
+    tasks_dir = Path(tasks_dir or settings.REPO_ROOT / "tasks")
+    ui_dist = Path(ui_dist or settings.REPO_ROOT / "frontend" / "dist")
+
+    store = Store(state_db)
+    auth = AuthStore(state_db, clock=clock)
+    orch = Orchestrator(store, **({"client_factory": client_factory} if client_factory else {}))
+    worker = RunWorker()
+    app = FastAPI(title="Amigo", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+    app.state.store, app.state.auth, app.state.orch, app.state.worker = store, auth, orch, worker
+
+    # ------------------------------------------------------------ auth dependencies
+
+    def principal(request: Request) -> Principal:
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            who = auth.authenticate(header[7:].strip())
+        elif token := request.cookies.get(SESSION_COOKIE):
+            who = auth.authenticate(token)
+            if who and request.method in MUTATING and request.headers.get(CSRF_HEADER) != "1":
+                raise HTTPException(403, "cookie-authenticated requests must send X-Amigo-Request: 1")
+        else:
+            who = None
+        if who is None:
+            raise HTTPException(401, "not authenticated", headers={"WWW-Authenticate": "Bearer"})
+        return who
+
+    def require(permission: str):
+        def dep(request: Request, who: Principal = Depends(principal)) -> tuple[Principal, str]:
+            role = who.acting_role(permission)
+            if role is None:
+                if request.method in MUTATING:  # refused actions are audited too (reads are not audited)
+                    run_id = request.path_params.get("run_id")
+                    audit(who, ",".join(sorted(who.roles)), "denied", run_id, permission=permission,
+                          method=request.method, path=request.url.path)
+                raise HTTPException(403, f"requires the {permission!r} permission; you have {sorted(who.roles)}")
+            return who, role
+        return dep
+
+    def audit(who: Principal | str, role: str, action: str, run_id: str | None = None, **detail) -> None:
+        store.add_audit(who.username if isinstance(who, Principal) else who, role, action, run_id, detail)
+
+    def get_run_or_404(run_id: str) -> dict:
+        try:
+            return store.get_run(run_id)
+        except LookupError:
+            raise HTTPException(404, f"no run {run_id}") from None
+
+    def run_config(run: dict) -> Config:
+        return Config.model_validate(run["snapshot"]["checker_config"])
+
+    def client_address(request: Request) -> str:
+        return request.client.host if request.client else "unknown"
+
+    # ------------------------------------------------------------ auth routes
+
+    @app.post("/api/auth/login")
+    def login(body: LoginBody, request: Request, response: Response):
+        client = client_address(request)
+        try:
+            who, token = auth.login(body.username, body.password, client)
+        except LoginBlocked as exc:
+            audit(body.username, "-", "login_locked" if exc.newly_locked else "login_blocked",
+                  reason=exc.reason, client=client)
+            status = 423 if "locked" in exc.reason else 429
+            return JSONResponse({"detail": exc.reason}, status, headers={"Retry-After": str(exc.retry_after)})
+        except AuthError:
+            audit(body.username, "-", "login_failed", client=client)
+            raise HTTPException(401, "invalid username or password") from None
+        audit(who, ",".join(sorted(who.roles)), "login", client=client)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", secure=settings.cookie_secure(),
+                            max_age=12 * 3600, path="/api")
+        return {"username": who.username, "roles": sorted(who.roles)}
+
+    @app.post("/api/auth/logout")
+    def logout(response: Response, who: Principal = Depends(principal)):
+        if who.via == "session":
+            auth.revoke_token(who.token_id)
+        response.delete_cookie(SESSION_COOKIE, path="/api")
+        audit(who, ",".join(sorted(who.roles)), "logout")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(who: Principal = Depends(principal)):
+        return {"username": who.username, "roles": sorted(who.roles), "via": who.via,
+                "settings": {"separation_of_duties": auth.get_settings()["separation_of_duties"]}}
+
+    # ------------------------------------------------------------ runs
+
+    def run_view(run: dict) -> dict:
+        view = {k: v for k, v in run.items() if k not in ("snapshot", "budgets")}
+        snap = run.get("snapshot") or {}
+        view["config_name"] = (snap.get("checker_config") or {}).get("name")
+        view["model"] = (snap.get("endpoint") or {}).get("model")
+        view["budgets"] = snap.get("budgets")
+        view["interrupted"] = run["state"] not in STOPS and run["id"] not in worker.active
+        return view
+
+    @app.post("/api/runs", status_code=202)
+    def start_run(body: StartRunBody, ctx=Depends(require("operate"))):
+        who, role = ctx
+        if not NAME.match(body.config) or not NAME.match(body.task):
+            raise HTTPException(400, "invalid config or task name")
+        config_file, task_file = configs_dir / f"{body.config}.toml", tasks_dir / f"{body.task}.md"
+        if body.config == "models" or not config_file.exists() or not task_file.exists():
+            raise HTTPException(404, "unknown config or task")
+        opts = RunOptions(config_path=str(config_file), task_path=str(task_file), models_path=str(models_path),
+                          endpoint=body.endpoint, policy=body.policy, max_attempts=body.max_attempts,
+                          use_tools=body.use_tools, started_by=who.username, dry_run=body.dry_run)
+        try:
+            run_id = orch.start(opts)
+        except (RunRefused, KeyError) as exc:
+            audit(who, role, "run_refused", reason=str(exc), config=body.config, endpoint=body.endpoint)
+            raise HTTPException(422, f"run refused: {exc}") from None
+        run = store.get_run(run_id)
+        audit(who, role, "run_started", run_id, config=body.config, endpoint=run["endpoint"], policy=body.policy,
+              dry_run=body.dry_run, config_hash=run["config_hash"])
+        worker.submit(run_id, lambda: orch.run(run_id))
+        return {"id": run_id, "state": run["state"], "config_hash": run["config_hash"]}
+
+    @app.get("/api/runs")
+    def list_runs(_=Depends(require("read"))):
+        return [run_view(r) for r in store.list_runs()]
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: str, _=Depends(require("read"))):
+        return run_view(get_run_or_404(run_id))
+
+    @app.post("/api/runs/{run_id}/resume", status_code=202)
+    def resume_run(run_id: str, ctx=Depends(require("operate"))):
+        who, role = ctx
+        run = get_run_or_404(run_id)
+        if run["state"] in STOPS or run_id in worker.active:
+            raise HTTPException(409, f"run is {run['state']}{' and running' if run_id in worker.active else ''}")
+        audit(who, role, "run_resumed", run_id, from_state=run["state"], config_hash=run["config_hash"])
+        worker.submit(run_id, lambda: orch.run(run_id))
+        return {"id": run_id, "state": run["state"]}
+
+    @app.get("/api/runs/{run_id}/events")
+    def run_events(run_id: str, request: Request, after: int = 0, _=Depends(require("read"))):
+        get_run_or_404(run_id)
+        last = int(request.headers.get("last-event-id") or after or 0)
+
+        def stream():
+            nonlocal last
+            quiet_since = time.monotonic()
+            while True:
+                batch = store.events_after(run_id, last)
+                for e in batch:
+                    last = e["id"]
+                    data = {k: e[k] for k in ("id", "ts", "state", "attempt", "type", "payload")}
+                    yield f"id: {e['id']}\nevent: {e['type']}\ndata: {json.dumps(data, default=str)}\n\n"
+                if batch:
+                    quiet_since = time.monotonic()
+                    continue
+                if store.get_run(run_id)["state"] in STOPS and run_id not in worker.active:
+                    yield "event: end\ndata: {}\n\n"
+                    return
+                if time.monotonic() - quiet_since > SSE_HEARTBEAT_S:
+                    yield ": keep-alive\n\n"
+                    quiet_since = time.monotonic()
+                time.sleep(SSE_POLL_S)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/runs/{run_id}/chunks")
+    def run_chunks(run_id: str, _=Depends(require("read"))):
+        run = get_run_or_404(run_id)
+        cfg = run_config(run)
+        engine_runs = [("staging", "sample", r) for r in run["sample_run_ids"]]
+        if run["load_run_id"]:
+            engine_runs.append(("target", "full", run["load_run_id"]))
+        out = []
+        for db, mode, engine_run_id in engine_runs:
+            rows = _ledger_chunks(db, engine_run_id)
+            out.append({"engine_run_id": engine_run_id, "db": db, "mode": mode,
+                        "chunks": [visibility.chunk(cfg, r) for r in rows]})
+        return out
+
+    @app.get("/api/runs/{run_id}/report")
+    def run_report(run_id: str, _=Depends(require("read"))):
+        run = get_run_or_404(run_id)
+        rep = _ledger_report(run["load_run_id"]) if run["load_run_id"] else None
+        return {"run_id": run_id, "load_run_id": run["load_run_id"], "report": visibility.report(run_config(run), rep)}
+
+    # ------------------------------------------------------------ decisions
+
+    def check_duties(who: Principal, role: str, action: str, run: dict) -> None:
+        if auth.get_settings()["separation_of_duties"] and run["started_by"] == who.username:
+            audit(who, role, "denied", run["id"], reason="separation_of_duties", attempted=action)
+            raise HTTPException(403, "separation of duties: the user who started a run can't decide on it")
+
+    @app.post("/api/runs/{run_id}/approve")
+    def approve(run_id: str, body: ConfirmBody, ctx=Depends(require("decide"))):
+        who, role = ctx
+        run = get_run_or_404(run_id)
+        if body.confirm != run_id:
+            raise HTTPException(400, "confirm must be the run id, retyped")
+        check_duties(who, role, "approve", run)
+        try:
+            run = orch.approve(run_id, who.username)
+        except (InvalidTransition, CutoverError) as exc:
+            audit(who, role, "approve_refused", run_id, reason=str(exc), config_hash=run["config_hash"])
+            raise HTTPException(409, str(exc)) from None
+        audit(who, role, "approved", run_id, load_run_id=run["load_run_id"], config_hash=run["config_hash"])
+        return run_view(run)
+
+    @app.post("/api/runs/{run_id}/reject")
+    def reject(run_id: str, body: RejectBody, ctx=Depends(require("decide"))):
+        who, role = ctx
+        run = get_run_or_404(run_id)
+        check_duties(who, role, "reject", run)
+        try:
+            run = orch.reject(run_id, who.username, body.reason)
+        except (InvalidTransition, CutoverError) as exc:
+            raise HTTPException(409, str(exc)) from None
+        audit(who, role, "rejected", run_id, reason=body.reason, config_hash=run["config_hash"])
+        return run_view(run)
+
+    @app.post("/api/runs/{run_id}/rollback")
+    def rollback(run_id: str, body: ConfirmBody, ctx=Depends(require("decide"))):
+        who, role = ctx
+        run = get_run_or_404(run_id)
+        if body.confirm != run_id:
+            raise HTTPException(400, "confirm must be the run id, retyped")
+        try:
+            run = orch.rollback(run_id, who.username)
+        except (InvalidTransition, CutoverError) as exc:
+            raise HTTPException(409, str(exc)) from None
+        audit(who, role, "rolled_back", run_id, load_run_id=run["load_run_id"], config_hash=run["config_hash"])
+        return run_view(run)
+
+    @app.get("/api/audit")
+    def get_audit(run_id: str | None = None, _=Depends(require("read"))):
+        return store.audit(run_id)
+
+    # ------------------------------------------------------------ admin
+
+    @app.get("/api/admin/users")
+    def list_users(_=Depends(require("admin"))):
+        return auth.list_users()
+
+    @app.post("/api/admin/users", status_code=201)
+    def create_user(body: NewUserBody, ctx=Depends(require("admin"))):
+        who, role = ctx
+        try:
+            auth.create_user(body.username, body.password, body.roles)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "user_created", username=body.username, roles=sorted(body.roles))
+        return auth.get_user(body.username)
+
+    @app.patch("/api/admin/users/{username}")
+    def update_user(username: str, body: UpdateUserBody, ctx=Depends(require("admin"))):
+        who, role = ctx
+        try:
+            auth.update_user(username, roles=body.roles, disabled=body.disabled, password=body.password)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "user_updated", username=username, roles=body.roles, disabled=body.disabled,
+              password_changed=body.password is not None)
+        return auth.get_user(username)
+
+    @app.post("/api/admin/users/{username}/tokens", status_code=201)
+    def create_token(username: str, body: NewTokenBody, ctx=Depends(require("admin"))):
+        who, role = ctx
+        if not auth.get_user(username):
+            raise HTTPException(404, f"no user {username}")
+        ttl = body.expires_in_days * 86400 if body.expires_in_days else None
+        token = auth.create_token(username, body.name, ttl_s=ttl)
+        audit(who, role, "token_created", username=username, name=body.name, expires_in_days=body.expires_in_days)
+        return {"token": token, "note": "shown once; store it now"}
+
+    @app.get("/api/admin/tokens")
+    def list_tokens(_=Depends(require("admin"))):
+        return auth.list_tokens()
+
+    @app.delete("/api/admin/tokens/{token_id}")
+    def revoke_token(token_id: str, ctx=Depends(require("admin"))):
+        who, role = ctx
+        if not auth.revoke_token(token_id):
+            raise HTTPException(404, "no such active token")
+        audit(who, role, "token_revoked", token_id=token_id)
+        return {"ok": True}
+
+    @app.get("/api/admin/settings")
+    def get_settings(_=Depends(require("admin"))):
+        return auth.get_settings()
+
+    @app.put("/api/admin/settings")
+    def put_settings(body: SettingsBody, ctx=Depends(require("admin"))):
+        who, role = ctx
+        before = auth.get_settings()["separation_of_duties"]
+        auth.set_setting("separation_of_duties", body.separation_of_duties)
+        audit(who, role, "settings_changed", separation_of_duties={"from": before, "to": body.separation_of_duties})
+        return auth.get_settings()
+
+    @app.get("/api/admin/connections")
+    def connections(_=Depends(require("admin"))):
+        dsns = {"source": settings.source_dsn, "staging": settings.staging_read_dsn,
+                "target": settings.target_read_dsn}
+        out = []
+        for name, fn in dsns.items():
+            info = conninfo_to_dict(fn())  # never returned whole: it holds the password
+            out.append({"name": name, "host": info.get("host"), "port": int(info["port"]) if info.get("port") else None,
+                        "database": info.get("dbname"), "user": info.get("user"), "read_only": True})
+        return out
+
+    @app.get("/api/admin/endpoints")
+    def list_endpoints(_=Depends(require("admin"))):
+        cfg = load_endpoints(models_path)
+        return {"default_endpoint": cfg.default_endpoint,
+                "endpoints": {n: e.model_dump(exclude={"name"}) for n, e in cfg.endpoints.items()}}
+
+    @app.put("/api/admin/endpoints/{name}")
+    def put_endpoint(name: str, changes: dict, ctx=Depends(require("admin"))):
+        who, role = ctx
+        try:
+            diff = config_edit.update_endpoint(models_path, name, changes)
+        except config_edit.ConfigEditError as exc:
+            audit(who, role, "endpoint_edit_rejected", endpoint=name, reason=str(exc))
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "endpoint_updated", endpoint=name, diff=diff)
+        return {"endpoint": name, "diff": diff}
+
+    @app.get("/api/admin/column-tags")
+    def column_tags(config: str = "demo", _=Depends(require("admin"))):
+        from amigo.checker.config import load_config
+
+        try:
+            cfg = load_config(config_edit.config_path(configs_dir, config))
+        except config_edit.ConfigEditError as exc:
+            raise HTTPException(404, str(exc)) from None
+        return [{"table": t.name, "column": c.name, "sensitive": c.sensitive, "key": c.name == t.key}
+                for t in cfg.tables for c in t.columns]
+
+    @app.put("/api/admin/column-tags")
+    def put_column_tag(body: ColumnTagBody, ctx=Depends(require("admin"))):
+        who, role = ctx
+        try:
+            diff = config_edit.set_column_tag(config_edit.config_path(configs_dir, body.config),
+                                              body.table, body.column, body.sensitive)
+        except config_edit.ConfigEditError as exc:
+            audit(who, role, "column_tag_rejected", config=body.config, table=body.table, column=body.column,
+                  reason=str(exc))
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "column_tag_changed", config=body.config, table=body.table, column=body.column,
+              sensitive=body.sensitive, diff=diff)
+        return {"diff": diff}
+
+    # ------------------------------------------------------------ the UI (same origin)
+
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+    def api_not_found(rest: str):
+        raise HTTPException(404, f"no API route /api/{rest}")
+
+    if ui_dist.is_dir():
+        @app.get("/{path:path}", include_in_schema=False)
+        def ui(path: str):
+            file = (ui_dist / path).resolve()
+            if path and file.is_file() and file.is_relative_to(ui_dist.resolve()):
+                return FileResponse(file)
+            return FileResponse(ui_dist / "index.html")  # SPA routes
+
+    return app
+
+
+# ============================================================ ledger reads (amigo_reader)
+
+
+def _ledger_chunks(db: str, engine_run_id: str) -> list[dict]:
+    with connect_reader(db) as conn:
+        try:
+            cur = conn.execute(
+                "SELECT table_name, seq, lo, hi, status, source_rows, loaded_rows, rejected_rows, source_hash, "
+                "target_hash, worker, started_at, finished_at, error, failure FROM amigo_meta.chunks "
+                "WHERE run_id = %s ORDER BY table_name, seq", (engine_run_id,))
+        except psycopg.errors.UndefinedTable:
+            return []
+        cols = [d.name for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def _ledger_report(engine_run_id: str) -> dict | None:
+    with connect_reader("target") as conn:
+        row = conn.execute("SELECT report FROM amigo_meta.runs WHERE run_id = %s", (engine_run_id,)).fetchone()
+    return row[0] if row else None

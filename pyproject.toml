@@ -12,6 +12,7 @@ dependencies = [
     "python-dotenv",
     "uvicorn[standard]",
     "httpx>=0.29.0",
+    "tomlkit>=0.15.3",
 ]
 
 [project.scripts]
@@ -29,6 +30,11 @@ packages = ["amigo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's dependency-injection idiom is `param=Depends(...)` in the signature.
+"amigo/api/app.py" = ["B008"]

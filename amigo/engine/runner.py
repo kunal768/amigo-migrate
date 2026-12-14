@@ -64,7 +64,7 @@ class RunSummary:
 
 
 def load(
-    config_path: str | Path,
+    config_path: "str | Path | Config",
     transforms: dict[str, str],
     db: str = "target",
     mode: str = "full",
@@ -72,8 +72,13 @@ def load(
     run_id: str | None = None,
     on_event: EventSink | None = None,
 ) -> RunSummary:
-    """Start a new run: rebuild app_next from scratch, plan chunks, load them."""
-    cfg = load_config(config_path)
+    """Start a new run: rebuild app_next from scratch, plan chunks, load them.
+
+    `config_path` may be a Config object (an orchestrator's snapshot). Either way
+    the config is stored in the ledger, and resume / finalize use that copy.
+    """
+    cfg = config_path if isinstance(config_path, Config) else load_config(config_path)
+    source_label = "(snapshot)" if isinstance(config_path, Config) else str(Path(config_path).resolve())
     _check_transforms(cfg, transforms)
     run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
     with connect_writer(db) as dst, connect_source() as src:
@@ -88,8 +93,8 @@ def load(
             )
         chunks = _plan(src, cfg, mode)
         ddl.recreate_shadow_schema(dst, cfg.target_ddl.schema_file, cfg.target_schema)
-        run = ledger.Run(run_id, str(Path(config_path).resolve()), cfg.name, mode, cfg.target_schema,
-                         workers, transforms, "loading", None)
+        run = ledger.Run(run_id, source_label, cfg.name, mode, cfg.target_schema,
+                         workers, transforms, "loading", None, cfg.model_dump(mode="json"))
         ledger.create_run(dst, run, chunks)
         dst.commit()
         _emit(on_event, type="run", run_id=run_id, status="loading", chunks=len(chunks))
@@ -107,7 +112,7 @@ def resume(run_id: str, db: str = "target", workers: int | None = None, on_event
             raise EngineError(f"run {run_id} is {run.status}; start a new run instead")
         if workers:
             run.workers = workers
-        cfg = load_config(run.config_path)
+        cfg = _run_config(run)
         _emit(on_event, type="run", run_id=run_id, status="resuming")
         return _execute(dst, cfg, run, db, on_event)
 
@@ -130,7 +135,7 @@ def finalize(run_id: str, db: str = "target") -> Report:
         run = ledger.get_run(dst, run_id)
         if run.mode != "full" or run.status != "loaded":
             raise EngineError(f"finalize needs a loaded full run; {run_id} is a {run.mode} run, {run.status}")
-        cfg = load_config(run.config_path)
+        cfg = _run_config(run)
         ddl.apply_file_in_schema(dst, cfg.target_ddl.indexes_file, run.target_schema)
         constraints = _add_and_validate_constraints(dst, cfg, run.target_schema)
         dst.commit()
@@ -292,6 +297,11 @@ def _clear_landing(dst, landing: str, key: str, chunk: Chunk) -> None:
 
 
 # ------------------------------------------------------------------ helpers
+
+
+def _run_config(run: ledger.Run) -> Config:
+    """The config the run started with (ledger copy); older ledgers fall back to the file."""
+    return Config.model_validate(run.config_json) if run.config_json else load_config(run.config_path)
 
 
 def _plan(src, cfg: Config, mode: str) -> list[Chunk]:

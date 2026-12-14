@@ -15,5 +15,9 @@ Rules for the coding agent working on Amigo. The full spec is in `PLAN.md`.
 - Nothing reaches a model adapter without passing through `amigo/orchestrator/feedback.py`, which applies the run's data-exposure policy. Tagged columns are always masked, and tables with tagged columns may only go to endpoints marked `internal`. Tests must fail if a raw value of a tagged column, or any mapping expression from `configs/`, appears in any prompt.
 - The prompt prefix (system prompt, tool definitions, schemas, task description) contains nothing that changes per run or per attempt. A test checks that it is byte-identical across attempts.
 - Every user action goes into the audit log with the user and role (M4).
+- The API lives under `/api` and is same-origin with the UI; never add CORS. Cookie-authenticated mutating requests require `X-Amigo-Request: 1`.
+- API responses never contain a raw value of a tagged column, for any role. A test must fail if one does.
+- A run uses only the config snapshot taken when it started (checker config, endpoint, task), including on resume.
+- The stub model server is reachable only through a test-only endpoint config, never `configs/models.toml`.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.

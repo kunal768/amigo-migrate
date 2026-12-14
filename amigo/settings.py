@@ -48,3 +48,13 @@ def target_write_dsn() -> str:
 def state_db_path() -> Path:
     """SQLite file for orchestrator runs, events and the audit log."""
     return Path(os.environ.get("AMIGO_STATE_DB") or REPO_ROOT / "amigo.sqlite")
+
+
+def models_path() -> Path:
+    """Model endpoints file. Tests and the M4 gate point this at a test-only file."""
+    return Path(os.environ.get("AMIGO_MODELS_FILE") or REPO_ROOT / "configs" / "models.toml")
+
+
+def cookie_secure() -> bool:
+    """Set AMIGO_COOKIE_SECURE=1 when Amigo is served over HTTPS."""
+    return os.environ.get("AMIGO_COOKIE_SECURE", "0") == "1"
