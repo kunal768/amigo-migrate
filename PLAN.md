@@ -95,7 +95,11 @@ flowchart LR
 
 The checker always compares against the real source database, never against landing tables. If the copy step loses rows, the checker catches it like any other bug.
 
-**Chunk engine (`amigo/engine/`).** Plans chunk boundaries, runs the copy, transform, verify and commit steps for each chunk, manages the worker pool, writes the ledger, and handles resume. It runs in two modes: a sample run in staging (a few chunks from the start, middle and end of each table) and a full run into the target's `app_next`.
+**Chunk engine (`amigo/engine/`).** Plans chunk boundaries, runs the copy, transform, verify and commit steps for each chunk, manages the worker pool, writes the ledger, and handles resume. It runs in two modes: a sample run in staging and a full run into the target's `app_next`. In a sample run, each table follows its `sample` setting in the config. A parent table that other tables reference (`customers`) uses `sample = "full"` and loads completely, because a child's transform looks up its parents in `app_next`. A child table (`orders`) uses `sample = "edges"` and loads only its first, middle and last chunks.
+
+On the first chunk that fails verification or raises a SQL error, the engine stops claiming new chunks (fail-fast), lets in-flight chunks finish, and marks the run `failed`. The failing chunk's transaction is rolled back, and its ledger row records the checker's failure details. Every run, including each agent retry, starts by dropping and rebuilding `app_next`, so no rows from a failed attempt survive into the next one.
+
+Tests can make the engine pause mid-`COPY` through one small fault hook (`AMIGO_FAULT=pause_in_copy:<n>`), which does nothing unless that variable is set.
 
 **Agent (`amigo/agent/`).** Gets both schemas and a short task description, and returns one SQL transform per target table. Each transform must use the `:lo` and `:hi` placeholders on the driving table's key; the engine rejects any transform without them. The agent has exactly two tools, `read_schema(side)` and `submit_transform(table, sql)`, and no tool that writes to any database. When checks fail, it receives the checker's report and tries again, up to 3 attempts.
 
@@ -109,7 +113,7 @@ The agent never sees `configs/` or the checker's column mapping: the config is t
 
 **Database roles.** Every read connection (agent, checker, API) logs in as `amigo_reader`, which holds `CONNECT`, schema `USAGE` and `SELECT` and nothing else, not even `TEMP`. Read-only access is enforced by the database's grants, not by naming or by a session setting. Writes to staging and target go through `amigo_writer`, which owns the `app*`, `amigo_landing` and `amigo_meta` schemas. The source has no write role at all.
 
-**Cutover (`amigo/cutover/`).** The only code allowed to rename schemas in the target. It requires an approval record (who approved and when), performs the rename in one transaction, and keeps `app_prev` for rollback. `amigo rollback <run_id>` swaps the schemas back.
+**Cutover (`amigo/cutover/`).** The only code allowed to rename schemas in the target. It requires an approval record (who approved and when), performs the rename and sets `amigo_meta.runs.status` to `cut_over` in one transaction, and keeps `app_prev` for rollback. `amigo rollback <run_id>` swaps the schemas back and sets `rolled_back`, also in one transaction. Cutover refuses if `app_prev` already exists. `amigo discard-prev <run_id>` drops `app_prev`, and with it the ability to roll back, but only after the user retypes the run ID.
 
 **API (`amigo/api/`).** Endpoints:
 
@@ -229,7 +233,7 @@ Details that make it feel finished: skeleton loading states, empty states with o
 
 - Work one milestone at a time. Run the gate at the end of each milestone, report the result, and commit before starting the next one.
 - `amigo/checker/` must not import from `amigo/agent/`, and the agent must not import from the checker. Add a test that fails if either import appears.
-- Only `amigo/engine/` may write to `app_next`, `amigo_landing` and `amigo_meta` in the target, and only `amigo/cutover/` may rename schemas. Add a test that fails if any other module uses the target's write connection.
+- Only `amigo/engine/` may write to `app_next`, `amigo_landing` and `amigo_meta` in the target, with one exception: `amigo/cutover/` may update `amigo_meta.runs.status`, in the same transaction as its schema rename. Only `amigo/cutover/` may rename or drop the `app`, `app_prev` and `app_next` schemas outside a run. Add a test that fails if any other module uses the target's write connection.
 - The checker always reads the real source database, never landing tables.
 - Never weaken, skip or delete a checker or engine test to make a gate pass. If a test seems wrong, stop and explain why.
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
@@ -243,4 +247,5 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - A Go version of the checker, using the same config and report format.
 - Connectors for CSV and Parquet (pyarrow), DuckDB, a cloud warehouse, and REST APIs.
 - A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
+- Sample parents by reference: instead of loading a parent table in full during a sample run, load only the parent rows that the sampled child chunks reference.
 - Live migrations: after the chunked full load, replay changes from the source's write-ahead log (CDC) until the target catches up, then cut over. The chunk ledger and shadow schema already fit this design.

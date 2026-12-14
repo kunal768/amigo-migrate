@@ -7,6 +7,8 @@ parsed or held in memory, whatever the size of the range.
 import psycopg
 from psycopg import sql
 
+from amigo.engine.faults import pause_in_copy
+
 
 def copy_range(
     src: psycopg.Connection, dst: psycopg.Connection, source_table: str, landing_table: str, key: str, lo: int, hi: int
@@ -18,6 +20,8 @@ def copy_range(
     insert = sql.SQL("COPY {} FROM STDIN (FORMAT BINARY)").format(sql.Identifier(*landing_table.split(".")))
     with src.cursor() as out_cur, dst.cursor() as in_cur:
         with out_cur.copy(select) as out, in_cur.copy(insert) as inp:
-            for block in out:
+            for i, block in enumerate(out):
                 inp.write(block)
+                if i == 0:
+                    pause_in_copy()  # no-op unless AMIGO_FAULT is set (tests)
         return in_cur.rowcount

@@ -40,6 +40,9 @@ class Table(BaseModel):
     key: str = "id"  # bigint primary key, same name on both sides
     expected_ratio: float = 1.0  # target rows (loaded + quarantined) per source row
     chunk_rows: int = 10_000
+    # Sample runs: "full" loads every chunk (parent tables other tables look
+    # up), "edges" loads only the first, middle and last chunks.
+    sample: Literal["full", "edges"] = "edges"
     columns: list[Column]
     quarantine: Quarantine | None = None
 

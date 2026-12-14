@@ -4,7 +4,7 @@ Rules for the coding agent working on Amigo. The full spec is in `PLAN.md`.
 
 - Work one milestone at a time. Run the gate at the end of each milestone, report the result, and commit before starting the next one.
 - `amigo/checker/` must not import from `amigo/agent/`, and the agent must not import from the checker. Add a test that fails if either import appears.
-- Only `amigo/engine/` may write to `app_next`, `amigo_landing` and `amigo_meta` in the target, and only `amigo/cutover/` may rename schemas. Add a test that fails if any other module uses the target's write connection.
+- Only `amigo/engine/` may write to `app_next`, `amigo_landing` and `amigo_meta` in the target, with one exception: `amigo/cutover/` may update `amigo_meta.runs.status`, in the same transaction as its schema rename. Only `amigo/cutover/` may rename or drop the `app`, `app_prev` and `app_next` schemas outside a run. Add a test that fails if any other module uses the target's write connection.
 - The checker always reads the real source database, never landing tables.
 - Never weaken, skip or delete a checker or engine test to make a gate pass. If a test seems wrong, stop and explain why.
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.

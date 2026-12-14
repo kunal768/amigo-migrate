@@ -1,0 +1,369 @@
+"""The chunk engine: load a run, resume it, finalize it.
+
+One chunk is one destination transaction:
+    claim (row lock) -> COPY source range into landing -> transform -> verify
+    -> delete the landing rows -> mark done -> COMMIT
+A failed check or SQL error rolls the whole chunk back, then a second small
+transaction records why. Landing rows are inserted and deleted inside the
+chunk's own transaction, so they are never visible to anyone else and a crash
+leaves none behind.
+"""
+
+import threading
+import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+
+from amigo import settings
+from amigo.checker.checks import ChunkOutcome, check_chunk, quarantine_key_diff, sample_mismatches
+from amigo.checker.config import Config, Table, load_config
+from amigo.checker.report import CheckResult, Failure, KeyRange, Report
+from amigo.checker.run import connect_readonly, run_checks
+from amigo.engine import ddl, ledger
+from amigo.engine.connections import connect_source, connect_writer, read_dsn
+from amigo.engine.copy import copy_range
+from amigo.engine.plan import Chunk, plan_chunks
+from amigo.engine.transform import bind
+
+ADVISORY_LOCK_KEY = 0x616D69676F  # "amigo": one engine process per destination at a time
+LOCK_WAIT = "60s"
+
+EventSink = Callable[[dict], None]
+
+
+class EngineError(RuntimeError):
+    pass
+
+
+@dataclass
+class ChunkResult:
+    table: str
+    seq: int
+    lo: int
+    hi: int
+    status: str  # done | failed | error
+    worker: str
+    failed_checks: list[str] = field(default_factory=list)
+    error: str | None = None
+
+
+@dataclass
+class RunSummary:
+    run_id: str
+    status: str
+    chunks: dict[str, int]  # status -> count
+    problems: list[ChunkResult]  # failed or error chunks from this invocation
+
+
+# ------------------------------------------------------------------ public API
+
+
+def load(
+    config_path: str | Path,
+    transforms: dict[str, str],
+    db: str = "target",
+    mode: str = "full",
+    workers: int = 4,
+    run_id: str | None = None,
+    on_event: EventSink | None = None,
+) -> RunSummary:
+    """Start a new run: rebuild app_next from scratch, plan chunks, load them."""
+    cfg = load_config(config_path)
+    _check_transforms(cfg, transforms)
+    run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
+    with connect_writer(db) as dst, connect_source() as src:
+        _lock_destination(dst)
+        ddl.ensure_meta(dst)
+        ledger.ensure_tables(dst)
+        blocking = ledger.blocking_runs(dst, cfg.target_schema)
+        if blocking:
+            raise EngineError(
+                f"{cfg.target_schema} belongs to an unfinished run {blocking}: "
+                "resume, finalize, cut over or abandon it first"
+            )
+        chunks = _plan(src, cfg, mode)
+        ddl.recreate_shadow_schema(dst, cfg.target_ddl.schema_file, cfg.target_schema)
+        run = ledger.Run(run_id, str(Path(config_path).resolve()), cfg.name, mode, cfg.target_schema,
+                         workers, transforms, "loading", None)
+        ledger.create_run(dst, run, chunks)
+        dst.commit()
+        _emit(on_event, type="run", run_id=run_id, status="loading", chunks=len(chunks))
+        return _execute(dst, cfg, run, db, on_event)
+
+
+def resume(run_id: str, db: str = "target", workers: int | None = None, on_event: EventSink | None = None) -> RunSummary:
+    """Finish an interrupted run: skip done chunks, process pending ones."""
+    with connect_writer(db) as dst:
+        _lock_destination(dst)
+        run = ledger.get_run(dst, run_id)
+        if run.status != "loading":
+            if run.status in ("loaded", "verified", "cut_over", "rolled_back"):
+                return RunSummary(run_id, run.status, ledger.count_by_status(dst, run_id), [])
+            raise EngineError(f"run {run_id} is {run.status}; start a new run instead")
+        if workers:
+            run.workers = workers
+        cfg = load_config(run.config_path)
+        _emit(on_event, type="run", run_id=run_id, status="resuming")
+        return _execute(dst, cfg, run, db, on_event)
+
+
+def abandon(run_id: str, db: str = "target") -> None:
+    """Give up on an interrupted run so a new one can start."""
+    with connect_writer(db) as dst:
+        _lock_destination(dst)
+        if ledger.get_run(dst, run_id, for_update=True).status != "loading":
+            raise EngineError(f"only an interrupted (loading) run can be abandoned: {run_id}")
+        ledger.set_run_status(dst, run_id, "abandoned")
+        dst.commit()
+
+
+def finalize(run_id: str, db: str = "target") -> Report:
+    """FINAL_CHECK: secondary indexes, then foreign keys (NOT VALID + VALIDATE),
+    then the full checker on read-only connections. Marks the run verified or failed."""
+    with connect_writer(db) as dst:
+        _lock_destination(dst)
+        run = ledger.get_run(dst, run_id)
+        if run.mode != "full" or run.status != "loaded":
+            raise EngineError(f"finalize needs a loaded full run; {run_id} is a {run.mode} run, {run.status}")
+        cfg = load_config(run.config_path)
+        ddl.apply_file_in_schema(dst, cfg.target_ddl.indexes_file, run.target_schema)
+        constraints = _add_and_validate_constraints(dst, cfg, run.target_schema)
+        dst.commit()
+        with connect_readonly(settings.source_dsn()) as src, connect_readonly(read_dsn(db)) as tgt:
+            report = run_checks(cfg, src, tgt, run_id, run.target_schema)
+        report = _with_checks(report, constraints)
+        ledger.set_run_status(dst, run_id, "verified" if report.passed else "failed", report.model_dump(mode="json"))
+        dst.commit()
+    return report
+
+
+# ------------------------------------------------------------------ execution
+
+
+def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_event: EventSink | None) -> RunSummary:
+    """Process every pending chunk, table by table in config (FK) order."""
+    with connect_source() as src:
+        for table in cfg.tables:
+            ddl.create_landing_table(dst, src, table.source_table)
+    dst.commit()
+
+    stop = threading.Event()
+    problems: list[ChunkResult] = []
+    for table in cfg.tables:
+        statement = bind(run.transforms[table.name])
+        problems += _run_workers(cfg, run, db, table, statement, stop, on_event)
+        if not stop.is_set():
+            # Chunks a just-killed session still had locked were skipped; wait for them.
+            problems += _worker_loop("drain", cfg, run, db, table, statement, stop, on_event, wait=True)
+        if stop.is_set():
+            break
+
+    counts = ledger.count_by_status(dst, run.run_id)
+    if problems:
+        status = "failed"
+    elif counts.get("pending"):
+        raise EngineError(f"run {run.run_id} stopped with pending chunks: {counts}")
+    else:
+        status = "verified" if run.mode == "sample" else "loaded"
+    ledger.set_run_status(dst, run.run_id, status)
+    dst.commit()
+    _vacuum_landing(dst, cfg)
+    _emit(on_event, type="run", run_id=run.run_id, status=status, chunks=counts)
+    return RunSummary(run.run_id, status, counts, problems)
+
+
+def _run_workers(cfg, run, db, table, statement, stop, on_event) -> list[ChunkResult]:
+    with ThreadPoolExecutor(max_workers=run.workers, thread_name_prefix="amigo") as pool:
+        futures = [
+            pool.submit(_worker_loop, f"w{i + 1}", cfg, run, db, table, statement, stop, on_event)
+            for i in range(run.workers)
+        ]
+        problems: list[ChunkResult] = []
+        for f in futures:
+            try:
+                problems += f.result()
+            except BaseException:
+                stop.set()
+                raise
+        return problems
+
+
+def _worker_loop(worker, cfg, run, db, table, statement, stop, on_event, wait=False) -> list[ChunkResult]:
+    """Claim and process chunks of one table until none are left or the run stops."""
+    problems = []
+    with connect_writer(db, autocommit=True) as dst, connect_source() as src:
+        while not stop.is_set():
+            result = _process_chunk(dst, src, cfg, run, table, statement, worker, wait)
+            if result is None:
+                break
+            _emit(on_event, type="chunk", run_id=run.run_id, **result.__dict__)
+            if result.status != "done":
+                problems.append(result)
+                stop.set()  # fail fast: no new claims; in-flight chunks finish
+    return problems
+
+
+class _ChunkRejected(Exception):
+    def __init__(self, chunk: Chunk, error: str | None = None, failure: dict | None = None):
+        self.chunk, self.error, self.failure = chunk, error, failure
+
+
+def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, statement: str, worker: str,
+                   wait: bool) -> ChunkResult | None:
+    try:
+        with dst.transaction():
+            if wait:
+                dst.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
+            chunk = ledger.claim(dst, run.run_id, table.name, wait=wait)
+            if chunk is None:
+                return None
+            landing = f"amigo_landing.{table.source_table.split('.')[1]}"
+            copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi)
+            try:
+                dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
+            except psycopg.Error as exc:
+                raise _ChunkRejected(chunk, error=_one_line(exc)) from exc
+            rng = KeyRange(lo=chunk.lo, hi=chunk.hi)
+            outcome = check_chunk(src, dst, cfg, table, run.target_schema, run.run_id, rng)
+            if not outcome.passed:
+                raise _ChunkRejected(chunk, failure=_explain(src, dst, cfg, table, run, outcome))
+            _clear_landing(dst, landing, table.key, chunk)
+            ledger.mark_done(dst, run.run_id, chunk, worker, _digests(outcome))
+    except _ChunkRejected as rejected:  # the chunk's transaction has rolled back
+        with dst.transaction():
+            ledger.mark_failed(dst, run.run_id, rejected.chunk, worker, error=rejected.error, failure=rejected.failure)
+        c = rejected.chunk
+        return ChunkResult(c.table, c.seq, c.lo, c.hi, "error" if rejected.error else "failed", worker,
+                           sorted(rejected.failure or {}), rejected.error)
+    return ChunkResult(chunk.table, chunk.seq, chunk.lo, chunk.hi, "done", worker)
+
+
+def _explain(src, dst, cfg: Config, table: Table, run: ledger.Run, outcome: ChunkOutcome) -> dict:
+    """Failure details for the ledger, gathered before the chunk rolls back."""
+    rng = outcome.key_range
+    failures: dict[str, Failure] = {}
+    if outcome.row_count:
+        failures[f"{table.name}.row_count"] = outcome.row_count
+    if outcome.content_hash:
+        outcome.content_hash.samples = sample_mismatches(src, dst, cfg, table, run.target_schema, rng)
+        failures[f"{table.name}.content_hash"] = outcome.content_hash
+    if outcome.quarantine:
+        missing, wrong = quarantine_key_diff(src, dst, cfg, table, run.run_id, rng)
+        outcome.quarantine.missing_from_quarantine, outcome.quarantine.wrongly_quarantined = missing, wrong
+        failures[f"{table.name}.quarantine"] = outcome.quarantine
+    return {name: f.model_dump(mode="json") for name, f in failures.items()}
+
+
+def _digests(outcome: ChunkOutcome) -> dict:
+    return {
+        "source_rows": outcome.source.total,
+        "loaded_rows": outcome.target.loaded,
+        "rejected_rows": outcome.target.rejected,
+        "source_hash": outcome.source.rows_hash,
+        "target_hash": outcome.target.rows_hash,
+    }
+
+
+def _vacuum_landing(dst: psycopg.Connection, cfg: Config) -> None:
+    """Every chunk inserts then deletes its landing rows, leaving dead tuples;
+    reclaim that space once the run stops writing. VACUUM can't run in a
+    transaction, so switch the connection to autocommit for it."""
+    dst.autocommit = True
+    try:
+        for table in cfg.tables:
+            landing = sql.Identifier("amigo_landing", table.source_table.split(".")[1])
+            dst.execute(sql.SQL("VACUUM {}").format(landing))
+    finally:
+        dst.autocommit = False
+
+
+def _clear_landing(dst, landing: str, key: str, chunk: Chunk) -> None:
+    dst.execute(
+        sql.SQL("DELETE FROM {} WHERE {} >= %s AND {} < %s").format(
+            sql.Identifier(*landing.split(".")), sql.Identifier(key), sql.Identifier(key)
+        ),
+        (chunk.lo, chunk.hi),
+    )
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _plan(src, cfg: Config, mode: str) -> list[Chunk]:
+    chunks: list[Chunk] = []
+    for t in cfg.tables:
+        planned = plan_chunks(src, t.name, t.source_table, t.key, t.chunk_rows)
+        if mode == "sample" and t.sample == "edges":
+            planned = _edges(planned)
+        chunks += planned
+    return chunks
+
+
+def _edges(chunks: list[Chunk]) -> list[Chunk]:
+    """First, middle and last chunk."""
+    if not chunks:
+        return []
+    return [chunks[i] for i in sorted({0, len(chunks) // 2, len(chunks) - 1})]
+
+
+def _check_transforms(cfg: Config, transforms: dict[str, str]) -> None:
+    missing = [t.name for t in cfg.tables if t.name not in transforms]
+    if missing:
+        raise EngineError(f"no transform for table(s): {missing}")
+    for sql_text in transforms.values():
+        bind(sql_text)  # raises TransformError without :lo / :hi
+
+
+def _lock_destination(dst: psycopg.Connection) -> None:
+    """Session advisory lock: one engine process per destination. Waits a little,
+    because a just-killed process's session can take a moment to go away."""
+    dst.execute(f"SET lock_timeout = '{LOCK_WAIT}'")
+    try:
+        dst.execute("SELECT pg_advisory_lock(%s)", (ADVISORY_LOCK_KEY,))
+    except psycopg.errors.LockNotAvailable as exc:
+        raise EngineError("another engine process is working on this destination") from exc
+    dst.execute("RESET lock_timeout")
+    dst.commit()
+
+
+def _add_and_validate_constraints(dst, cfg: Config, schema: str) -> list[CheckResult]:
+    """ADD CONSTRAINT ... NOT VALID then VALIDATE (from the constraints file).
+    A validation failure is a failed check, not a crash."""
+    try:
+        with dst.transaction():
+            ddl.apply_file_in_schema(dst, cfg.target_ddl.constraints_file, schema)
+    except psycopg.errors.IntegrityError as exc:
+        name = exc.diag.constraint_name or "unknown"
+        return [CheckResult(
+            name=f"constraint.{name}", kind="constraint", passed=False,
+            description="foreign key added NOT VALID, then VALIDATE CONSTRAINT",
+            failures=[Failure(key_range=None, message=_one_line(exc))],
+        )]
+    names = [r[0] for r in dst.execute(
+        "SELECT conname FROM pg_constraint WHERE connamespace = to_regnamespace(%s) AND contype = 'f' ORDER BY 1",
+        (schema,),
+    )]
+    return [CheckResult(name=f"constraint.{n}", kind="constraint", passed=True,
+                        description="foreign key added NOT VALID, then VALIDATE CONSTRAINT") for n in names]
+
+
+def _with_checks(report: Report, extra: list[CheckResult]) -> Report:
+    checks = extra + report.checks
+    passed = sum(c.passed for c in checks)
+    return report.model_copy(update={
+        "checks": checks, "checks_passed": passed, "checks_total": len(checks), "passed": passed == len(checks),
+    })
+
+
+def _one_line(exc: Exception) -> str:
+    return " ".join(str(exc).split())
+
+
+def _emit(sink: EventSink | None, **event) -> None:
+    if sink:
+        sink(event)

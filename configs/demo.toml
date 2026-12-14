@@ -21,6 +21,7 @@ constraints_file = "../seed/target_constraints.sql"
 name = "customers"
 source_table = "legacy.customers"
 key = "id"
+sample = "full"     # parent: orders look customers up in app_next
 
   [[tables.columns]]
   name = "id"
@@ -60,6 +61,7 @@ key = "id"
 name = "orders"
 source_table = "legacy.orders"
 key = "id"
+sample = "edges"    # child: first, middle and last chunks only
 
   [tables.quarantine]
   # The checker's own definition of an orphan, evaluated on the real source.

@@ -1,17 +1,153 @@
-"""`amigo` command-line entry point. Subcommands arrive in M2 and M3."""
+"""`amigo` command line.
+
+M2 commands drive the chunk engine directly with hand-written transforms.
+M3 adds `amigo run`, which lets the agent write the transforms.
+"""
 
 import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
 
 from amigo import __version__
+from amigo.engine.connections import DESTINATIONS
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="amigo", description=__doc__)
+    parser = argparse.ArgumentParser(prog="amigo", description="Chunked, verified data migrations.")
     parser.add_argument("--version", action="version", version=f"amigo {__version__}")
-    parser.parse_args(argv)
-    parser.print_help()
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("load", help="start a new run with hand-written transforms")
+    p.add_argument("--config", default="configs/demo.toml")
+    p.add_argument("--transform", action="append", required=True, metavar="TABLE=PATH",
+                   help="SQL file for one target table; repeat for each table")
+    _add_db(p)
+    p.add_argument("--mode", choices=["full", "sample"], default="full")
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--run-id")
+
+    p = sub.add_parser("resume", help="finish an interrupted run")
+    p.add_argument("run_id")
+    _add_db(p)
+    p.add_argument("--workers", type=int)
+
+    for name, help_ in [("finalize", "indexes, foreign keys and the full check (FINAL_CHECK)"),
+                        ("abandon", "give up on an interrupted run"),
+                        ("rollback", "swap the previous live schema back in"),
+                        ("discard-prev", "drop app_prev (asks you to retype the run id)"),
+                        ("status", "show a run and its chunk counts")]:
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("run_id")
+        _add_db(p)
+
+    p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)")
+    p.add_argument("run_id")
+    p.add_argument("--approved-by", required=True)
+    _add_db(p)
+
+    args = parser.parse_args(argv)
+    return COMMANDS[args.command](args)
+
+
+def _add_db(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--db", choices=DESTINATIONS, default="target")
+
+
+def _progress(event: dict) -> None:
+    if event["type"] == "chunk":
+        mark = {"done": ".", "failed": "F", "error": "E"}[event["status"]]
+        print(mark, end="" if mark == "." else f"[{event['table']}#{event['seq']}]", file=sys.stderr, flush=True)
+    else:
+        print(f"\n{event}", file=sys.stderr, flush=True)
+
+
+def _summary(summary) -> int:
+    print(json.dumps(asdict(summary), indent=2))
+    return 0 if summary.status in ("loaded", "verified", "cut_over", "rolled_back") else 1
+
+
+def cmd_load(args) -> int:
+    from amigo.engine.runner import load
+
+    transforms = {}
+    for item in args.transform:
+        table, _, path = item.partition("=")
+        transforms[table] = Path(path).read_text()
+    return _summary(load(args.config, transforms, db=args.db, mode=args.mode, workers=args.workers,
+                         run_id=args.run_id, on_event=_progress))
+
+
+def cmd_resume(args) -> int:
+    from amigo.engine.runner import resume
+
+    return _summary(resume(args.run_id, db=args.db, workers=args.workers, on_event=_progress))
+
+
+def cmd_finalize(args) -> int:
+    from amigo.engine.runner import finalize
+
+    report = finalize(args.run_id, db=args.db)
+    print(json.dumps({"run_id": args.run_id, "passed": report.passed, "checks_passed": report.checks_passed,
+                      "checks_total": report.checks_total,
+                      "failed": [c.name for c in report.failed()]}, indent=2))
+    return 0 if report.passed else 1
+
+
+def cmd_abandon(args) -> int:
+    from amigo.engine.runner import abandon
+
+    abandon(args.run_id, db=args.db)
+    print(f"abandoned {args.run_id}")
     return 0
 
+
+def cmd_cutover(args) -> int:
+    from amigo.cutover import cutover
+
+    cutover(args.run_id, args.approved_by, db=args.db)
+    print(f"cut over {args.run_id}: app_next is now app; the previous app is app_prev")
+    return 0
+
+
+def cmd_rollback(args) -> int:
+    from amigo.cutover import rollback
+
+    rollback(args.run_id, db=args.db)
+    print(f"rolled back {args.run_id}: app_prev is app again")
+    return 0
+
+
+def cmd_discard_prev(args) -> int:
+    from amigo.cutover import CutoverError, discard_prev
+
+    print(f"This drops app_prev for good; run {args.run_id} can no longer be rolled back.", file=sys.stderr)
+    typed = input("Retype the run id to confirm: ")
+    try:
+        discard_prev(args.run_id, typed, db=args.db)
+    except CutoverError as exc:
+        print(f"not dropped: {exc}", file=sys.stderr)
+        return 1
+    print("app_prev dropped")
+    return 0
+
+
+def cmd_status(args) -> int:
+    from amigo.engine import ledger
+    from amigo.engine.connections import connect_reader
+
+    with connect_reader(args.db) as conn:
+        run = ledger.get_run(conn, args.run_id)
+        counts = ledger.count_by_status(conn, args.run_id)
+    print(json.dumps({"run_id": run.run_id, "mode": run.mode, "status": run.status, "chunks": counts}, indent=2))
+    return 0
+
+
+COMMANDS = {
+    "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
+    "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
+}
 
 if __name__ == "__main__":
     raise SystemExit(main())

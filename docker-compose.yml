@@ -10,7 +10,7 @@ x-postgres: &postgres
     - -c
     - maintenance_work_mem=256MB
     - -c
-    - max_wal_size=2GB
+    - max_wal_size=256MB   # keeps Docker's disk image small; checkpoints a bit more often
     - -c
     - timezone=UTC
   healthcheck:

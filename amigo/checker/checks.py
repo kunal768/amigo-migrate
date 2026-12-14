@@ -44,12 +44,15 @@ class TargetDigest:
 
 @dataclass
 class ChunkOutcome:
-    """The three per-chunk verdicts; None means the check passed."""
+    """The three per-chunk verdicts (None means the check passed), plus the
+    digests they were computed from, which the engine records in its ledger."""
 
     key_range: KeyRange
     row_count: Failure | None
     content_hash: Failure | None
     quarantine: Failure | None
+    source: SourceDigest
+    target: TargetDigest
 
     @property
     def passed(self) -> bool:
@@ -131,6 +134,8 @@ def check_chunk(
         row_count=compare_row_count(table, rng, s, t),
         content_hash=compare_content_hash(table, rng, s, t),
         quarantine=compare_quarantine(table, rng, s, t),
+        source=s,
+        target=t,
     )
 
 

@@ -34,18 +34,31 @@ def cfg() -> Config:
     return load_config(REPO / "configs" / "demo.toml")
 
 
-@pytest.fixture(scope="session")
-def staging_with_landing(cfg: Config) -> None:
-    """Copy every source table into staging's amigo_landing, streamed in key ranges."""
+def fill_staging_landing(cfg: Config) -> None:
+    """Make staging's amigo_landing a complete copy of the source.
+
+    The engine (M2) rebuilds these tables for its own runs, so this checks the
+    row counts before every use and refills only when they don't match.
+    """
     with psycopg.connect(settings.staging_dsn()) as dst, psycopg.connect(settings.source_dsn()) as src:
         ddl.ensure_meta(dst)
         for table in cfg.tables:
-            landing = ddl.create_landing_table(dst, src, table.source_table)
+            landing = f"amigo_landing.{table.source_table.split('.')[1]}"
+            want = src.execute(f"SELECT count(*) FROM {table.source_table}").fetchone()[0]
+            exists = dst.execute("SELECT to_regclass(%s) IS NOT NULL", (landing,)).fetchone()[0]
+            if exists and dst.execute(f"SELECT count(*) FROM {landing}").fetchone()[0] == want:
+                continue
+            ddl.create_landing_table(dst, src, table.source_table)
             lo, hi = src.execute(f"SELECT min({table.key}), max({table.key}) + 1 FROM {table.source_table}").fetchone()
             for start in range(lo, hi, LANDING_COPY_ROWS):
                 copy_range(src, dst, table.source_table, landing, table.key, start, min(start + LANDING_COPY_ROWS, hi))
             dst.execute(f"ANALYZE {landing}")
         dst.commit()
+
+
+@pytest.fixture(scope="session")
+def staging_with_landing(cfg: Config) -> None:
+    fill_staging_landing(cfg)
 
 
 @dataclass
@@ -74,6 +87,7 @@ def load_and_check(cfg: Config, files: dict[str, Path]) -> Outcome:
     """
     run_id = f"test-{uuid.uuid4()}"
     errors: dict[str, str] = {}
+    fill_staging_landing(cfg)
     with psycopg.connect(settings.source_dsn()) as src:
         chunks = {t.name: plan_chunks(src, t.name, t.source_table, t.key, t.chunk_rows) for t in cfg.tables}
     with psycopg.connect(settings.staging_dsn()) as conn:
