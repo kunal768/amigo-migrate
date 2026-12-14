@@ -10,5 +10,10 @@ Rules for the coding agent working on Amigo. The full spec is in `PLAN.md`.
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
 - Every read connection uses `amigo_reader`, which has SELECT-only grants. Read-only access must be enforced by the database, never just by naming or a session setting.
 - The agent must never read `configs/` or the checker's column mapping. It gets only the two schemas (through `read_schema`) and the task description, passed in as text. The agent package does no file I/O. Add a test that fails if the agent's tools can reach `configs/`.
+- Model calls go only through `amigo/models/`. No provider SDK is imported anywhere; the one adapter speaks the OpenAI-compatible HTTP API. Nothing outside `amigo/models/` knows which provider is behind an endpoint.
+- API keys are never written to any file. `configs/models.toml` names an environment variable; the key is read from it at call time.
+- Nothing reaches a model adapter without passing through `amigo/orchestrator/feedback.py`, which applies the run's data-exposure policy. Tagged columns are always masked, and tables with tagged columns may only go to endpoints marked `internal`. Tests must fail if a raw value of a tagged column, or any mapping expression from `configs/`, appears in any prompt.
+- The prompt prefix (system prompt, tool definitions, schemas, task description) contains nothing that changes per run or per attempt. A test checks that it is byte-identical across attempts.
+- Every user action goes into the audit log with the user and role (M4).
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.

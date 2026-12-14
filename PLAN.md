@@ -10,6 +10,8 @@ A harness for AI agents that do data engineering work. The agent reads a source 
 
 The reason it exists: AI-written migrations and pipelines often look right while silently dropping or corrupting rows. Amigo is built to catch that before production data is touched, and to work on tables too large to copy or check in one go.
 
+**Who it's for.** Data teams and enterprises, self-hosted. It is one tool, with permission scopes (viewer, operator, approver, admin) instead of separate products. It is model-neutral: it talks to any OpenAI-compatible endpoint, so a team can run a local model (Ollama, vLLM, LM Studio, llama.cpp) next to its data, or route through a gateway it already operates (LiteLLM in front of Bedrock, Vertex, Azure or Anthropic; OpenRouter; OpenAI). Admins decide which endpoints exist, which are internal, which columns are sensitive, and how much data a model may see.
+
 ## Scope for the first build
 
 In scope:
@@ -27,7 +29,7 @@ Out of scope for now: other engines, files, warehouses and APIs; live migrations
 
 - Python 3.12, managed with `uv`, for the checker, agent, chunk engine, orchestrator and API.
   - `psycopg` (v3), using its `COPY` support for bulk transfer and `psycopg_pool` for connections
-  - `anthropic` SDK for the model
+  - `httpx` for model calls: one adapter for OpenAI-compatible chat-completions APIs, behind a provider-neutral interface (`amigo/models/`). No provider SDK.
   - `pydantic` for config, events and reports
   - `fastapi` + `uvicorn` for the API, with server-sent events (SSE) for live updates
   - `sqlite3` for run history and the audit log
@@ -77,6 +79,8 @@ flowchart LR
   UI["Web UI<br/>React + shadcn/ui"] -- "REST + SSE" --> API["API<br/>FastAPI"]
   API --> ORCH["Orchestrator<br/>run state machine"]
   ORCH --> AGENT["Agent<br/>LLM writes transform"]
+  AGENT -- "masked feedback only" --> MODELS["Model interface<br/>OpenAI-compatible adapter"]
+  MODELS --> EP[("Endpoint<br/>internal or external")]
   ORCH --> ENGINE["Chunk engine<br/>COPY, workers, ledger"]
   ORCH --> CHECK["Checker<br/>plain code, no LLM"]
   ORCH --> CUT["Cutover<br/>only after approval"]
@@ -109,9 +113,36 @@ On the first chunk that fails verification or raises a SQL error, the engine sto
 
 Tests can make the engine pause mid-`COPY` through one small fault hook (`AMIGO_FAULT=pause_in_copy:<n>`), which does nothing unless that variable is set.
 
-**Agent (`amigo/agent/`).** Gets both schemas and a short task description, and returns one SQL transform per target table. Each transform must use the `:lo` and `:hi` placeholders on the driving table's key; the engine rejects any transform without them. The agent has exactly two tools, `read_schema(side)` and `submit_transform(table, sql)`, and no tool that writes to any database. When checks fail, it receives the checker's report and tries again, up to 3 attempts.
+**Agent (`amigo/agent/`).** Gets both schemas and a short task description, and returns one SQL transform per target table. Each transform must use the `:lo` and `:hi` placeholders on the driving table's key; the engine rejects any transform without them. The agent has exactly two tools, `read_schema(side)` and `submit_transform(table, sql)`, and no tool that writes to any database. When checks fail, it receives compacted, masked feedback (see "Context handling" and "Data exposure") and tries again, up to 3 attempts.
+
+Every tool call is validated against its schema. A malformed call (bad JSON, missing or extra fields, wrong types, unknown tool) gets a clear error back as the tool result and counts against the attempt; too many malformed calls fail the attempt. If the endpoint has `supports_tools = false`, the agent runs in fallback mode: schemas are already in the prompt, and the model is asked to answer with one fenced ```sql block per table, each starting with `-- table: <name>`, which Amigo parses and validates the same way.
 
 The agent never sees `configs/` or the checker's column mapping: the config is the independent definition of "correct", and a transform written while looking at it would be checked against its own answer key. The agent receives only the two schemas, through `read_schema`, and the task description, passed in as text. The agent package does no file I/O, and its tools take no paths.
+
+**Model interface (`amigo/models/`).** A small provider-neutral interface: send a list of messages (and tool definitions, when supported), get back text and/or tool calls, token usage (including cached tokens, when the endpoint reports them) and latency. One adapter is built: OpenAI-compatible chat completions over `httpx`, which covers Ollama, vLLM, LM Studio, llama.cpp, OpenAI, OpenRouter, and LiteLLM as a gateway in front of Bedrock, Vertex, Azure and Anthropic. Native adapters can be added later behind the same interface. Tests use a fake client that replays scripted responses.
+
+Endpoints are defined by admins in `configs/models.toml`:
+
+- `base_url`, `model`, and `api_key_env`: the *name* of an environment variable holding the key. Keys are never stored in the file.
+- `context_window` (tokens) and prices per million tokens (`input`, `cached_input`, `output`), defaulting to 0 for local endpoints.
+- Capability flags: `supports_tools`, `supports_strict_schema`, `supports_prompt_caching`.
+- `locality = "internal" | "external"`: internal means the endpoint runs inside the organization's boundary (a local model, or a gateway the organization controls).
+
+**Budgets per run:** total tokens, total cost (from the endpoint's prices), wall-clock time, and a context budget derived from the endpoint's context window. A per-call timeout applies to every model call. Exceeding any budget fails the run cleanly (`FAILED`, with the reason in the events). Every model call writes an event with latency, input/cached/output tokens, cost, and the cache hit rate when the endpoint reports cached tokens.
+
+**Context handling.**
+
+- Prompt order is fixed: system prompt, tool definitions, both schemas and the task description first. That prefix is identical for every attempt of a run and contains nothing run-specific (no run ID, no timestamps), so endpoints with prompt caching can reuse it. Attempts and feedback come after it. A test checks that the prefix is byte-identical across attempts.
+- Feedback is compacted before it is sent. Identical failures across chunks (same check, same kind of difference) are grouped into one pattern with a count and a few example key ranges, and sample rows are capped at 3 per failed check. Planted bug 7's 101 failing chunks become one grouped entry.
+- If the conversation would exceed the context budget, older attempts are replaced by a short summary: their SQL plus which checks failed.
+
+**Data exposure.** Each run has a policy, recorded on the run together with the endpoint used:
+
+- `schema_only`: the model sees schemas, check names, key ranges and counts, never row values.
+- `masked` (default): sample values are replaced with shape-preserving fakes. Text keeps its length and character classes (letters stay letters in the same case and script, accents stay accented, digits stay digits, punctuation and spaces stay in place), so a truncation stays visible. Timestamps are shifted by one run-wide offset in whole days, so a time-zone shift stays visible. Numbers keep their fractional part and shift their integer part by one run-wide offset, so rounding stays visible. Masking is deterministic within a run, so equal values mask equally and a truncated target is still a prefix of its masked source.
+- `raw`: real values (still subject to column tags).
+
+Admins tag sensitive columns in the checker config. Tagged columns are always masked, whatever the policy. A table with any tagged column may only be sent to an endpoint marked `internal`; a run that would break this refuses to start. Key columns can't be tagged (key ranges are how failures are located). Masking runs in `amigo/orchestrator/feedback.py`, before anything reaches a model adapter, and sample values travel inside clearly marked untrusted-data blocks that the system prompt says are data, never instructions.
 
 **Orchestrator (`amigo/orchestrator/`).** A state machine for each run:
 
@@ -123,7 +154,9 @@ The agent never sees `configs/` or the checker's column mapping: the config is t
 
 **Cutover (`amigo/cutover/`).** The only code allowed to rename schemas in the target. It requires an approval record (who approved and when), performs the rename and sets `amigo_meta.runs.status` to `cut_over` in one transaction, and keeps `app_prev` for rollback. `amigo rollback <run_id>` swaps the schemas back and sets `rolled_back`, also in one transaction. Cutover refuses if `app_prev` already exists. `amigo discard-prev <run_id>` drops `app_prev`, and with it the ability to roll back, but only after the user retypes the run ID.
 
-**API (`amigo/api/`).** Endpoints:
+**Permissions (M4).** Roles: `viewer` (read runs, reports and the audit log), `operator` (start runs and dry runs, resume), `approver` (cutover, reject, rollback), `admin` (connections, model endpoints, data-exposure policies, column tags, users and tokens). Local users with passwords and API tokens, both stored hashed. Separation of duties is an admin setting: when it's on, whoever started a run can't approve it. Every action goes into the audit log with the user, their role, the run and the time.
+
+**API (`amigo/api/`).** Every endpoint requires a user session or API token and checks the role. Endpoints:
 
 - `POST /runs` starts a run
 - `POST /runs/{id}/resume`
@@ -142,11 +175,15 @@ The agent never sees `configs/` or the checker's column mapping: the config is t
 ├── docker-compose.yml
 ├── pyproject.toml
 ├── seed/                  # source schema, target schema, data generator
-├── configs/demo.toml      # checker config for the demo scenario
+├── configs/
+│   ├── demo.toml          # checker config for the demo scenario (+ column tags)
+│   └── models.toml        # model endpoints (no keys; env var names only)
+├── tasks/demo.md          # task description given to the agent
 ├── amigo/
 │   ├── checker/
 │   ├── engine/
 │   ├── agent/
+│   ├── models/            # provider-neutral interface + OpenAI-compatible adapter
 │   ├── orchestrator/
 │   ├── cutover/
 │   ├── api/
@@ -207,11 +244,12 @@ Gate: a full run of the correct transform loads all 1,000,000 orders into `app_n
 - Every planted bug (1 to 7) runs through the real chunk engine, chunk by chunk with 4 workers, and is caught.
 - The resume test kills the engine with `SIGKILL` while a chunk's `COPY` is in flight, not between chunks, then resumes and verifies that no chunk is duplicated or skipped.
 
-**M3: agent and orchestrator (2 hours).** Agent with its two tools, the retry loop that feeds back the checker report, the state machine, events in SQLite, and the CLI (`amigo run`, `amigo resume`, `amigo rollback`).
-Gate: `amigo run` ends in `AWAITING_APPROVAL` with the sample run and the full load passing every check, and the live `app` schema unchanged.
+**M3: agent, models and orchestrator.** The model interface and OpenAI-compatible adapter, `configs/models.toml`, the agent with its two tools (plus the no-tools fallback), tool-call validation, budgets, context handling, data exposure policies and column tags, the state machine, events in SQLite, and the CLI (`amigo run`, `amigo resume`, `amigo rollback`).
+Harness gate (required): with the configured local model via Ollama, `amigo run` either reaches `AWAITING_APPROVAL` with all checks passing, or fails cleanly with correct events, within budget, and with the live `app` schema untouched. Offline tests (fake model client) cover the retry loop, budgets, malformed tool calls, the fallback mode, prefix stability, feedback compaction, masking, column tags and endpoint locality.
+Quality gate (optional, run on request): with a strong model through an OpenAI-compatible endpoint, the run succeeds. Attempts, tokens, time and cost are recorded.
 
-**M4: API and approval (1 hour).** FastAPI endpoints, the SSE stream, approval, rejection and rollback.
-Gate: with `curl`, start a run, approve it, and see the cutover happen. Roll it back and see the previous schema restored.
+**M4: API, permissions and approval.** FastAPI endpoints, the SSE stream, local users and API tokens, roles, separation of duties, approval, rejection and rollback, with every action in the audit log.
+Gate: with `curl`, an operator starts a run, an approver approves it, and the cutover happens; it rolls back and the previous schema is restored. A viewer can't start runs, an operator can't approve, and with separation of duties on, the operator who started a run can't approve it. Every action appears in the audit log with user and role.
 
 **M5: UI (3 hours).** Pages from the UI spec below, connected to the API.
 Gate: a full run can be started, watched live, inspected, approved and rolled back from the browser.
@@ -247,6 +285,11 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - Never pull a whole table into Python memory. Stream with `COPY` and hash in SQL.
 - Every read connection uses `amigo_reader`, which has SELECT-only grants. Read-only access must be enforced by the database, never just by naming or a session setting.
 - The agent must never read `configs/` or the checker's column mapping. It gets only the two schemas (through `read_schema`) and the task description, passed in as text. The agent package does no file I/O. Add a test that fails if the agent's tools can reach `configs/`.
+- Model calls go only through `amigo/models/`. No provider SDK is imported anywhere; the one adapter speaks the OpenAI-compatible HTTP API. Nothing outside `amigo/models/` knows which provider is behind an endpoint.
+- API keys are never written to any file. `configs/models.toml` names an environment variable; the key is read from it at call time.
+- Nothing reaches a model adapter without passing through `amigo/orchestrator/feedback.py`, which applies the run's data-exposure policy. Tagged columns are always masked, and tables with tagged columns may only go to endpoints marked `internal`. Tests must fail if a raw value of a tagged column, or any mapping expression from `configs/`, appears in any prompt.
+- The prompt prefix (system prompt, tool definitions, schemas, task description) contains nothing that changes per run or per attempt. A test checks that it is byte-identical across attempts.
+- Every user action goes into the audit log with the user and role (M4).
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.
 
@@ -257,4 +300,6 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
 - Cleanup path for quarantined rows: `amigo_meta.rejected_rows` keeps every run's rows as an audit record, including runs that failed. Add `amigo prune --older-than <age>`, which deletes rejected rows (and ledger chunk rows) for runs in a final state (`failed`, `abandoned`, `rolled_back`, or `cut_over` older than the given age), records what it deleted in the audit log, and never touches a run that is loading, loaded, verified or awaiting approval.
 - Sample parents by reference: instead of loading a parent table in full during a sample run, load only the parent rows that the sampled child chunks reference.
+- Native model adapters (Anthropic, Bedrock, Vertex, Azure OpenAI) behind the same interface, for features the OpenAI-compatible API doesn't expose (explicit prompt-cache control, server-side fallbacks).
+- Single sign-on with OIDC, mapping identity-provider groups to Amigo roles.
 - Live migrations: after the chunked full load, replay changes from the source's write-ahead log (CDC) until the target catches up, then cut over. The chunk ledger and shadow schema already fit this design.
