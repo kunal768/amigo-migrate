@@ -1,5 +1,7 @@
 // Same-origin API client. Cookie sessions + the CSRF header on every mutation.
 
+import type { EngineRunChunks } from "./types"
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -38,3 +40,12 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),
 }
+
+/** One query definition for a run's chunk ledger, shared by every panel and started by the run page. */
+export const chunksQuery = (runId: string) => ({
+  queryKey: ["chunks", runId],
+  queryFn: () => api.get<EngineRunChunks[]>(`/runs/${runId}/chunks`),
+  // Live changes arrive as `chunks` events, and state changes invalidate this query explicitly,
+  // so panels mounting right after the page's fetch reuse it instead of fetching 10k rows again.
+  staleTime: 5_000,
+})

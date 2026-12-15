@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { api } from "@/lib/api"
+import { chunksQuery } from "@/lib/api"
 import type { ChunkRow, EngineRunChunks, Run, RunEvent } from "@/lib/types"
 import { ChunkGrid, type ChunkGridHandle, type GridChunk } from "@/components/grid/ChunkGrid"
 import { STATUS, summarize, type Counts, type StatusCode } from "@/components/grid/grid"
@@ -18,10 +18,7 @@ function label(r: EngineRunChunks, i: number, samples: number) {
 
 export function ChunkPanel({ run, events }: { run: Run; events: RunEvent[] }) {
   const qc = useQueryClient()
-  const { data, isLoading } = useQuery({
-    queryKey: ["chunks", run.id],
-    queryFn: () => api.get<EngineRunChunks[]>(`/runs/${run.id}/chunks`),
-  })
+  const { data, isLoading } = useQuery(chunksQuery(run.id))
   const runs = data ?? []
   const [selected, setSelected] = useState<string | null>(null)
   const current = runs.find((r) => r.engine_run_id === selected) ?? runs[runs.length - 1]
@@ -71,7 +68,11 @@ export function ChunkPanel({ run, events }: { run: Run; events: RunEvent[] }) {
 
   const tables = useMemo(() => {
     const by = new Map<string, ChunkRow[]>()
-    for (const c of current?.chunks ?? []) by.set(c.table_name, [...(by.get(c.table_name) ?? []), c])
+    for (const c of current?.chunks ?? []) {
+      const rows = by.get(c.table_name)
+      if (rows) rows.push(c)
+      else by.set(c.table_name, [c])
+    }
     return [...by.entries()].map(([table, rows]) => {
       rows.sort((a, b) => a.seq - b.seq)
       return { table, rows, chunks: rows.map((r) => ({ table, seq: r.seq, lo: r.lo, hi: r.hi })), initial: rows.map((r) => code(r.status)) }

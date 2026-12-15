@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { CheckCircle2, ChevronRight, XCircle } from "lucide-react"
-import { api } from "@/lib/api"
+import { api, chunksQuery } from "@/lib/api"
 import type { CheckResult, EngineRunChunks, Failure, Report, Run } from "@/lib/types"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { FailureDetails } from "./Samples"
@@ -45,10 +45,7 @@ export function ChecksPanel({ run }: { run: Run }) {
     queryKey: ["report", run.id, run.state],
     queryFn: () => api.get<{ report: Report | null }>(`/runs/${run.id}/report`),
   })
-  const chunks = useQuery({
-    queryKey: ["chunks", run.id],
-    queryFn: () => api.get<EngineRunChunks[]>(`/runs/${run.id}/chunks`),
-  })
+  const chunks = useQuery(chunksQuery(run.id))
   const [open, setOpen] = useState<Row | null>(null)
   const view = useMemo(() => {
     if (report.data?.report) {

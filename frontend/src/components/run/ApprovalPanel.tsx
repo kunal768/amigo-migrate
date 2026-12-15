@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Check, Undo2, UserCheck, X } from "lucide-react"
-import { api, ApiError } from "@/lib/api"
-import type { EngineRunChunks, Me, Report, Run } from "@/lib/types"
+import { api, ApiError, chunksQuery } from "@/lib/api"
+import type { Me, Report, Run } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -22,7 +22,7 @@ export function ApprovalPanel({ run, me }: { run: Run; me: Me }) {
   const awaiting = run.state === "AWAITING_APPROVAL"
   const done = run.state === "DONE"
   const report = useQuery({ queryKey: ["report", run.id, run.state], queryFn: () => api.get<{ report: Report | null }>(`/runs/${run.id}/report`), enabled: awaiting || done })
-  const chunks = useQuery({ queryKey: ["chunks", run.id], queryFn: () => api.get<EngineRunChunks[]>(`/runs/${run.id}/chunks`), enabled: awaiting || done })
+  const chunks = useQuery({ ...chunksQuery(run.id), enabled: awaiting || done })
   const load = chunks.data?.find((r) => r.mode === "full")
   const rows = load?.chunks.reduce((a, c) => a + (c.loaded_rows ?? 0), 0)
   const quarantined = load?.chunks.reduce((a, c) => a + (c.rejected_rows ?? 0), 0)

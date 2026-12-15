@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react"
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react"
 import { useTheme } from "@/lib/theme"
 import {
   STATUS, cellOrigin, countStatuses, hitTest, layout, move, nextFailed,
@@ -40,15 +40,19 @@ function colors() {
   }
 }
 
-/** One cell: color plus a shape, so status never depends on color alone. */
+const fillOf = (status: number, c: ReturnType<typeof colors>) =>
+  status === STATUS.done ? c.done : status === STATUS.running ? c.running : status >= STATUS.failed ? c.failed : c.pending
+
+/** One cell: color plus a shape, so status never depends on color alone. `clean` skips clearing
+    the cell's background (a full repaint has just filled it). */
 function drawCell(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, status: number,
-                  c: ReturnType<typeof colors>) {
-  ctx.clearRect(x - 1, y - 1, s + 2, s + 2)
-  ctx.fillStyle = c.bg
-  ctx.fillRect(x - 1, y - 1, s + 2, s + 2)
-  const fill = status === STATUS.done ? c.done : status === STATUS.running ? c.running
-    : status >= STATUS.failed ? c.failed : c.pending
-  ctx.fillStyle = fill
+                  c: ReturnType<typeof colors>, clean = false) {
+  if (!clean) {
+    ctx.clearRect(x - 1, y - 1, s + 2, s + 2)
+    ctx.fillStyle = c.bg
+    ctx.fillRect(x - 1, y - 1, s + 2, s + 2)
+  }
+  ctx.fillStyle = fillOf(status, c)
   ctx.fillRect(x, y, s, s)
   if (status === STATUS.failed) { // hatching
     ctx.save()
@@ -104,6 +108,12 @@ export function ChunkGrid({ table, chunks, initial, onOpen, handle, onCounts }: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chunks])
 
+  // Measure before the browser paints, so the first paint already has the grid (no extra frame
+  // waiting for the ResizeObserver's first callback).
+  useLayoutEffect(() => {
+    if (wrapRef.current) setWidth(Math.floor(wrapRef.current.getBoundingClientRect().width))
+  }, [])
+
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
@@ -126,10 +136,26 @@ export function ChunkGrid({ table, chunks, initial, onOpen, handle, onCounts }: 
     const c = colors()
     ctx.fillStyle = c.bg
     ctx.fillRect(0, 0, l.width, l.height)
+    // Plain cells grouped by color (one fillStyle each), then the marked ones on top.
     const s = statuses.current
+    const byFill = new Map<string, number[]>()
     for (let i = 0; i < l.count; i++) {
+      const f = fillOf(s[i], c)
+      const list = byFill.get(f)
+      if (list) list.push(i)
+      else byFill.set(f, [i])
+    }
+    for (const [fill, cells] of byFill) {
+      ctx.fillStyle = fill
+      for (const i of cells) {
+        const { x, y } = cellOrigin(i, l)
+        ctx.fillRect(x, y, l.cell, l.cell)
+      }
+    }
+    for (let i = 0; i < l.count; i++) {
+      if (s[i] === STATUS.done || s[i] === STATUS.pending) continue
       const { x, y } = cellOrigin(i, l)
-      drawCell(ctx, x, y, l.cell, s[i], c)
+      drawCell(ctx, x, y, l.cell, s[i], c, true)
     }
     dirty.current.clear()
     performance.mark(`amigo-grid-painted-${table}`)

@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight, RotateCw } from "lucide-react"
 import { toast } from "sonner"
-import { api, ApiError } from "@/lib/api"
+import { api, ApiError, chunksQuery } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Gate } from "@/components/Gate"
 import type { Run, RunEvent } from "@/lib/types"
@@ -50,6 +50,7 @@ export function RunDetailPage() {
   const qc = useQueryClient()
   const { data: me } = useMe()
   const run = useQuery({ queryKey: ["run", id], queryFn: () => api.get<Run>(`/runs/${id}`), refetchInterval: 5000 })
+  useQuery(chunksQuery(id)) // starts the ledger fetch alongside the run's, not after the panels mount
   const { events, status } = useRunEvents(id)
 
   // A state change in the stream refreshes the run, its report and its chunks.
