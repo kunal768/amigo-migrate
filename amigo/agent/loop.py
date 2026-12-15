@@ -11,12 +11,26 @@ schemas), so this package never sees raw data or the checker config.
 
 import json
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from amigo.agent.budget import Budget, BudgetExceeded
 from amigo.agent.tools import Malformed, ReadSchemaArgs, Rejected, check_submission, parse_call, tool_specs
-from amigo.models import Completion, Endpoint, Message, ModelClient, ModelError, ModelRefused, ModelTimeout
+from amigo.models import (
+    Completion,
+    Endpoint,
+    Message,
+    ModelClient,
+    ModelError,
+    ModelQuotaExhausted,
+    ModelRefused,
+    ModelRequestTooLarge,
+    ModelTimeout,
+    ModelToolCallRejected,
+    ModelWaitTooLong,
+)
+from amigo.models.ratelimit import Waits, check_request_size, complete_with_retry, provider_of
 
 MAX_TURNS_PER_ATTEMPT = 8
 CHARS_PER_TOKEN = 3.5
@@ -54,12 +68,17 @@ TABLE_LINE = re.compile(r"^\s*--\s*table:\s*([A-Za-z_][A-Za-z0-9_]*)\s*$", re.MU
 
 EventSink = Callable[[str, dict], None]
 
+TOOL_CALL_REJECTED = ("The endpoint rejected the tool call in your last reply as invalid (an unknown tool name or "
+                      "arguments that don't match the schema). The only tools are read_schema(side) and "
+                      "submit_transform(table, sql); call them by exactly those names.")
+
 
 @dataclass
 class AttemptResult:
     number: int
     transforms: dict[str, str] | None  # None when the attempt failed before submitting every table
     failure: str | None = None  # malformed | refusal | timeout | model_error | no_submission | budget_*
+    #                             | request_too_large | quota_exhausted
     detail: str = ""
     malformed: int = 0
 
@@ -84,9 +103,11 @@ class Agent:
         budget: Budget,
         on_event: EventSink,
         use_tools: bool | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ):
         self.client, self.endpoint, self.tables = client, endpoint, tables
         self.read_schema, self.summarize, self.budget, self.emit = read_schema, summarize, budget, on_event
+        self.sleep = sleep
         self.use_tools = endpoint.supports_tools if use_tools is None else use_tools
         self.tools = tool_specs(tables) if self.use_tools else None
         self.prefix: list[Message] = []
@@ -134,12 +155,19 @@ class Agent:
         malformed = 0
         try:
             for turn in range(1, MAX_TURNS_PER_ATTEMPT + 1):
-                completion = self._call(number, turn)
-                current.messages.append(Message("assistant", completion.text, tuple(completion.tool_calls)))
-                if self.use_tools:
-                    malformed += self._handle_tools(current, completion)
-                else:
-                    malformed += self._handle_fenced(current, completion)
+                try:
+                    completion = self._call(number, turn)
+                except ModelToolCallRejected as exc:  # the endpoint caught a malformed call: same as us catching it
+                    malformed += 1
+                    current.messages.append(Message("user", TOOL_CALL_REJECTED))
+                    self.emit("malformed_call", {"attempt": number, "kind": "rejected_by_endpoint", "error": str(exc)})
+                    completion = None
+                if completion is not None:
+                    current.messages.append(Message("assistant", completion.text, tuple(completion.tool_calls)))
+                    if self.use_tools:
+                        malformed += self._handle_tools(current, completion)
+                    else:
+                        malformed += self._handle_fenced(current, completion)
                 if malformed >= self.endpoint.max_malformed_calls_per_attempt:
                     return AttemptResult(number, None, "malformed",
                                          f"{malformed} malformed calls (limit {self.endpoint.max_malformed_calls_per_attempt})",
@@ -150,6 +178,12 @@ class Agent:
                                  f"no complete submission after {MAX_TURNS_PER_ATTEMPT} turns", malformed)
         except BudgetExceeded as exc:
             return AttemptResult(number, None, exc.reason, str(exc), malformed)
+        except ModelWaitTooLong as exc:  # a rate-limit wait that would cross the wall-clock budget
+            return AttemptResult(number, None, "budget_wall_clock", str(exc), malformed)
+        except ModelRequestTooLarge as exc:
+            return AttemptResult(number, None, "request_too_large", str(exc), malformed)
+        except ModelQuotaExhausted as exc:
+            return AttemptResult(number, None, "quota_exhausted", str(exc), malformed)
         except ModelRefused as exc:
             return AttemptResult(number, None, "refusal", str(exc), malformed)
         except ModelTimeout as exc:
@@ -159,10 +193,21 @@ class Agent:
 
     def _call(self, attempt: int, turn: int) -> Completion:
         messages = self._fit_context()
-        self.budget.check_before_call(self._estimate_tokens(messages))
-        timeout = min(self.endpoint.timeout_seconds, max(1.0, self.budget.max_wall_seconds - self.budget.elapsed()))
-        completion = self.client.complete(messages, self.tools, strict=self.endpoint.supports_strict_schema,
-                                          timeout_s=timeout)
+        prompt_tokens = self._estimate_tokens(messages)
+        check_request_size(self.endpoint, prompt_tokens)  # before the context budget: name the real cause
+        self.budget.check_before_call(
+            prompt_tokens, self.endpoint.cost_usd(prompt_tokens, 0, self.endpoint.max_output_tokens))
+
+        def on_wait(info: dict) -> None:  # retries and pacing: not malformed, not failures, but timed
+            kind = "model_retry" if info.pop("kind") == "retry" else "model_paced"
+            self.emit(kind, {"attempt": attempt, "turn": turn, "endpoint": self.endpoint.name,
+                             "provider": provider_of(self.endpoint), **info})
+
+        waits = Waits(remaining_s=lambda: self.budget.max_wall_seconds - self.budget.elapsed(),
+                      clock=self.budget.clock, sleep=self.sleep, on_wait=on_wait)
+        completion = complete_with_retry(self.client, self.endpoint, messages, self.tools,
+                                         strict=self.endpoint.supports_strict_schema,
+                                         prompt_tokens=prompt_tokens, waits=waits)
         cost = self.endpoint.cost_usd(completion.input_tokens, completion.cached_tokens, completion.output_tokens)
         self.budget.record(completion.input_tokens, completion.output_tokens, cost)
         hit_rate = (round(completion.cached_tokens / completion.input_tokens, 3)

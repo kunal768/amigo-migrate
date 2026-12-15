@@ -386,6 +386,14 @@ def test_no_raw_tagged_value_appears_in_any_api_response(env, target):
     assert re.search(r"\[\d+ chars: ", chunks), "tagged values should appear as descriptions"
 
 
+def test_people_see_config_names_in_errors_but_not_values_that_look_like_names(cfg):
+    from amigo.api import visibility
+    assert visibility.sql_error(cfg, 'column "email" of relation "customers" does not exist LINE 2: x') == \
+        'column "email" of relation "customers" does not exist'
+    for value in ("jose", "john.smith"):
+        assert f'"{value}"' not in visibility.sql_error(cfg, f'invalid input syntax for type bigint: "{value}"')
+
+
 # ============================================================ config snapshots
 
 
@@ -600,8 +608,12 @@ def test_catalog_lists_configs_endpoints_and_tasks_for_every_role(env, monkeypat
     assert all(t["estimated_chunks"] and t["estimated_chunks"] > 0 for t in demo["tables"])
     untagged = next(c for c in body["configs"] if c["name"] == "demo_untagged")
     assert untagged["sensitive"] is False
+    hosted = [("groq-gpt-oss-120b", "openai/gpt-oss-120b"), ("groq-qwen3-8-27b", "qwen/qwen3.8-27b"),
+              ("groq-gpt-oss-20b", "openai/gpt-oss-20b"), ("gemini-4-hydrogen", "gemini-4-hydrogen"),
+              ("claude-sonnet-5-5", "claude-sonnet-5-5")]
     assert body["endpoints"] == [{"name": "local-ollama", "locality": "internal", "model": "qwen2.5-coder:7b",
-                                  "supports_tools": False, "stub": False}]
+                                  "supports_tools": False, "stub": False}] + [
+        {"name": n, "locality": "external", "model": m, "supports_tools": True, "stub": False} for n, m in hosted]
     assert body["tasks"] == ["demo"] and "models" not in {c["name"] for c in body["configs"]}
     assert "sk-must-not-leak" not in r.text and "api_key" not in r.text
 

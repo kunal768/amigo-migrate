@@ -22,7 +22,7 @@ from amigo.engine.transform import TransformError
 from amigo.models import Endpoint, ModelClient, load_endpoints
 from amigo.models.openai_compat import OpenAICompatibleClient
 from amigo.orchestrator import feedback
-from amigo.orchestrator.schema import read_schema
+from amigo.orchestrator.schema import constraint_names, read_schema
 from amigo.orchestrator.states import STOPS, InvalidTransition, check_transition
 from amigo.orchestrator.store import Store
 
@@ -162,7 +162,7 @@ class Orchestrator:
                 result = ctx.agent.attempt(attempt, text)
                 self._event(ctx.run_id, "PLANNING", attempt, "attempt_finished", self._attempt_payload(ctx, result))
                 if result.failure:
-                    if result.failure.startswith("budget_"):
+                    if result.failure.startswith("budget_") or result.failure == "quota_exhausted":
                         return self._fail(ctx, result.failure, result.detail)
                     ctx.agent.record_failure([f"agent:{result.failure}"])
                     findings_text = self._retry_text(ctx, attempt, [], f"{result.failure}: {result.detail}")
@@ -297,7 +297,8 @@ class Orchestrator:
             return (f"Attempt {attempt} did not produce a usable submission ({agent_problem}).\n"
                     f"Attempt {attempt + 1}. Submit one transform for each table: {', '.join(ctx.tables)}.")
         return feedback.render_feedback(findings, ctx.exposure, attempt + 1, ctx.tables,
-                                        first_failure_only=first_only)
+                                        first_failure_only=first_only,
+                                        transforms=self.store.get_run(ctx.run_id)["transforms"])
 
     def _retry_or_fail(self, ctx: "_Ctx", attempt: int, state: str, text: str) -> str:
         run = self.store.get_run(ctx.run_id)
@@ -359,12 +360,13 @@ class Orchestrator:
         budget = Budget(
             max_tokens=budgets["max_tokens"], max_cost_usd=budgets["max_cost_usd"],
             max_wall_seconds=budgets["max_wall_seconds"],
-            context_limit_tokens=int(endpoint.context_window * budgets["context_fraction"]) - endpoint.max_output_tokens,
+            context_limit_tokens=endpoint.prompt_token_limit(budgets["context_fraction"]),
             max_output_tokens=endpoint.max_output_tokens, clock=self.clock,
         )
-        exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker())
         tables = [t.name for t in cfg.tables]
-        schemas = load_schemas()
+        schemas = load_schemas(cfg.target_schema)
+        exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker(),
+                                     identifiers=feedback.catalog_names(schemas, constraints=load_constraint_names()))
         agent = Agent(
             self.client_factory(endpoint), endpoint, tables,
             read_schema=lambda side: feedback.untrusted(f"{side} schema", schemas[side]),
@@ -403,9 +405,19 @@ def _engine_status(db: str, engine_run_id: str | None) -> str | None:
     return row[0] if row else None
 
 
-def load_schemas() -> dict:
-    """Both sides' structure, read through amigo_reader. Stable across attempts and runs."""
+def load_constraint_names() -> frozenset[str]:
+    """The target's constraint names (the same on the live schema and the run's shadow schema)."""
+    with connect_reader("target") as tgt:
+        return constraint_names(tgt, "app")
+
+
+def load_schemas(target_schema: str = "app_next") -> dict:
+    """Both sides' structure, read through amigo_reader. Stable across attempts and runs.
+
+    The target is read from the live `app` schema but shown as the run's shadow schema
+    (`target_schema`), the one the transforms write into, with every name qualified."""
     import psycopg
 
     with psycopg.connect(settings.source_dsn()) as src, connect_reader("target") as tgt:
-        return {"source": read_schema(src, "legacy"), "target": read_schema(tgt, "app")}
+        return {"source": read_schema(src, "legacy"),
+                "target": read_schema(tgt, "app", present_as=target_schema)}

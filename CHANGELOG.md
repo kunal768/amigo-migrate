@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Rate-limit handling.** HTTP 429 and 503 responses are retried with
+  exponential backoff and jitter, honouring `Retry-After`, a retry delay in the
+  error body, and `x-ratelimit-reset-*` headers. Retries are not malformed
+  calls or failed attempts, but their waits count toward the run's wall-clock
+  budget, and each one is recorded as a `model_retry` event (provider, status,
+  wait). A request larger than the endpoint's per-minute token limit fails the
+  attempt with `request_too_large` instead of being retried; a used-up daily
+  quota fails the run with `quota_exhausted`.
+- **Endpoint settings** `tokens_per_minute` (keeps prompts under 7/8 of it, so
+  compaction comes first), `min_request_interval_s` (pacing) and
+  `max_rate_limit_retries`.
+- **Hosted endpoints** in `configs/models.toml`, all `external`: three Groq
+  models and Gemini 4 Hydrogen (free tiers), and Claude Sonnet 5.5 (paid, key
+  in `AMIGO_CLAUDE_KEY`).
+- `scripts/eval_models.py`: a small, resumable model evaluation of dry runs.
+- **Model evaluation results** in `docs/evaluation.md` and a README "Model
+  results" section.
+
+### Fixed
+
+- **The agent was shown the wrong target schema.** The prompt showed the live
+  schema `app` with the bare type `order_status`, but transforms write into
+  `app_next`, where neither `order_status` nor `app.order_status` resolves.
+  The target schema is now shown as `app_next`, with every type and
+  foreign-key target qualified (`app_next.order_status`,
+  `REFERENCES app_next.customers(id)`). A regression test type-checks a
+  transform written only from what the prompt shows.
+- **Per-minute 429s worded "request too large" were not retried.** Groq's
+  output-tokens-per-minute 429 failed the attempt as `request_too_large`.
+  Only a request larger than the whole per-minute limit now fails without a
+  retry. HTTP 503 has its own retry cap and backoff
+  (`max_unavailable_retries`, `unavailable_backoff_s`).
+- **A tool call the endpoint rejected ended the attempt.** HTTP 400
+  `tool_use_failed` now counts as one malformed call, and the attempt goes on.
+- **Provider error text reached prompts and run details.** Errors are now a
+  category and an HTTP status; the provider's body (which can carry an
+  organization ID or billing links) never leaves `amigo/models/`.
+- **SQL error feedback didn't say where the error was.** It now gives the line
+  number and that line of the model's own SQL, and Postgres's HINT (masked
+  like any other value). DETAIL, which can quote a whole row, is still
+  removed. The API and UI still show the first line only.
+- **Names and values in SQL errors were told apart by their shape.** A
+  quoted name with a dot (`amigo_landing.customers`) was masked like data, and
+  a lowercase one-word value (`"jose"`) was shown as if it were a name. Quoted
+  text in an error is now shown only if it exactly matches a name from the
+  run's catalog (schema, table, column, type or constraint, bare or
+  qualified, for the source, `app_next` and `amigo_landing`) or a name the
+  model wrote in its own SQL (outside strings and comments). Everything else
+  is masked. The API does the same with the names in the run's config.
+- **The cost budget was checked only after it was crossed.** A run's last
+  call could take it over `max_cost_usd`. Each call is now refused before it
+  is made if its worst case (the prompt plus the endpoint's full output
+  limit, at the endpoint's prices) could cross the budget.
+- **A transform with two statements reached the database.** It is now
+  rejected at submission, with an error that states the
+  one-statement-per-table rule.
+
 ## [0.1.0] - 2026-12-15
 
 First release. Amigo runs Postgres-to-Postgres data migrations whose SQL

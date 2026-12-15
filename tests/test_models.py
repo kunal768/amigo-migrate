@@ -118,3 +118,54 @@ def test_only_the_models_package_makes_http_calls():
                  if any(m.split(".")[0] in ("httpx", "requests", "urllib") for m in imported_modules(p))
                  and not p.is_relative_to(AMIGO / "models")]
     assert not offenders
+
+
+# ============================================================ provider error text goes nowhere (demo-v2 harness bug)
+
+SECRET_BODY = ('{"error":{"message":"Rate limit reached for model `m` in organization `org_01SECRETSECRETSECRETSECRET` '
+               'service tier `on_demand`. Upgrade at https://console.example.com/settings/billing",'
+               '"type":"tokens","code":"rate_limit_exceeded","failed_generation":"{\\"name\\": \\"x\\"}"}}')
+LEAKS = ("org_01SECRET", "billing", "console.example.com", "Rate limit reached", "failed_generation")
+
+
+@pytest.mark.parametrize("status,body", [
+    (400, SECRET_BODY.replace("Rate limit reached", "tool_use_failed: Tool call validation failed")),
+    (401, SECRET_BODY), (404, SECRET_BODY), (413, SECRET_BODY), (429, SECRET_BODY),
+    (429, SECRET_BODY.replace("Rate limit reached", "Rate limit reached on tokens per day (TPD)")),
+    (500, SECRET_BODY), (503, SECRET_BODY), (200, '{"unexpected": "org_01SECRETSECRETSECRETSECRET"}'),
+    (200, "not json org_01SECRETSECRETSECRETSECRET billing"),
+])
+def test_provider_error_text_never_leaves_the_adapter(status, body):
+    transport = httpx.MockTransport(lambda r: httpx.Response(status, text=body))
+    with pytest.raises(ModelError) as exc:
+        OpenAICompatibleClient(endpoint(), transport).complete([Message("user", "u")], None, strict=False, timeout_s=5)
+    text = str(exc.value)
+    assert not any(leak in text for leak in LEAKS), text
+    assert exc.value.category and (status == 200 or f"HTTP {status}" in text)
+
+
+def test_provider_error_text_reaches_no_prompt_event_or_result(monkeypatch):
+    """Through the agent: a rejected tool call (the attempt goes on), then a server error (it ends)."""
+    from amigo.agent.budget import Budget
+    from amigo.agent.loop import Agent
+
+    bodies = [(400, SECRET_BODY.replace("Rate limit reached", "tool_use_failed")), (500, SECRET_BODY)]
+    sent = []
+
+    def handler(request):
+        sent.append(request.content.decode())
+        status, body = bodies.pop(0)
+        return httpx.Response(status, text=body)
+
+    ep = endpoint()
+    events = []
+    budget = Budget(max_tokens=10**6, max_cost_usd=1.0, max_wall_seconds=600, context_limit_tokens=5000,
+                    max_output_tokens=ep.max_output_tokens)
+    agent = Agent(OpenAICompatibleClient(ep, httpx.MockTransport(handler)), ep, ["customers", "orders"],
+                  read_schema=lambda s: s, summarize=lambda *a: "", budget=budget,
+                  on_event=lambda t, p: events.append((t, p)), use_tools=True, sleep=lambda s: None)
+    agent.start("PREFIX")
+    result = agent.attempt(1, "go")
+    assert result.failure == "model_error" and result.detail == "HTTP 500 server_error"
+    everything = " ".join(sent) + json.dumps(events) + result.detail
+    assert not any(leak in everything for leak in LEAKS)

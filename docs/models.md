@@ -39,6 +39,58 @@ switch modes.
 
 Each run has a budget for tokens, cost and wall time, set under `[budgets]`.
 
+## Rate limits
+
+Hosted free tiers limit tokens and requests per minute and per day. Three
+per-endpoint settings handle this:
+
+```toml
+tokens_per_minute = 8000      # the provider's per-minute token limit
+min_request_interval_s = 6    # at least this long between two requests
+max_rate_limit_retries = 8    # retries of one call after HTTP 429 or 503 (default 8)
+```
+
+- With `tokens_per_minute` set, a prompt may use at most 7/8 of it (7,000 of
+  8,000), so older attempts are summarized before a prompt gets near the
+  limit. A prompt larger than the whole limit can never be sent: the attempt
+  fails with `request_too_large`, without retrying. An endpoint that answers
+  "request too large" (HTTP 413) gets the same treatment.
+- HTTP 429 and 503 are retried with exponential backoff and jitter (2 s, 4 s,
+  8 s, ... up to 60 s). A wait the endpoint asks for, through `Retry-After`, a
+  retry delay in the error body or an `x-ratelimit-reset-*` header, is used
+  instead. Between calls, Amigo also waits for the token window to reset when
+  the last response said the next prompt wouldn't fit.
+- Retries are not malformed calls and not failed attempts, but the time spent
+  waiting counts toward the run's wall-clock budget. A wait that would run
+  past it fails the run with `budget_wall_clock` instead of sleeping. Each
+  retry is recorded as a `model_retry` event with the provider, status and
+  wait; each pacing wait as `model_paced`.
+- A used-up daily quota fails the run with `quota_exhausted`; retrying the
+  same day can't help.
+- Only a request that is larger than the whole per-minute limit fails without
+  a retry (HTTP 413, or a 429 whose own request size is over the limit). Other
+  per-minute 429s, including ones worded "request too large" for an
+  output-token limit, are retried.
+- HTTP 503 has its own cap and backoff, because some free tiers count a 503
+  toward the daily request quota:
+
+  ```toml
+  max_unavailable_retries = 2   # default: max_rate_limit_retries
+  unavailable_backoff_s = 60    # 30-60 s, then 60-120 s
+  ```
+
+## Provider errors
+
+Provider error bodies can carry account details (organization IDs, billing
+links). They never leave `amigo/models/`: errors become a category and the
+HTTP status, such as `HTTP 429 rate_limited`, `HTTP 503 unavailable` or
+`HTTP 500 server_error`, in prompts, events, the UI and the API.
+
+A tool call the endpoint rejects itself (for example HTTP 400
+`tool_use_failed`, an unknown tool name) counts as one malformed call: the
+model is told the call was invalid and the attempt goes on, up to
+`max_malformed_calls_per_attempt`.
+
 ## Locality and sensitive columns
 
 `locality` is `internal` for a model inside your boundary (a local model, or a
