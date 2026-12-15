@@ -121,11 +121,15 @@ def usage_last_24h(records: list[dict], endpoint: str) -> dict:
     return usage_since(records, endpoint, window_start("rolling"))
 
 
+QUOTA_SINCE: dict[str, dt.datetime] = {}  # --quota-since ENDPOINT=TIME: a new key; earlier usage was another key's
+
+
 def fits_today(records: list[dict], endpoint, mode: str) -> tuple[bool, str]:
     limits = DAILY_LIMITS.get(provider_of(endpoint))
     if not limits:
         return True, ""
-    used = usage_since(records, endpoint.name, window_start(limits["day"]))
+    since = window_start(limits["day"])
+    used = usage_since(records, endpoint.name, max(since, QUOTA_SINCE.get(endpoint.name, since)))
     for k in ("tokens", "requests"):
         if k not in limits:
             continue
@@ -305,6 +309,8 @@ def main() -> int:
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--fenced-first", action="store_true", help="fenced-SQL runs before tools runs")
     ap.add_argument("--start-at", help="ISO time with zone: wait until then (e.g. a quota reset)")
+    ap.add_argument("--quota-since", action="append", default=[], metavar="ENDPOINT=TIME",
+                    help="count that endpoint's daily usage only from TIME (ISO, with zone): a new API key")
     ap.add_argument("--mode", choices=["tools", "fenced"], help="only this mode")
     ap.add_argument("--wait-for-quota", action="store_true",
                     help="when a run doesn't fit the daily limit, wait until it does instead of deferring it")
@@ -312,6 +318,9 @@ def main() -> int:
                     help="one thread per endpoint, not per provider (when each model has its own limits)")
     args = ap.parse_args()
 
+    for item in args.quota_since:
+        name, _, when = item.partition("=")
+        QUOTA_SINCE[name] = dt.datetime.fromisoformat(when)
     models = load_endpoints("configs/models.toml")
     names = args.endpoint or DEFAULT_ENDPOINTS
     keys = [k for k in plan_keys(models, names, args.runs, args.fenced_first) if args.mode in (None, k[1])]
