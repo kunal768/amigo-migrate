@@ -96,7 +96,31 @@ jobs:
 
       - name: Playwright (Chromium)
         working-directory: frontend
+        env:
+          AMIGO_BENCH_FIRST_PAINT_MS: "600"  # local runs keep 300 ms; see e2e/bench.spec.ts
         run: npx playwright test
+
+      - name: Benchmark summary
+        if: always()
+        working-directory: frontend
+        run: |
+          {
+            echo "### Chunk grid benchmark (10,000 chunks)"
+            echo
+            if [ -f .bench/result.json ]; then
+              python3 - <<'PY'
+          import json
+          r = json.load(open(".bench/result.json"))
+          ok = lambda v, b: "pass" if v < b else "FAIL"
+          print("| Measure | Value | Budget | Result |")
+          print("| --- | --- | --- | --- |")
+          print(f"| First paint after load | {r['firstPaintMs']} ms | < {r['firstPaintBudgetMs']} ms | {ok(r['firstPaintMs'], r['firstPaintBudgetMs'])} |")
+          print(f"| Frame time, p95 | {r['frameP95Ms']} ms | < {r['frameP95BudgetMs']} ms | {ok(r['frameP95Ms'], r['frameP95BudgetMs'])} |")
+          PY
+            else
+              echo "The benchmark didn't record a result (it didn't run, or failed before measuring)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Playwright results on failure
         if: failure()

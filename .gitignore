@@ -16,3 +16,4 @@ frontend/test-results/
 frontend/playwright-report/
 frontend/e2e/.auth/
 .demo/
+frontend/.bench/

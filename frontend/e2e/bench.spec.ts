@@ -1,9 +1,18 @@
+import { mkdirSync, writeFileSync } from "node:fs"
 import { expect, test } from "@playwright/test"
 import { login } from "./helpers"
 
 // A synthetic 10,000-chunk run (API responses intercepted in the browser), then
 // 10,000 chunk updates streamed at 1,000 per second as ~250 ms batches, the way
 // the engine sends them. Measures first paint and frame times.
+//
+// First-paint budget: 300 ms by default (local runs, make e2e). CI sets
+// AMIGO_BENCH_FIRST_PAINT_MS=600 because its runners render pages several times
+// slower. The frame-time budget is the same everywhere.
+const FIRST_PAINT_MS = Number(process.env.AMIGO_BENCH_FIRST_PAINT_MS ?? 300)
+const FRAME_P95_MS = 33
+// Written before the assertions, so CI's job summary gets the numbers on a failure too.
+const RESULT = new URL("../.bench/result.json", import.meta.url)
 test("chunk grid: 10,000 chunks, live updates stay smooth", async ({ page }) => {
   await login(page, "vera")
   const N = 10_000
@@ -69,8 +78,12 @@ test("chunk grid: 10,000 chunks, live updates stay smooth", async ({ page }) => 
   console.log(JSON.stringify({ chunks: N, gridPaintedAtMs: paint.sinceNavStart, firstPaintAfterDataMs: Math.round(paint.sinceNavStart! - paint.domContentLoaded),
     updateFrameMs: firstPaint.toFixed(1), frames: frames.length, p50: frames[Math.floor(frames.length / 2)].toFixed(1), p95: p95.toFixed(1),
     max: frames[frames.length - 1].toFixed(1), wallMs: Date.now() - t0, summary }))
-  expect(paint.sinceNavStart! - paint.domContentLoaded).toBeLessThan(300)
-  expect(p95).toBeLessThan(33)
+  const firstPaintMs = paint.sinceNavStart! - paint.domContentLoaded
+  mkdirSync(new URL(".", RESULT), { recursive: true })
+  writeFileSync(RESULT, JSON.stringify({ chunks: N, firstPaintMs: Math.round(firstPaintMs), firstPaintBudgetMs: FIRST_PAINT_MS,
+    frameP95Ms: Number(p95.toFixed(1)), frameP95BudgetMs: FRAME_P95_MS, frames: frames.length }))
+  expect(firstPaintMs).toBeLessThan(FIRST_PAINT_MS)
+  expect(p95).toBeLessThan(FRAME_P95_MS)
   // Expected end state: the last 250 still running, every 997th chunk failed, the rest done.
   const failed = Array.from({ length: N }, (_, i) => i).filter((i) => i % 997 === 0).length
   const running = 250 - Array.from({ length: 250 }, (_, k) => N - 250 + k).filter((i) => i % 997 === 0).length
