@@ -37,7 +37,9 @@ def live() -> dict:
         ).fetchall())
         counts = {t: conn.execute(f"SELECT count(*) FROM app.{t}").fetchone()[0] for t in ("customers", "orders")}
         oid = conn.execute("SELECT 'app'::regnamespace::oid").fetchone()[0]
-    return {"app_oid": oid, "app_comment": schemas.get("app"), "schemas": sorted(schemas), "app_counts": counts}
+        prev = conn.execute("SELECT to_regnamespace('app_prev')::oid").fetchone()[0]
+    return {"app_oid": oid, "prev_oid": prev, "app_comment": schemas.get("app"), "schemas": sorted(schemas),
+            "app_counts": counts}
 
 
 def main() -> int:
@@ -73,7 +75,10 @@ def main() -> int:
         step("every final check passed", final[-1]["passed"],
              f"{final[-1]['checks_passed']}/{final[-1]['checks_total']}")
     after_load = live()
-    step("live app untouched by the load", after_load == before, after_load["app_counts"])
+    same = lambda a: (a["app_oid"], a["app_counts"]) == (before["app_oid"], before["app_counts"])  # noqa: E731
+    step("live app untouched by the load (same schema object, same rows, same comment)",
+         same(after_load) and after_load["app_comment"] == COMMENT,
+         {"app_oid": after_load["app_oid"], "app_counts": after_load["app_counts"]})
 
     if run["state"] == "AWAITING_APPROVAL":
         t = time.monotonic()
@@ -83,21 +88,24 @@ def main() -> int:
         step("approval cut over (DONE)", run["state"] == "DONE", f"{run['state']} in {cutover_s:.2f}s")
         step("app now holds the migrated rows", after_cutover["app_oid"] != before["app_oid"]
              and after_cutover["app_counts"]["orders"] > 0, after_cutover["app_counts"])
-        step("the previous app is kept as app_prev", "app_prev" in after_cutover["schemas"],
-             after_cutover["schemas"])
+        step("the previous app is kept as app_prev", "app_prev" in after_cutover["schemas"]
+             and after_cutover["prev_oid"] == before["app_oid"], after_cutover["schemas"])
 
         t = time.monotonic()
         run = orch.rollback(run_id, "eval-approver")
         rollback_s = time.monotonic() - t
         after_rollback = live()
         step("rollback (ROLLED_BACK)", run["state"] == "ROLLED_BACK", f"{run['state']} in {rollback_s:.2f}s")
-        step("the original app is back, unchanged", after_rollback["app_oid"] == before["app_oid"]
-             and after_rollback["app_comment"] == COMMENT and after_rollback["app_counts"] == before["app_counts"],
-             after_rollback)
+        # Rollback writes its own audit comment on the restored schema; identity and rows must be the original's.
+        step("the original app is back (same schema object, same rows)", same(after_rollback)
+             and "restored by rollback" in (after_rollback["app_comment"] or ""), after_rollback)
+        step("the migrated schema is set aside as app_next", "app_next" in after_rollback["schemas"]
+             and "app_prev" not in after_rollback["schemas"], after_rollback["schemas"])
         rec.update(cutover_s=round(cutover_s, 2), rollback_s=round(rollback_s, 2),
                    migrated_counts=after_cutover["app_counts"])
 
     chunks = [e["payload"] for e in store.events(run_id, "engine_finished")]
+    rec.update(state=run["state"], outcome="passed" if run["state"] == "ROLLED_BACK" else "failed")
     rec.update(type="full_run", key=f"{endpoint.name}|full", finished_at=now_iso(), steps=steps,
                engine_runs=chunks, load_wall_seconds=round(load_s, 1),
                passed=all(s["ok"] for s in steps) and run["state"] == "ROLLED_BACK")
