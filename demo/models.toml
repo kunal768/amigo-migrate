@@ -1,0 +1,19 @@
+# DEMO-ONLY endpoint config, used by `make demo`. The stub model server
+# (scripts/stub_model.py) replays hand-written transforms, so the demo needs no
+# model. Never copy this endpoint into configs/models.toml.
+default_endpoint = "stub"
+
+[budgets]
+max_tokens = 400000
+max_cost_usd = 5.0
+max_wall_seconds = 1800
+context_fraction = 0.9
+
+[endpoints.stub]
+base_url = "http://127.0.0.1:11557/v1"
+model = "amigo-stub-replay"
+locality = "internal"
+context_window = 32768
+supports_tools = false
+stub = true
+prices = { input = 0, cached_input = 0, output = 0 }

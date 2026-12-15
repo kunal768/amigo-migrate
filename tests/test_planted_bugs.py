@@ -10,6 +10,7 @@ import json
 import pytest
 
 from amigo.checker.report import Report
+from tests import scale
 from tests.conftest import assert_executed, load_and_check, transform_files
 
 # Which checks MUST fail for each planted bug. Others may fail too (a dropped
@@ -77,15 +78,17 @@ def test_correct_transform_report_covers_everything(correct, cfg):
     for table in cfg.tables:
         assert {f"{table.name}.row_count", f"{table.name}.content_hash", f"{table.name}.quarantine"} <= names
     assert {f"invariant.{i.name}" for i in cfg.invariants} <= names
-    # Every chunk was compared: about 10 customer chunks and 100 order chunks.
+    # Every chunk was compared: 10 customer chunks and 101 order chunks at full size.
     chunks = {c.table: c.chunks_checked for c in report.checks if c.kind == "content_hash"}
-    assert chunks["customers"] >= 9 and chunks["orders"] >= 99
+    assert chunks == {"customers": scale.chunks("customers"), "orders": scale.chunks("orders")}
 
 
 def test_correct_transform_quarantines_exactly_the_orphans(correct):
     quarantine = next(c for c in assert_executed(correct).checks if c.name == "orders.quarantine")
     assert quarantine.passed
-    assert 900 <= quarantine.source_value == quarantine.target_value <= 1100
+    # About 0.1% of orders are orphans (988 at full size).
+    assert quarantine.source_value == quarantine.target_value == scale.orphans()
+    assert 0.0009 * scale.rows("orders") <= quarantine.source_value <= 0.0011 * scale.rows("orders")
 
 
 def test_report_round_trips_as_json(correct):

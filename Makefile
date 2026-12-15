@@ -1,0 +1,41 @@
+# Amigo. Needs Docker, uv and Node (npm). Run `make help` for the list.
+.DEFAULT_GOAL := help
+SHELL := /bin/bash
+
+help: ## Show the targets
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+
+frontend/node_modules/.package-lock.json: frontend/package-lock.json
+	cd frontend && npm ci --no-audit --no-fund --loglevel=error
+
+frontend/dist/index.html: frontend/node_modules/.package-lock.json $(shell find frontend/src frontend/index.html frontend/public -type f 2>/dev/null)
+	cd frontend && npm run build --silent
+
+ui: frontend/dist/index.html ## Build the web UI
+
+deps: ## Install Python dependencies
+	uv sync --quiet
+
+demo: deps ui ## Start the databases, the server and a sabotaged demo run (no model needed)
+	uv run python scripts/demo.py
+
+demo-reset: ## Stop and remove the demo: databases, volumes and demo state
+	docker compose down -v --remove-orphans
+	rm -rf .demo
+
+test: deps ## Python tests (full ~1.1M-row seed; ~10 minutes)
+	uv run pytest -q
+
+test-ui: frontend/node_modules/.package-lock.json ## UI unit tests (Vitest)
+	cd frontend && npx vitest run
+
+e2e: deps ui ## Browser tests: run detail, screenshots + axe, the M5 gate (Playwright)
+	cd frontend && npx playwright test
+
+gates: deps ## M0 and M4 gates (scripts/gate_m0.sh, scripts/gate_m4.sh)
+	scripts/gate_m0.sh && scripts/gate_m4.sh
+
+record: deps ui ## Re-record the two demo videos into docs/media/
+	cd frontend && npx playwright test --project recordings && cd .. && scripts/convert_recordings.sh
+
+.PHONY: help ui deps demo demo-reset test test-ui e2e gates record

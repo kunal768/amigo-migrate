@@ -18,3 +18,4 @@ max_output_tokens = 4096
 timeout_seconds = 30
 supports_tools = false
 prices = { input = 0, cached_input = 0, output = 0 }
+stub = true

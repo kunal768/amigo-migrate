@@ -37,6 +37,14 @@ class Endpoint(BaseModel):
     supports_prompt_caching: bool = False
     max_malformed_calls_per_attempt: int = 3
     prices: Prices = Prices()
+    # The stub model server (scripts/stub_model.py), for tests and the demo. Only a
+    # stub endpoint can run the sabotage demo; configs/models.toml never has one.
+    stub: bool = False
+
+    def sabotage_variant(self) -> "Endpoint":
+        """The same stub, on the path where attempt 1 submits planted bug 1."""
+        base, _, version = self.base_url.rstrip("/").rpartition("/")
+        return self.model_copy(update={"base_url": f"{base}/sabotage/{version}"})
 
     def api_key(self) -> str | None:
         if not self.api_key_env:

@@ -20,7 +20,7 @@ interface Catalog {
   configs: { name: string; title: string; sensitive: boolean; error?: string; invariants: string[];
              tables: { name: string; source_table: string; estimated_rows: number | null; estimated_chunks: number | null; sample: string;
                        quarantine: string | null; columns: { name: string; sensitive: boolean; key: boolean }[] }[] }[]
-  endpoints: { name: string; locality: "internal" | "external"; model: string; supports_tools: boolean }[]
+  endpoints: { name: string; locality: "internal" | "external"; model: string; supports_tools: boolean; stub: boolean }[]
   default_endpoint: string
   tasks: string[]
 }
@@ -41,6 +41,7 @@ export function NewRunPage() {
   const [policy, setPolicy] = useState<Policy>("masked")
   const [dryRun, setDryRun] = useState(false)
   const [attempts, setAttempts] = useState(3)
+  const [sabotage, setSabotage] = useState(false)
   const c = catalog.data
   const cfg = c?.configs.find((x) => x.name === config)
   const ep = c?.endpoints.find((x) => x.name === (endpoint ?? c.default_endpoint))
@@ -48,7 +49,7 @@ export function NewRunPage() {
     ? `${cfg.name} has sensitive columns, so it can only use internal endpoints; ${ep.name} is external.` : null
   const canStart = me?.roles.includes("operator")
   const start = useMutation({
-    mutationFn: () => api.post<{ id: string }>("/runs", { config, task, endpoint: ep?.name, policy, dry_run: dryRun, max_attempts: attempts }),
+    mutationFn: () => api.post<{ id: string }>("/runs", { config, task, endpoint: ep?.name, policy, dry_run: dryRun, max_attempts: attempts, sabotage: !!ep?.stub && sabotage }),
     onSuccess: (r) => { toast.success(`Started ${r.id}`); nav(`/runs/${r.id}`) },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't start the run"),
   })
@@ -95,6 +96,15 @@ export function NewRunPage() {
               </Label>
               <Switch id="dry" label="Dry run" checked={dryRun} onChange={setDryRun} />
             </div>
+            {ep?.stub && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-warn/40 bg-warn/[0.06] p-2.5" data-testid="sabotage">
+                <input type="checkbox" checked={sabotage} onChange={(e) => setSabotage(e.target.checked)} className="mt-1 accent-[var(--primary)]" />
+                <span>
+                  <span className="font-medium">Sabotage the first attempt</span>
+                  <span className="block text-[12px] text-muted-foreground">Demo only (stub endpoint): attempt 1 submits SQL that drops customers with no email. Watch the checker catch it and the retry fix it.</span>
+                </span>
+              </label>
+            )}
             <Field label="Maximum attempts" id="attempts">
               <Input id="attempts" type="number" min={1} max={10} value={attempts} onChange={(e) => setAttempts(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} className="w-24 font-mono" />
             </Field>

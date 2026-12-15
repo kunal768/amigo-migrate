@@ -17,6 +17,7 @@ from amigo.auth import AuthStore
 from amigo.models import Completion
 from amigo.models.fake import FakeModelClient
 from amigo.orchestrator.runner import RunOptions
+from tests import scale
 from tests.test_orchestrator import live_app_fingerprint, reset_target
 
 REPO = settings.REPO_ROOT
@@ -244,7 +245,7 @@ def test_full_flow_approve_then_roll_back(env, target):
     assert r.status_code == 400
     r = env.client.post(f"/api/runs/{run['id']}/approve", json={"confirm": run["id"]}, headers=env.as_("april"))
     assert r.status_code == 200 and r.json()["state"] == "DONE"
-    assert live_app_fingerprint()[3] > 900_000  # the live app now has the orders
+    assert live_app_fingerprint()[3] == scale.loadable_orders()  # the live app now has the orders
 
     report = env.client.get(f"/api/runs/{run['id']}/report", headers=env.as_("vera")).json()["report"]
     assert report["passed"]
@@ -349,7 +350,8 @@ def test_no_raw_tagged_value_appears_in_any_api_response(env, target):
     raw = {v for f in failures for check in f.values() for s in check.get("samples", [])
            for side in ("source", "target") for col in ("email", "phone")
            if isinstance(v := (s.get(side) or {}).get(col), str) and len(v.strip()) >= 4}
-    assert len(raw) >= 3, "the failing sample should contain tagged values to hide"
+    # 3+ at full size; the CI seed (scale 0.1) has a single customer chunk with 2.
+    assert len(raw) >= (3 if scale.SCALE >= 1 else 2), "the failing sample should contain tagged values to hide"
 
     paths = ["/api/runs", f"/api/runs/{run['id']}", f"/api/runs/{run['id']}/chunks",
              f"/api/runs/{run['id']}/report", "/api/audit", f"/api/audit?run_id={run['id']}"]
@@ -577,7 +579,7 @@ def test_catalog_lists_configs_endpoints_and_tasks_for_every_role(env, monkeypat
     untagged = next(c for c in body["configs"] if c["name"] == "demo_untagged")
     assert untagged["sensitive"] is False
     assert body["endpoints"] == [{"name": "local-ollama", "locality": "internal", "model": "qwen2.5-coder:7b",
-                                  "supports_tools": False}]
+                                  "supports_tools": False, "stub": False}]
     assert body["tasks"] == ["demo"] and "models" not in {c["name"] for c in body["configs"]}
     assert "sk-must-not-leak" not in r.text and "api_key" not in r.text
 

@@ -6,6 +6,7 @@ mid-COPY) -> resume -> finalize -> cutover -> rollback. Planted bugs run in
 staging so they never disturb the target.
 """
 
+import math
 import os
 import signal
 import subprocess
@@ -21,11 +22,14 @@ from amigo.engine import ddl
 from amigo.engine.faults import pause_in_copy
 from amigo.engine.runner import EngineError, load
 from amigo.engine.transform import TransformError
+from tests import scale
 
 REPO = settings.REPO_ROOT
 CONFIG = REPO / "configs" / "demo.toml"
 BUGS = REPO / "tests" / "planted_bugs"
-KILL_AT_COPY = 60  # customers are COPYs 1-10, so this is about halfway through orders
+# Customers are the first COPYs (10 at full size), then orders: this is about halfway
+# through the orders (60 at full size).
+KILL_AT_COPY = scale.chunks("customers") + math.ceil(scale.chunks("orders") / 2) - 1
 
 
 def transforms(customers: str = "correct.customers.sql", orders: str = "correct.orders.sql") -> dict[str, str]:
@@ -166,7 +170,7 @@ def test_killed_run_is_partial_and_consistent(killed):
     done = ledger(run, "SELECT count(*) FROM amigo_meta.chunks WHERE run_id = :run AND status = 'done'")
     pending = ledger(run, "SELECT count(*) FROM amigo_meta.chunks WHERE run_id = :run AND status = 'pending'")
     bad = ledger(run, "SELECT count(*) FROM amigo_meta.chunks WHERE run_id = :run AND status IN ('failed', 'error')")
-    assert done > 10 and pending > 0 and bad == 0, (done, pending, bad)
+    assert done > scale.chunks("customers") and pending > 0 and bad == 0, (done, pending, bad)  # past the customers
     # Only committed chunks left data behind; the killed chunk's rows rolled back.
     assert target_q("SELECT count(*) FROM app_next.orders") == ledger(
         run, "SELECT coalesce(sum(loaded_rows), 0) FROM amigo_meta.chunks WHERE run_id = :run AND table_name = 'orders'")
@@ -222,7 +226,7 @@ def test_final_check_passes_with_validated_foreign_key(finalized):
     assert report["passed"], [c["name"] for c in report["checks"] if not c["passed"]]
     names = {c["name"]: c for c in report["checks"]}
     assert names["constraint.orders_customer_id_fkey"]["passed"]
-    assert names["orders.content_hash"]["chunks_checked"] >= 100  # counts and hashes, chunk by chunk
+    assert names["orders.content_hash"]["chunks_checked"] == scale.chunks("orders")  # every chunk (101 at full size)
     assert target_q("SELECT bool_and(convalidated) FROM pg_constraint WHERE conname = 'orders_customer_id_fkey' "
                     "AND connamespace = 'app_next'::regnamespace")
     assert target_q("SELECT count(*) FROM pg_indexes WHERE schemaname = 'app_next' "
@@ -233,7 +237,7 @@ def test_final_check_passes_with_validated_foreign_key(finalized):
 def test_new_run_will_not_overwrite_a_verified_app_next(finalized):
     with pytest.raises(EngineError, match="unfinished run"):
         load(CONFIG, transforms(), db="target")
-    assert target_q("SELECT count(*) FROM app_next.orders") > 900_000
+    assert target_q("SELECT count(*) FROM app_next.orders") == scale.loadable_orders()
 
 
 # ======================================================== cutover, rollback, discard-prev
@@ -250,7 +254,7 @@ def test_cutover_and_rollback(finalized):
 
     result = amigo_cli("cutover", run, "--approved-by", "Test Approver", "--db", "target")
     assert result.returncode == 0, result.stderr
-    assert target_q("SELECT count(*) FROM app.orders") > 900_000  # the reader sees the new live schema
+    assert target_q("SELECT count(*) FROM app.orders") == scale.loadable_orders()  # the reader sees the new live schema
     assert target_q("SELECT to_regnamespace('app_prev') IS NOT NULL")
     assert target_q("SELECT to_regnamespace('app_next') IS NULL")
     assert "Test Approver" in target_q("SELECT obj_description('app'::regnamespace)")
@@ -267,7 +271,7 @@ def test_cutover_and_rollback(finalized):
     assert result.returncode == 0, result.stderr
     assert target_q("SELECT count(*) FROM app.orders") == 0
     assert target_q("SELECT to_regnamespace('app_prev') IS NULL")
-    assert target_q("SELECT count(*) FROM app_next.orders") > 900_000  # rolled-back data, kept aside
+    assert target_q("SELECT count(*) FROM app_next.orders") == scale.loadable_orders()  # rolled-back data, kept aside
     assert ledger(run, "SELECT status FROM amigo_meta.runs WHERE run_id = :run") == "rolled_back"
 
 
@@ -287,7 +291,7 @@ def test_discard_prev_needs_the_run_id_retyped(cfg, finalized):
     assert target_q("SELECT to_regnamespace('app_prev') IS NULL")
     with pytest.raises(CutoverError, match="does not exist"):
         rollback(summary.run_id)
-    assert target_q("SELECT count(*) FROM app.orders") > 900_000  # live data untouched
+    assert target_q("SELECT count(*) FROM app.orders") == scale.loadable_orders()  # live data untouched
 
 
 # ======================================================== planted bugs through the real engine (staging)
@@ -335,7 +339,7 @@ def test_engine_catches_planted_bug(bug):
 def test_engine_with_four_workers_stops_claiming_after_a_failure():
     summary = run_bug("bug7_chunk_boundary_off_by_one.orders.sql")
     assert summary.status == "failed"
-    assert summary.chunks.get("pending", 0) > 50  # fail-fast: most orders chunks never started
+    assert summary.chunks.get("pending", 0) > scale.chunks("orders") // 2  # fail-fast: most order chunks never started
     assert len(summary.problems) <= 4  # at most the chunks already in flight
 
 
@@ -343,7 +347,7 @@ def test_retry_starts_from_a_fresh_app_next():
     """No rows from a failed attempt survive into the next run."""
     first = run_bug("bug4_amount_rounded.orders.sql")  # customers load fine, orders fail
     assert first.status == "failed"
-    assert q(settings.staging_read_dsn(), "SELECT count(*) FROM app_next.customers") > 90_000
+    assert q(settings.staging_read_dsn(), "SELECT count(*) FROM app_next.customers") == scale.rows("customers")
 
     second = run_bug("bug1_null_email_dropped.customers.sql")  # fails on the very first customers chunks
     loaded = staging_ledger(second.run_id, "SELECT coalesce(sum(loaded_rows), 0) FROM amigo_meta.chunks "

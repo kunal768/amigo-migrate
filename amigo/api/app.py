@@ -88,6 +88,7 @@ class StartRunBody(BaseModel):
     max_attempts: int = Field(3, ge=1, le=10)
     dry_run: bool = False
     use_tools: bool | None = None
+    sabotage: bool = False
 
 
 class ConfirmBody(BaseModel):
@@ -261,7 +262,8 @@ def create_app(
             raise HTTPException(404, "unknown config or task")
         opts = RunOptions(config_path=str(config_file), task_path=str(task_file), models_path=str(models_path),
                           endpoint=body.endpoint, policy=body.policy, max_attempts=body.max_attempts,
-                          use_tools=body.use_tools, started_by=who.username, dry_run=body.dry_run)
+                          use_tools=body.use_tools, started_by=who.username, dry_run=body.dry_run,
+                          sabotage=body.sabotage)
         try:
             run_id = orch.start(opts)
         except (RunRefused, KeyError) as exc:
@@ -269,7 +271,7 @@ def create_app(
             raise HTTPException(422, f"run refused: {exc}") from None
         run = store.get_run(run_id)
         audit(who, role, "run_started", run_id, config=body.config, endpoint=run["endpoint"], policy=body.policy,
-              dry_run=body.dry_run, config_hash=run["config_hash"])
+              dry_run=body.dry_run, sabotage=body.sabotage, config_hash=run["config_hash"])
         worker.submit(run_id, lambda: orch.run(run_id))
         return {"id": run_id, "state": run["state"], "config_hash": run["config_hash"]}
 
@@ -304,8 +306,8 @@ def create_app(
             })
         return {
             "configs": configs,
-            "endpoints": [{"name": n, "locality": e.locality, "model": e.model, "supports_tools": e.supports_tools}
-                          for n, e in models.endpoints.items()],
+            "endpoints": [{"name": n, "locality": e.locality, "model": e.model, "supports_tools": e.supports_tools,
+                           "stub": e.stub} for n, e in models.endpoints.items()],
             "default_endpoint": models.default_endpoint,
             "tasks": sorted(p.stem for p in tasks_dir.glob("*.md") if NAME.match(p.stem)),
             "policies": ["masked", "schema_only", "raw"],

@@ -28,15 +28,19 @@ test("M5 gate: start, watch, inspect, approve and roll back from the browser", a
   await oscar.goto("/")
   await oscar.getByRole("button", { name: "New run" }).click()
   await oscar.getByLabel("Model endpoint").selectOption("stub")
+  await oscar.getByTestId("sabotage").getByRole("checkbox").check() // attempt 1 submits planted bug 1
   await oscar.getByRole("button", { name: "Start run" }).click()
   await expect(oscar).toHaveURL(/\/runs\/mig-/)
   const runId = oscar.url().split("/").pop()!
 
   // Watched live: the stream is live, chunks move, and the first attempt's failure shows up.
   await expect(oscar.getByTestId("stream-status")).toHaveAttribute("data-status", "live")
+  await expect(oscar.getByTestId("sabotage-badge")).toBeVisible()
   await expect(oscar.getByTestId("attempt-1").locator("summary")).toContainText("failed: customers", { timeout: 60_000 })
   await expect(oscar.getByTestId("state-badge")).toContainText("Awaiting approval", { timeout: 120_000 })
-  await expect(oscar.getByTestId("chunk-summary")).toHaveText("111 done of 111")
+  const load = (await (await oscar.request.get(`/api/runs/${runId}/chunks`)).json()).find((r: { mode: string }) => r.mode === "full")
+  const total = load.chunks.length.toLocaleString("en-US") // 111 at full size
+  await expect(oscar.getByTestId("chunk-summary")).toHaveText(`${total} done of ${total}`)
   await oscar.screenshot({ path: `${OUT}gate-awaiting.png` })
 
   // Inspected: the first sample's failed chunk, with its sample rows.

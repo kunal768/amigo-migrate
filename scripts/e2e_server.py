@@ -74,13 +74,22 @@ def private_configs(work: Path) -> tuple[Path, Path]:
     return configs, models
 
 
+def seed_users(state_db: Path) -> None:
+    from amigo.auth import AuthStore
+
+    auth = AuthStore(state_db)
+    for user, roles in USERS.items():
+        if not auth.get_user(user):
+            auth.create_user(user, PASSWORD, roles)
+
+
 def seed(state_db: Path, configs: Path, models: Path) -> dict:
     from amigo.auth import AuthStore
     from amigo.checker.config import load_config
+    from amigo.engine.dev import reset_target
     from amigo.models.fake import FakeModelClient
     from amigo.orchestrator.runner import Orchestrator, RunOptions
     from amigo.orchestrator.store import Store
-    from tests.test_orchestrator import reset_target
 
     reset_target(load_config(REPO / "configs" / "demo.toml"))
     auth = AuthStore(state_db)
@@ -141,18 +150,29 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--seed-file", default=str(REPO / "frontend" / "e2e" / ".seed.json"))
+    ap.add_argument("--seed", choices=["full", "users"], default="full",
+                    help="full: five seeded runs; users: only the users (recordings)")
+    ap.add_argument("--work-dir", help="reuse this directory (state DB, configs) instead of a fresh temp dir")
     args = ap.parse_args()
-    work = Path(tempfile.mkdtemp(prefix="amigo-e2e-"))
+    work = Path(args.work_dir) if args.work_dir else Path(tempfile.mkdtemp(prefix="amigo-e2e-"))
+    work.mkdir(parents=True, exist_ok=True)
     state_db = work / "state.sqlite"
     os.environ["AMIGO_STATE_DB"] = str(state_db)
-    configs, models = private_configs(work)
-    seeds = seed(state_db, configs, models)
-    Path(args.seed_file).write_text(json.dumps(seeds, indent=2))
+    if (work / "configs").exists():
+        configs, models = work / "configs", work / "models.toml"
+    else:
+        configs, models = private_configs(work)
+    if args.seed == "full":
+        seeds = seed(state_db, configs, models)
+        Path(args.seed_file).write_text(json.dumps(seeds, indent=2))
+    else:
+        seed_users(state_db)
 
-    # The stub model for runs started from the UI: catches bug 1 first, then answers correctly.
+    # The stub model for runs started from the UI: correct SQL; the sabotage path
+    # (chosen per run) submits planted bug 1 on attempt 1.
     from stub_model import make_server
 
-    stub = make_server(STUB_PORT, ["bug1_null_email_dropped.customers.sql", "correct"])
+    stub = make_server(STUB_PORT, ["correct"])
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
     import uvicorn

@@ -9,6 +9,7 @@ import pytest
 
 from amigo import settings
 from amigo.engine.runner import ChunkBatcher, load
+from tests import scale
 
 REPO = settings.REPO_ROOT
 BUGS = REPO / "tests" / "planted_bugs"
@@ -54,8 +55,10 @@ def clean_staging():
 def test_a_10000_chunk_run_writes_a_bounded_number_of_chunk_events(tmp_path, clean_staging):
     config = tmp_path / "demo_10k.toml"
     text = (REPO / "configs" / "demo.toml").read_text().replace('"../seed/', f'"{REPO}/seed/')
+    # 100 rows per chunk at full size; scaled with the seed so this stays a 10,000-chunk run.
+    chunk_rows = max(1, round(100 * scale.SCALE))
     text = text.replace('sample = "edges"    # child: first, middle and last chunks only',
-                        'sample = "edges"    # child: first, middle and last chunks only\nchunk_rows = 100')
+                        f'sample = "edges"    # child: first, middle and last chunks only\nchunk_rows = {chunk_rows}')
     config.write_text(text)
     events = []
     started = time.monotonic()

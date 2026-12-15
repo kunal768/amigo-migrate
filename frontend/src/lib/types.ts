@@ -24,6 +24,7 @@ export interface Run {
   policy: Policy
   use_tools: number
   dry_run: number
+  sabotage: number
   model: string | null
   config_name: string | null
   config_hash: string

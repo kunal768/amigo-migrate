@@ -45,6 +45,7 @@ class RunOptions:
     use_tools: bool | None = None  # None: the endpoint's supports_tools
     started_by: str = "cli"
     dry_run: bool = False  # sample run only (staging); ends in SAMPLE_PASSED, never touches the target
+    sabotage: bool = False  # demo: the stub submits planted bug 1 on attempt 1 (stub endpoints only)
 
 
 class Orchestrator:
@@ -66,6 +67,10 @@ class Orchestrator:
             raise RunRefused(
                 f"tables with sensitive columns {tagged} may only use internal endpoints; "
                 f"{endpoint.name} is {endpoint.locality}")
+        if opts.sabotage:
+            if not endpoint.stub:
+                raise RunRefused(f"sabotage needs a stub endpoint; {endpoint.name} is a real model")
+            endpoint = endpoint.sabotage_variant()
         run_id = f"mig-{uuid.uuid4().hex[:12]}"
         use_tools = endpoint.supports_tools if opts.use_tools is None else opts.use_tools
         snapshot = {  # everything the run will use; later edits to configs/ or tasks/ don't affect it
@@ -81,11 +86,13 @@ class Orchestrator:
             policy=opts.policy, use_tools=int(use_tools), max_attempts=opts.max_attempts,
             budgets=models.budgets.model_dump() | {"workers": opts.workers},
             started_by=opts.started_by, dry_run=int(opts.dry_run), snapshot=snapshot, config_hash=config_hash,
+            sabotage=int(opts.sabotage),
         )
         self._event(run_id, "PENDING", 0, "run_created", {
             "endpoint": endpoint.name, "model": endpoint.model, "locality": endpoint.locality,
             "policy": opts.policy, "use_tools": use_tools, "max_attempts": opts.max_attempts,
-            "dry_run": opts.dry_run, "config_hash": config_hash, "started_by": opts.started_by})
+            "dry_run": opts.dry_run, "sabotage": opts.sabotage, "config_hash": config_hash,
+            "started_by": opts.started_by})
         return run_id
 
     # ------------------------------------------------------------------ decisions (M4)
@@ -209,16 +216,23 @@ class Orchestrator:
         findings: list[feedback.Finding]
         fatal: str | None = None
 
-    def _engine_load(self, ctx: "_Ctx", transforms: dict, db: str, mode: str) -> "_Load":
+    def _engine_sink(self, ctx: "_Ctx", db: str, mode: str):
+        """Engine events -> run events: batched chunk updates and engine run states."""
         state = "SAMPLE_RUN" if mode == "sample" else "LOADING"
-        run = self.store.get_run(ctx.run_id)
+        attempt = self.store.get_run(ctx.run_id)["attempt"]
 
         def on_engine_event(event: dict) -> None:
             if event.get("type") == "chunks":  # batched by the engine, ~4 per second at most
-                self._event(ctx.run_id, state, run["attempt"], "chunks", {
+                self._event(ctx.run_id, state, attempt, "chunks", {
                     "engine_run_id": event["run_id"], "db": db, "mode": mode, "updates": event["updates"]})
             else:
-                self._event(ctx.run_id, state, run["attempt"], "engine_run", event)
+                self._event(ctx.run_id, state, attempt, "engine_run", event)
+        return on_engine_event
+
+    def _engine_load(self, ctx: "_Ctx", transforms: dict, db: str, mode: str) -> "_Load":
+        state = "SAMPLE_RUN" if mode == "sample" else "LOADING"
+        run = self.store.get_run(ctx.run_id)
+        on_engine_event = self._engine_sink(ctx, db, mode)
 
         try:
             summary = engine.load(ctx.cfg, transforms, db=db, mode=mode, workers=ctx.workers,
@@ -240,7 +254,10 @@ class Orchestrator:
         """LOADING: resume this attempt's interrupted full load, or start one."""
         load_run_id = self.store.get_run(ctx.run_id)["load_run_id"]
         if load_run_id and _engine_status("target", load_run_id) in ("loading", "loaded"):
-            summary = engine.resume(load_run_id, db="target", workers=ctx.workers)
+            self._event(ctx.run_id, "LOADING", self.store.get_run(ctx.run_id)["attempt"], "load_resumed",
+                        {"engine_run_id": load_run_id})
+            summary = engine.resume(load_run_id, db="target", workers=ctx.workers,
+                                    on_event=self._engine_sink(ctx, "target", "full"))
             ok = summary.status in ("loaded", "verified")
             return self._Load(ok, [] if ok else self._ledger_findings("target", load_run_id, ctx.tables))
         return self._engine_load(ctx, transforms, db="target", mode="full")

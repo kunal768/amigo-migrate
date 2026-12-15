@@ -41,6 +41,8 @@ services:
     environment:
       <<: *env
       AMIGO_CREATE_WRITER: "0"
+      # Seed size: 1 = ~100k customers / ~1M orders (default); CI uses 0.1.
+      PGOPTIONS: "-c amigo.seed_scale=${AMIGO_SEED_SCALE:-1}"
     volumes:
       - amigo_source_data:/var/lib/postgresql/data
       - ./seed/roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro

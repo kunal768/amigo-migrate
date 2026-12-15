@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BUGS = Path(__file__).resolve().parent.parent / "tests" / "planted_bugs"
+SABOTAGE = "bug1_null_email_dropped.customers.sql"  # drops customers with no email
 TABLES = ("customers", "orders")
 
 
@@ -43,9 +44,15 @@ def make_server(port: int, script: list[str]) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
-            with lock:
-                step = script[min(calls["n"], len(script) - 1)]
-                calls["n"] += 1
+            if self.path.startswith("/sabotage/"):
+                # Sabotage demo: decided per request from the prompt itself, so it is
+                # stateless and works for any number of runs at once.
+                users = [m.get("content") or "" for m in body.get("messages", []) if m.get("role") == "user"]
+                step = SABOTAGE if users and "Attempt 1." in users[-1] else "correct"
+            else:
+                with lock:
+                    step = script[min(calls["n"], len(script) - 1)]
+                    calls["n"] += 1
             prompt_chars = sum(len(m.get("content") or "") for m in body.get("messages", []))
             time.sleep(0.8)  # behave like a (fast) model, so durations look plausible
             payload = {"model": body.get("model", "stub"), "choices": [{"finish_reason": "stop", "message": {

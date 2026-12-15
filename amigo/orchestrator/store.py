@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS runs (
     started_by     TEXT,
     dry_run        INTEGER NOT NULL DEFAULT 0,
     snapshot       TEXT,                   -- JSON: checker config, endpoint, budgets, task text
-    config_hash    TEXT                    -- sha256 of the snapshot
+    config_hash    TEXT,                   -- sha256 of the snapshot
+    sabotage       INTEGER NOT NULL DEFAULT 0  -- demo: the stub submits planted bug 1 on attempt 1
 );
 CREATE TABLE IF NOT EXISTS events (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS audit (
 
 JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot"}
 # Columns added after the first release, for state databases created earlier.
-MIGRATIONS = {"runs": {"dry_run": "INTEGER NOT NULL DEFAULT 0", "snapshot": "TEXT", "config_hash": "TEXT"}}
+MIGRATIONS = {"runs": {"dry_run": "INTEGER NOT NULL DEFAULT 0", "snapshot": "TEXT", "config_hash": "TEXT",
+                      "sabotage": "INTEGER NOT NULL DEFAULT 0"}}
 
 
 def now() -> str:

@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from amigo import settings
-from amigo.engine import ddl
+from amigo.engine.dev import reset_target
 from amigo.models import Completion, ToolCall
 from amigo.models.fake import FakeModelClient
 from amigo.orchestrator import runner as orch_runner
@@ -26,17 +26,6 @@ def submit(customers="correct.customers.sql", orders="correct.orders.sql") -> Co
              ToolCall("c2", "submit_transform", json.dumps({"table": "orders", "sql": (BUGS / orders).read_text()}))]
     return Completion(text="", tool_calls=calls, finish_reason="tool_calls", input_tokens=4000, output_tokens=900,
                       latency_s=0.7)
-
-
-def reset_target(cfg) -> None:
-    with psycopg.connect(settings.target_write_dsn()) as conn:
-        for schema in ("app_next", "app_prev", "amigo_meta", "amigo_landing"):
-            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-        ddl.recreate_shadow_schema(conn, cfg.target_ddl.schema_file, "app")
-        ddl.apply_file_in_schema(conn, cfg.target_ddl.indexes_file, "app")
-        ddl.apply_file_in_schema(conn, cfg.target_ddl.constraints_file, "app")
-        conn.execute("COMMENT ON SCHEMA app IS 'live schema before the test'")
-        conn.commit()
 
 
 def live_app_fingerprint() -> tuple:

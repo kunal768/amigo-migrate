@@ -15,6 +15,7 @@ from amigo import settings
 from amigo.engine.runner import load
 from amigo.orchestrator import feedback
 from amigo.orchestrator.feedback import POLICIES, Exposure, Masker, describe, untrusted
+from tests import scale
 from tests.conftest import assert_executed, load_and_check, transform_files
 
 REPO = settings.REPO_ROOT
@@ -188,7 +189,7 @@ def test_bug7_chunk_failures_become_one_grouped_entry(cfg, report_findings):
     findings = report_findings["bug7_chunk_boundary_off_by_one.orders.sql"]
     text = render(findings, "masked", cfg)
     headers = re.findall(r"^## orders\.row_count: (\d+) chunks", text, re.MULTILINE)
-    assert headers == ["101"], text[:1500]
+    assert headers == [str(scale.chunks("orders"))], text[:1500]  # 101 at full size
     assert "has 1 fewer row than the source" in text
     assert text.count("Example key ranges:") <= 4
 

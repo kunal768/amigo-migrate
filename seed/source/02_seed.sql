@@ -47,6 +47,22 @@ LANGUAGE sql IMMUTABLE AS $$
     END
 $$;
 
+-- ---------------------------------------------------------------- size
+-- amigo.seed_scale (a Postgres setting, default 1) shrinks everything for CI.
+-- Every size, gap and hard-case position is round(full-size value * scale), so
+-- scale 1 produces exactly the full demo data (same fingerprints).
+
+SELECT coalesce(nullif(current_setting('amigo.seed_scale', true), ''), '1')::numeric AS scale \gset
+SELECT round(103000 * :scale)::bigint  AS n_cust,
+       round(20001 * :scale)::bigint   AS ch_a_lo, round(21500 * :scale)::bigint  AS ch_a_hi,
+       round(60001 * :scale)::bigint   AS ch_b_lo, round(62000 * :scale)::bigint  AS ch_b_hi,
+       round(50000 * :scale)::bigint   AS c_mid,   round(103000 * :scale)::bigint - 12 AS c_end,
+       round(1045000 * :scale)::bigint AS n_ord,
+       round(100001 * :scale)::bigint  AS oh_a_lo, round(130000 * :scale)::bigint AS oh_a_hi,
+       round(500001 * :scale)::bigint  AS oh_b_lo, round(505000 * :scale)::bigint AS oh_b_hi,
+       round(520000 * :scale)::bigint  AS o_mid,   round(1045000 * :scale)::bigint - 12 AS o_end,
+       round(200000 * :scale)::bigint  AS above_max \gset
+
 -- ---------------------------------------------------------------- customers
 -- ids 1..103,000 minus holes 20,001-21,500 and 60,001-62,000, minus ~0.5%.
 
@@ -95,9 +111,9 @@ FROM (
         pg_temp.rnd(g, 4) AS r_name,
         pg_temp.rnd(g, 5) AS r_email,
         pg_temp.rnd(g, 6) AS r_phone
-    FROM generate_series(1, 103000) AS g
-    WHERE g NOT BETWEEN 20001 AND 21500
-      AND g NOT BETWEEN 60001 AND 62000
+    FROM generate_series(1, :n_cust) AS g
+    WHERE g NOT BETWEEN :ch_a_lo AND :ch_a_hi
+      AND g NOT BETWEEN :ch_b_lo AND :ch_b_hi
       AND pg_temp.rnd(g, 0) >= 0.005
 ) AS s;
 
@@ -105,7 +121,7 @@ FROM (
 -- (102,989..103,000) of the id range. Upsert so they replace generated rows.
 INSERT INTO legacy.customers (id, full_name, email, phone, created_at)
 SELECT b.base + e.k, e.full_name, e.email, e.phone, e.created_at::timestamp
-FROM (VALUES (0), (50000), (102988)) AS b(base)
+FROM (VALUES (0), (:c_mid), (:c_end)) AS b(base)
 CROSS JOIN (VALUES
     (1,  'Madonna',               NULL,                      NULL,                '2025-03-09 02:30:00'),  -- 1 word; non-existent local time
     (2,  'José María García',     'jose.garcia@example.com', '',                  '2025-11-02 01:30:00'),  -- 3 words; ambiguous local time
@@ -144,9 +160,9 @@ SELECT
     o.id,
     CASE
         WHEN o.r_orphan >= 0.001 THEN c.id
-        WHEN o.r_kind < 0.34 THEN 20001 + floor(o.r_hole * 1500)::bigint   -- customer hole A
-        WHEN o.r_kind < 0.67 THEN 60001 + floor(o.r_hole * 2000)::bigint   -- customer hole B
-        ELSE 200000 + o.id                                                -- above max customer id
+        WHEN o.r_kind < 0.34 THEN :ch_a_lo + floor(o.r_hole * (:ch_a_hi - :ch_a_lo + 1))::bigint  -- customer hole A
+        WHEN o.r_kind < 0.67 THEN :ch_b_lo + floor(o.r_hole * (:ch_b_hi - :ch_b_lo + 1))::bigint  -- customer hole B
+        ELSE :above_max + o.id                                                                 -- above max customer id
     END,
     CASE
         WHEN o.r_fmt < 0.02  THEN trim_scale(o.cents / 100.0)::text                  -- '12.5', '12'
@@ -166,9 +182,9 @@ FROM (
         1 + floor(pg_temp.rnd(g, 5) * 50000)::bigint AS cents,      -- $0.01 .. $500.00
         pg_temp.rnd(g, 6) AS r_fmt,
         pg_temp.rnd(g, 7) AS r_status
-    FROM generate_series(1, 1045000) AS g
-    WHERE g NOT BETWEEN 100001 AND 130000
-      AND g NOT BETWEEN 500001 AND 505000
+    FROM generate_series(1, :n_ord) AS g
+    WHERE g NOT BETWEEN :oh_a_lo AND :oh_a_hi
+      AND g NOT BETWEEN :oh_b_lo AND :oh_b_hi
       AND pg_temp.rnd(g, 0) >= 0.01
 ) AS o
 JOIN cust_ids AS c ON c.rn = o.cust_rn;
@@ -180,12 +196,12 @@ INSERT INTO legacy.orders (id, customer_id, amount, status, placed_at)
 SELECT
     b.order_base + e.k,
     CASE e.k
-        WHEN 8 THEN 20001 + b.i      -- orphan: inside customer hole A
+        WHEN 8 THEN :ch_a_lo + b.i   -- orphan: inside customer hole A
         WHEN 9 THEN 999999999        -- orphan: far above max customer id
         ELSE b.cust_base + e.k
     END,
     e.amount, e.status, e.placed_at::timestamp
-FROM (VALUES (1, 0, 0), (2, 520000, 50000), (3, 1044988, 102988))
+FROM (VALUES (1, 0, 0), (2, :o_mid, :c_mid), (3, :o_end, :c_end))
     AS b(i, order_base, cust_base)
 CROSS JOIN (VALUES
     (1,  '12.5',      1, '2025-03-09 02:30:00'),

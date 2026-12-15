@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-attempts", type=int, default=3)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--dry-run", action="store_true", help="sample run only (staging); never touches the target")
+    p.add_argument("--sabotage", action="store_true",
+                   help="demo: the stub submits planted bug 1 on attempt 1 (stub endpoints only)")
     tools = p.add_mutually_exclusive_group()
     tools.add_argument("--tools", dest="use_tools", action="store_true", default=None,
                        help="use tool calls (overrides the endpoint's supports_tools)")
@@ -166,7 +168,8 @@ def cmd_run(args) -> int:
     orch = _orchestrator()
     try:
         run_id = orch.start(RunOptions(args.config, args.task, args.models, args.endpoint, args.policy,
-                                       args.max_attempts, args.workers, args.use_tools, dry_run=args.dry_run))
+                                       args.max_attempts, args.workers, args.use_tools, dry_run=args.dry_run,
+                                       sabotage=args.sabotage))
     except RunRefused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
