@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number and that line of the model's own SQL, and Postgres's HINT (masked
   like any other value). DETAIL, which can quote a whole row, is still
   removed. The API and UI still show the first line only.
+- **Table names in SQL errors were masked like data.** A quoted name with a
+  dot (`amigo_landing.customers`) was shown to the model as
+  `[23 chars: ...]`. Such a name is now shown only if it exactly matches a
+  schema, table, `schema.table` or `schema.table.column` in the run's catalog
+  (source, `app_next`, `amigo_landing`); any other dotted text stays masked.
 - **A transform with two statements reached the database.** It is now
   rejected at submission, with an error that states the
   one-statement-per-table rule.

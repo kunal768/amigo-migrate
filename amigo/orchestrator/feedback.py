@@ -188,6 +188,9 @@ class Exposure:
     policy: Policy
     cfg: Config
     masker: Masker
+    # Dotted names (schema.table, schema.table.column) from the run's catalog: in an error message these
+    # are shown as they are. Any other quoted dotted text ("john.smith", "J.R.") is a value and is masked.
+    identifiers: frozenset[str] = frozenset()
 
     def column_info(self, table: str | None, column: str) -> tuple[str, bool]:
         for t in self.cfg.tables:
@@ -235,8 +238,12 @@ class Exposure:
         if self.policy == "schema_only":
             return re.sub(r'"[^"]*"', '"[value]"', text)
         # A literal can't be traced to its column, so describe it instead of masking it.
-        return re.sub(r'"([^"]*)"', lambda m: describe(m.group(1)) if not _is_identifier(m.group(1)) else m.group(0),
+        return re.sub(r'"([^"]*)"', lambda m: m.group(0) if self._is_name(m.group(1)) else describe(m.group(1)),
                       text)
+
+    def _is_name(self, text: str) -> bool:
+        """A bare identifier, or a dotted name that exactly matches the run's catalog."""
+        return text in self.identifiers if "." in text else _is_identifier(text)
 
 
 _ERROR_MARKER = re.compile(r"\s+(LINE (\d+):|DETAIL:|HINT:|CONTEXT:|QUERY:|WHERE:)")
@@ -253,6 +260,23 @@ def _error_parts(message: str) -> dict:
         elif m.group(1) == "HINT:":
             out.setdefault("hint", body)
     return out
+
+
+def catalog_names(schemas: dict[str, dict], landing_schema: str = "amigo_landing") -> frozenset[str]:
+    """Every schema, table, schema.table and schema.table.column of the run's catalog: the source,
+    the target as the run sees it (app_next), and the landing tables (the source's tables and columns)."""
+    names: set[str] = set()
+
+    def add(schema: str, tables: dict) -> None:
+        names.add(schema)
+        for table, spec in tables.items():
+            names.update({table, f"{schema}.{table}"})
+            names.update(f"{schema}.{table}.{c['name']}" for c in spec["columns"])
+
+    for side in ("source", "target"):
+        add(schemas[side]["schema"], schemas[side]["tables"])
+    add(landing_schema, schemas["source"]["tables"])
+    return frozenset(names)
 
 
 def _is_identifier(text: str) -> bool:

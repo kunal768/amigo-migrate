@@ -291,3 +291,44 @@ def test_a_hint_is_masked_by_policy(cfg):
 def test_a_line_outside_the_models_sql_gives_only_the_number(cfg):
     text = Exposure("masked", cfg, Masker(b"k" * 16)).sql_error('syntax error at end of input LINE 99: ^', OWN_SQL)
     assert text.splitlines() == ["syntax error at end of input", "At line 99 of your transform."]
+
+
+# ============================================================ dotted names in errors (demo-v3 feedback gap)
+
+
+@pytest.fixture(scope="module")
+def run_catalog(cfg) -> frozenset[str]:
+    from amigo.orchestrator.runner import load_schemas
+    return feedback.catalog_names(load_schemas(cfg.target_schema))
+
+
+@pytest.mark.parametrize("policy", ["masked", "raw"])  # demo.toml has tagged columns, so raw masks literals too
+def test_a_dotted_name_from_the_runs_catalog_is_shown_as_is(cfg, run_catalog, policy):
+    ex = Exposure(policy, cfg, Masker(b"k" * 16), identifiers=run_catalog)
+    for name in ("amigo_landing.customers", "app_next.orders", "app_next.orders.status", "legacy.customers",
+                 "amigo_landing.orders.amount"):
+        assert ex.sql_error(f'relation "{name}" does not exist') == f'relation "{name}" does not exist'
+
+
+@pytest.mark.parametrize("value", ["john.smith", "J.R.", "amigo_landing.customers_customerid_placeholder",
+                                   "app_next.customers.no_such_column", "amigo_meta.secrets", "a.b"])
+def test_dotted_values_and_made_up_names_stay_masked(cfg, run_catalog, value):
+    ex = Exposure("masked", cfg, Masker(b"k" * 16), identifiers=run_catalog)
+    text = ex.sql_error(f'invalid input syntax for type bigint: "{value}"')
+    assert value not in text and text.startswith("invalid input syntax for type bigint: [")
+
+
+def test_without_a_catalog_every_dotted_value_is_masked(cfg):
+    text = Exposure("masked", cfg, Masker(b"k" * 16)).sql_error('relation "amigo_landing.customers" does not exist')
+    assert "amigo_landing.customers" not in text
+
+
+def test_schema_only_shows_no_quoted_text_even_for_catalog_names(cfg, run_catalog):
+    ex = Exposure("schema_only", cfg, Masker(b"k" * 16), identifiers=run_catalog)
+    assert ex.sql_error('relation "amigo_landing.customers" does not exist') == 'relation "[value]" does not exist'
+
+
+def test_the_catalog_has_exactly_the_runs_schemas(run_catalog):
+    assert {n for n in run_catalog if "." not in n} >= {"legacy", "app_next", "amigo_landing", "customers", "orders"}
+    assert {n.split(".")[0] for n in run_catalog if "." in n} == {"legacy", "app_next", "amigo_landing"}
+    assert "app.customers" not in run_catalog and "amigo_meta.rejected_rows" not in run_catalog

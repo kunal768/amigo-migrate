@@ -363,9 +363,10 @@ class Orchestrator:
             context_limit_tokens=endpoint.prompt_token_limit(budgets["context_fraction"]),
             max_output_tokens=endpoint.max_output_tokens, clock=self.clock,
         )
-        exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker())
         tables = [t.name for t in cfg.tables]
         schemas = load_schemas(cfg.target_schema)
+        exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker(),
+                                     identifiers=feedback.catalog_names(schemas))
         agent = Agent(
             self.client_factory(endpoint), endpoint, tables,
             read_schema=lambda side: feedback.untrusted(f"{side} schema", schemas[side]),

@@ -314,3 +314,12 @@ def test_sql_error_feedback_names_the_line_and_never_carries_a_failing_row(tmp_p
     assert 'null value in column "amount_cents"' in after_null
     assert "Failing row" not in after_null and "DETAIL" not in after_null
     assert not any("Failing row" in t for t in sent_text(fake))
+
+
+def test_a_run_masks_errors_with_its_own_catalog(tmp_path):
+    orch, store, fake, run_id = orchestrate(tmp_path, [], dry_run=True)
+    ex = orch._context(run_id).exposure
+    assert {"amigo_landing.customers", "app_next.orders.status", "legacy.orders"} <= ex.identifiers
+    assert ex.sql_error('relation "amigo_landing.customers" does not exist') == \
+        'relation "amigo_landing.customers" does not exist'
+    assert "john.smith" not in ex.sql_error('invalid input syntax for type bigint: "john.smith"')
