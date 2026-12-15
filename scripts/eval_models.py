@@ -294,6 +294,8 @@ def main() -> int:
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--fenced-first", action="store_true", help="fenced-SQL runs before tools runs")
     ap.add_argument("--start-at", help="ISO time with zone: wait until then (e.g. a quota reset)")
+    ap.add_argument("--per-endpoint", action="store_true",
+                    help="one thread per endpoint, not per provider (when each model has its own limits)")
     args = ap.parse_args()
 
     models = load_endpoints("configs/models.toml")
@@ -322,7 +324,7 @@ def main() -> int:
     by_provider: dict[str, list] = {}
     for name in names:
         ep = models.endpoints[name]
-        by_provider.setdefault(provider_of(ep), []).append(ep)
+        by_provider.setdefault(ep.name if args.per_endpoint else provider_of(ep), []).append(ep)
     stopped: dict[str, str] = {}
     threads = [threading.Thread(target=lambda eps=eps: stopped.update(run_endpoints(eps, keys, args.plan)),
                                 name=provider) for provider, eps in by_provider.items()]
