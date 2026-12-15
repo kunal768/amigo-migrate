@@ -1,6 +1,6 @@
 # Amigo
 
-[![CI](https://github.com/OWNER/amigo-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/amigo-migrate/actions/workflows/ci.yml)
+[![CI](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml)
 
 Amigo runs Postgres-to-Postgres data migrations whose SQL transforms are
 written by a language model, and checks every row against the source with
@@ -156,11 +156,12 @@ Each run has a budget for tokens, cost and wall time, set under `[budgets]`.
   (users, tokens, endpoints, column tags, settings). Roles don't include each
   other: an admin can't approve and an approver can't start runs unless they
   also hold those roles. By default the person who started a run can't
-  approve it. **A one-person install gives its user all four roles**, for
-  example with the command below, and turns off "Separation of duties" on
-  the Admin page:
+  approve it. **A one-person install gives its user all four roles and
+  turns separation of duties off**, either with the commands below or with
+  the switch on the Admin page. Both changes are recorded in the audit log.
 
       uv run amigo admin create-user --username you --role viewer --role operator --role approver --role admin
+      uv run amigo admin settings --separation-of-duties off
 
 - **Every user action is in the audit log** with the user and role,
   including refused actions.

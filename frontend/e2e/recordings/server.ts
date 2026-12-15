@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -22,6 +22,11 @@ export class Server {
       await new Promise((r) => setTimeout(r, 200))
     }
     throw new Error("server didn't start")
+  }
+
+  /** Chunk counts read from the source by the server (scripts/e2e_server.py writes them on start). */
+  expected(): { chunks: { customers: number; orders: number } } {
+    return JSON.parse(readFileSync(path.join(this.workDir, "expected.json"), "utf8"))
   }
 
   /** SIGKILL the whole process group: the API, the run worker, the engine and the stub. */

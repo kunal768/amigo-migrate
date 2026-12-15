@@ -38,8 +38,8 @@ test("M5 gate: start, watch, inspect, approve and roll back from the browser", a
   await expect(oscar.getByTestId("sabotage-badge")).toBeVisible()
   await expect(oscar.getByTestId("attempt-1").locator("summary")).toContainText("failed: customers", { timeout: 60_000 })
   await expect(oscar.getByTestId("state-badge")).toContainText("Awaiting approval", { timeout: 120_000 })
-  const load = (await (await oscar.request.get(`/api/runs/${runId}/chunks`)).json()).find((r: { mode: string }) => r.mode === "full")
-  const total = load.chunks.length.toLocaleString("en-US") // 111 at full size
+  const { chunks } = seeds().expected
+  const total = (chunks.customers + chunks.orders).toLocaleString("en-US") // 111 at full size
   await expect(oscar.getByTestId("chunk-summary")).toHaveText(`${total} done of ${total}`)
   await oscar.screenshot({ path: `${OUT}gate-awaiting.png` })
 

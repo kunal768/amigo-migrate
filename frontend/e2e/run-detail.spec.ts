@@ -20,9 +20,7 @@ test("grid keyboard: arrows move, F jumps to the next failed chunk, Enter opens 
   await expect(grid).toHaveAttribute("data-focus-seq", "0")
   await page.keyboard.press("ArrowRight")
   // A sample run loads the first, middle and last chunks, so "next" is the middle one (seq 50 of 101 at full size).
-  const engineRuns = await (await page.request.get(`/api/runs/${seeds().failed}/chunks`)).json()
-  const orderSeqs = engineRuns.at(-1).chunks.filter((c: { table_name: string }) => c.table_name === "orders").map((c: { seq: number }) => c.seq)
-  await expect(grid).toHaveAttribute("data-focus-seq", String(orderSeqs[1]))
+  await expect(grid).toHaveAttribute("data-focus-seq", String(seeds().expected.sample_seqs.orders[1]))
   await page.keyboard.press("ArrowLeft")
   await expect(grid).toHaveAttribute("data-focus-seq", "0")
   await page.keyboard.press("Home")

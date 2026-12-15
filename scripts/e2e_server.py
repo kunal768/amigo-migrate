@@ -26,6 +26,15 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
 BUGS = REPO / "tests" / "planted_bugs"
+
+
+def expected() -> dict:
+    """What the UI tests expect, read from the real source (tests/scale.py), never from the ledger."""
+    from tests import scale
+
+    tables = ("customers", "orders")
+    return {"chunks": {t: scale.chunks(t) for t in tables}, "sample_seqs": {t: scale.sample_seqs(t) for t in tables}}
+
 MODELS = REPO / "tests" / "fixtures" / "models_e2e.toml"
 STUB_PORT = 11556
 PASSWORD = "e2e-password-123"
@@ -164,9 +173,10 @@ def main() -> int:
     else:
         configs, models = private_configs(work)
     if args.seed == "full":
-        seeds = seed(state_db, configs, models)
+        seeds = seed(state_db, configs, models) | {"expected": expected()}
         Path(args.seed_file).write_text(json.dumps(seeds, indent=2))
     else:
+        (work / "expected.json").write_text(json.dumps(expected(), indent=2))
         from amigo.checker.config import load_config
         from amigo.engine.dev import reset_target
 

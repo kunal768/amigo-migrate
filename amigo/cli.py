@@ -32,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
     cu.add_argument("--username", required=True)
     cu.add_argument("--role", action="append", required=True, choices=["viewer", "operator", "approver", "admin"])
     cu.add_argument("--password-env", help="read the password from this environment variable (else prompt)")
+    st = admin.add_parser("settings", help="show the install's settings, or change one (audited)")
+    st.add_argument("--separation-of-duties", choices=["on", "off"],
+                    help="off lets the person who started a run approve it (one-person installs)")
 
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
     p.add_argument("--config", default="configs/demo.toml")
@@ -127,6 +130,30 @@ def cmd_serve(args) -> int:
 
 
 def cmd_admin(args) -> int:
+    if args.admin_command == "settings":
+        return _admin_settings(args)
+    return _admin_create_user(args)
+
+
+def _admin_settings(args) -> int:
+    """The CLI twin of the Admin page's settings switch, audited the same way."""
+    from amigo import settings
+    from amigo.auth import AuthStore
+    from amigo.orchestrator.store import Store
+
+    auth = AuthStore(settings.state_db_path())
+    if args.separation_of_duties is not None:
+        before = auth.get_settings()["separation_of_duties"]
+        after = args.separation_of_duties == "on"
+        auth.set_setting("separation_of_duties", after)
+        Store(settings.state_db_path()).add_audit("local-cli", "admin", "settings_changed", None,
+                                                  {"separation_of_duties": {"from": before, "to": after}})
+    current = auth.get_settings()
+    print(f"separation-of-duties: {'on' if current['separation_of_duties'] else 'off'}")
+    return 0
+
+
+def _admin_create_user(args) -> int:
     import getpass
     import os
 

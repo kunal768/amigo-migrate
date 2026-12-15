@@ -274,6 +274,28 @@ def test_separation_of_duties_off_lets_the_starter_approve(env, target):
     assert any(a["action"] == "settings_changed" and a["user"] == "ada" for a in env.app.state.store.audit())
 
 
+def test_settings_cli_turns_separation_of_duties_off_and_is_audited_like_the_ui(env, target, monkeypatch, capsys):
+    from amigo.cli import main
+
+    monkeypatch.setenv("AMIGO_STATE_DB", str(env.tmp / "state.sqlite"))  # the app's own state database
+    assert main(["admin", "settings", "--separation-of-duties", "off"]) == 0
+    assert "separation-of-duties: off" in capsys.readouterr().out
+    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {"separation_of_duties": False}
+
+    env.script += [fenced()]
+    run = wait_for(env, start(env, "solo")["id"], {"AWAITING_APPROVAL", "FAILED"})
+    r = env.client.post(f"/api/runs/{run['id']}/approve", json={"confirm": run["id"]}, headers=env.as_("solo"))
+    assert r.status_code == 200  # the starter may approve once it's off
+
+    env.client.put("/api/admin/settings", json={"separation_of_duties": True}, headers=env.as_("ada"))
+    changes = [a for a in env.app.state.store.audit() if a["action"] == "settings_changed"]
+    by_user = {a["user"]: a for a in changes}
+    assert (by_user["local-cli"]["role"], by_user["local-cli"]["detail"]) == (
+        "admin", {"separation_of_duties": {"from": True, "to": False}})
+    assert by_user["ada"]["detail"] == {"separation_of_duties": {"from": False, "to": True}}  # the UI's entry, same shape
+    assert main(["admin", "settings"]) == 0 and "separation-of-duties: on" in capsys.readouterr().out
+
+
 def test_reject_drops_app_next_and_frees_the_target(env, target):
     env.script += [fenced()]
     run = wait_for(env, start(env)["id"], {"AWAITING_APPROVAL", "FAILED"})

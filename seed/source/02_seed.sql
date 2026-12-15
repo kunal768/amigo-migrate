@@ -53,6 +53,9 @@ $$;
 -- scale 1 produces exactly the full demo data (same fingerprints).
 
 SELECT coalesce(nullif(current_setting('amigo.seed_scale', true), ''), '1')::numeric AS scale \gset
+-- Recorded on the database, so tests read the scale the data was built with
+-- (tests/scale.py) rather than trusting their own environment.
+SELECT format('COMMENT ON DATABASE %I IS %L', current_database(), 'amigo seed scale=' || :'scale') \gexec
 SELECT round(103000 * :scale)::bigint  AS n_cust,
        round(20001 * :scale)::bigint   AS ch_a_lo, round(21500 * :scale)::bigint  AS ch_a_hi,
        round(60001 * :scale)::bigint   AS ch_b_lo, round(62000 * :scale)::bigint  AS ch_b_hi,

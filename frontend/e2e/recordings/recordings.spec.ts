@@ -53,6 +53,8 @@ test("b-killed-and-resumed", async ({ page, context }) => {
   await expect(page.getByTestId("interrupted")).toBeVisible({ timeout: 20_000 })
   await page.waitForTimeout(800)
   await page.getByTestId("interrupted").getByRole("button", { name: "Resume" }).click()
-  await expect(page.getByTestId("chunk-summary")).toHaveText(/^111 done of 111$/, { timeout: 60_000 })
+  const { chunks } = server.expected()
+  const total = (chunks.customers + chunks.orders).toLocaleString("en-US") // 111 at full size
+  await expect(page.getByTestId("chunk-summary")).toHaveText(`${total} done of ${total}`, { timeout: 60_000 })
   await page.waitForTimeout(2500)
 })
