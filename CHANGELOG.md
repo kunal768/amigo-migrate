@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Endpoint settings** `tokens_per_minute` (keeps prompts under 7/8 of it, so
   compaction comes first), `min_request_interval_s` (pacing) and
   `max_rate_limit_retries`.
-- **Hosted free-tier endpoints** in `configs/models.toml`: three Groq models
-  and Gemini 4 Hydrogen, all `external`.
+- **Hosted endpoints** in `configs/models.toml`, all `external`: three Groq
+  models and Gemini 4 Hydrogen (free tiers), and Claude Sonnet 5.5 (paid, key
+  in `AMIGO_CLAUDE_KEY`).
 - `scripts/eval_models.py`: a small, resumable model evaluation of dry runs.
 - **Model evaluation results** in `docs/evaluation.md` and a README "Model
   results" section.
@@ -57,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   qualified, for the source, `app_next` and `amigo_landing`) or a name the
   model wrote in its own SQL (outside strings and comments). Everything else
   is masked. The API does the same with the names in the run's config.
+- **The cost budget was checked only after it was crossed.** A run's last
+  call could take it over `max_cost_usd`. Each call is now refused before it
+  is made if its worst case (the prompt plus the endpoint's full output
+  limit, at the endpoint's prices) could cross the budget.
 - **A transform with two statements reached the database.** It is now
   rejected at submission, with an error that states the
   one-statement-per-table rule.

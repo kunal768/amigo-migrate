@@ -111,22 +111,28 @@ SQL blocks instead. Details: [docs/models.md](docs/models.md).
 ## Model results
 
 Dry runs of the demo migration with hosted models: every completed run since the
-schema fix (demo-v2 to demo-v4 so far).
+schema fix (demo-v2 to demo-v4 so far). The full table, with providers, average
+attempts and failure reasons, is in [docs/evaluation.md](docs/evaluation.md#results).
 
-| Model | Provider | Mode | Runs passed | First-attempt passes | Avg attempts | Main failure reasons |
-|---|---|---|---|---|---|---|
-| gpt-oss-120b | Groq | tools | 3/3 | 3 | 1.00 | none |
-| gpt-oss-120b | Groq | fenced | 5/5 | 3 | 1.40 | none (2 runs needed a second attempt) |
-| gpt-oss-20b | Groq | tools | 4/5 | 3 | 1.60 | one SQL error repeated, before error feedback gave the line |
-| gpt-oss-20b | Groq | fenced | 8/9 | 6 | 1.44 | one SQL error repeated, before error feedback gave the line |
-| qwen3.8-27b | Groq | tools | 2/5 | 0 | 2.80 | attempts lost to a retry bug (fixed); wrong name split and amount arithmetic |
-| qwen3.8-27b | Groq | fenced | 3/5 | 1 | 2.60 | orders written only to quarantine; invented syntax; wrong casts |
+| Model | Mode | Runs passed | First-attempt passes | Avg tokens (in / out) | Est. cost per passing run |
+|---|---|---|---|---|---|
+| gpt-oss-120b | tools | 3/3 | 3 | 7,368 / 2,358 | $0.0041 |
+| gpt-oss-120b | fenced | 5/5 | 3 | 2,979 / 2,095 | $0.0025 |
+| gpt-oss-20b | tools | 4/5 | 3 | 11,441 / 10,262 | $0.0070 |
+| gpt-oss-20b | fenced | 8/9 | 6 | 3,149 / 3,297 | $0.0019 |
+| qwen3.8-27b | tools | 2/5 | 0 | 20,251 / 2,230 | $0.0628 |
+| qwen3.8-27b | fenced | 3/5 | 1 | 9,573 / 1,763 | $0.0245 |
+| Claude Sonnet 5.5 | tools | 3/3 | 3 | 3,294 / 1,499 | $0.0216 |
+| Claude Sonnet 5.5 | fenced | 3/3 | 3 | 2,721 / 1,431 | $0.0197 |
 
 Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script; see [docs/evaluation.md](docs/evaluation.md).
 
-Runs on 2026-12-15 used free tiers and the synthetic demo data. Harness fixes
-landed between runs; Gemini 4 Hydrogen is pending. Details, the problems the
-evaluation found and their fixes: [docs/evaluation.md](docs/evaluation.md).
+Costs are estimates at paid list prices as of 2026-12-15 ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini results are pending.
+
+Runs on 2026-12-15 used the synthetic demo data. Harness fixes landed between
+runs; the Claude runs came after all of them (demo-v4 only) and were billed
+($0.12 for all six). Details, the problems the evaluation found and their
+fixes: [docs/evaluation.md](docs/evaluation.md).
 
 ## Security
 

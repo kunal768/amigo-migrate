@@ -174,6 +174,18 @@ def test_cost_budget():
     assert result.failure == "budget_cost" and len(fake.requests) == 1
 
 
+def test_cost_budget_refuses_a_call_that_could_cross_it_before_it_is_made():
+    # $10 per million output tokens: a full 4,096-token answer could cost ~$0.04, over a $0.03 budget.
+    agent, fake, _ = make([submit_all()], budget={"max_cost_usd": 0.03}, prices={"output": 10.0})
+    result = agent.attempt(1, "go")
+    assert result.failure == "budget_cost" and fake.requests == []
+
+
+def test_cost_budget_allows_a_call_whose_worst_case_fits():
+    agent, fake, _ = make([submit_all()], budget={"max_cost_usd": 0.05}, prices={"output": 10.0})
+    assert agent.attempt(1, "go").failure is None and len(fake.requests) == 1
+
+
 def test_wall_clock_budget():
     ticks = iter(range(0, 10_000, 400))
     agent, fake, _ = make([reply(text="no call"), reply(text="no call"), submit_all()], clock=lambda: next(ticks),

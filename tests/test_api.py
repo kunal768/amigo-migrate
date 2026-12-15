@@ -609,7 +609,8 @@ def test_catalog_lists_configs_endpoints_and_tasks_for_every_role(env, monkeypat
     untagged = next(c for c in body["configs"] if c["name"] == "demo_untagged")
     assert untagged["sensitive"] is False
     hosted = [("groq-gpt-oss-120b", "openai/gpt-oss-120b"), ("groq-qwen3-8-27b", "qwen/qwen3.8-27b"),
-              ("groq-gpt-oss-20b", "openai/gpt-oss-20b"), ("gemini-4-hydrogen", "gemini-4-hydrogen")]
+              ("groq-gpt-oss-20b", "openai/gpt-oss-20b"), ("gemini-4-hydrogen", "gemini-4-hydrogen"),
+              ("claude-sonnet-5-5", "claude-sonnet-5-5")]
     assert body["endpoints"] == [{"name": "local-ollama", "locality": "internal", "model": "qwen2.5-coder:7b",
                                   "supports_tools": False, "stub": False}] + [
         {"name": n, "locality": "external", "model": m, "supports_tools": True, "stub": False} for n, m in hosted]

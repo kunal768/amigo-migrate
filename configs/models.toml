@@ -106,3 +106,16 @@ prices = { input = 0, cached_input = 0, output = 0 }  # free tier
 # supports_strict_schema = true
 # supports_prompt_caching = true
 # prices = { input = 3.0, cached_input = 0.3, output = 15.0 }
+
+[endpoints.claude-sonnet-5-5]
+base_url = "https://api.anthropic.com/v1/"   # Anthropic's OpenAI-compatible API
+model = "claude-sonnet-5-5"
+api_key_env = "AMIGO_CLAUDE_KEY"
+locality = "external"
+context_window = 200000
+max_output_tokens = 8192
+timeout_seconds = 180
+supports_tools = true
+supports_strict_schema = false
+supports_prompt_caching = false
+prices = { input = 2.0, cached_input = 2.0, output = 10.0 }  # USD per million tokens

@@ -28,6 +28,7 @@ import argparse
 import fcntl
 import datetime as dt
 import json
+import os
 import sys
 import threading
 import time
@@ -36,10 +37,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from amigo import settings  # noqa: E402  (loads .env)
+
+os.environ.pop("ANTHROPIC_API_KEY", None)  # never used: the Claude endpoint reads AMIGO_CLAUDE_KEY
 from amigo.agent import loop  # noqa: E402
 from amigo.engine import runner as engine  # noqa: E402
 from amigo.models import load_endpoints  # noqa: E402
 from amigo.models.ratelimit import provider_of  # noqa: E402
+from amigo.orchestrator import runner as orchestrator_runner  # noqa: E402
 from amigo.orchestrator.runner import Orchestrator, RunOptions  # noqa: E402
 from amigo.orchestrator.store import Store  # noqa: E402
 
@@ -229,6 +233,7 @@ def summarize(store: Store, run: dict, endpoint, mode, index, plan, feedback_tex
             "model_error", "quota_exhausted", "timeout", "refusal")) + sum(a["malformed"].get("rejected_by_endpoint", 0)
                                                                           for a in attempts),
         "tokens": {"input": tin, "output": tout, "total": tin + tout},
+        "cost_usd": round(run.get("cost_usd") or 0.0, 6),
         "wall_seconds": round(wall, 1), "run_wall_seconds": run["wall_seconds"],
         "retries": {"count": len(retries), "wait_s": round(sum(r["wait_s"] for r in retries), 1),
                     "by_status": dict(Counter(str(r["status"]) for r in retries)), "events": retries},
@@ -247,6 +252,27 @@ def plan_keys(models, names: list[str], runs: int, fenced_first: bool = False) -
         for mode in (sorted(modes) if fenced_first else modes):
             keys += [(ep, mode, i) for i in range(1, runs + 1)]
     return keys
+
+
+COST_PER_RUN: float | None = None  # --max-cost-per-run: each run's cost budget (Amigo enforces it per call)
+COST_TOTAL: float | None = None  # --max-cost-total: a priced endpoint stops before a run that could cross it
+
+
+def spent_usd(records: list[dict], endpoint: str) -> float:
+    return sum(r.get("cost_usd") or 0.0 for r in records if r.get("type") in ("run", "full_run")
+               and r.get("endpoint") == endpoint)
+
+
+def limit_run_cost(per_run: float) -> None:
+    """Every run started by this process gets `per_run` as its cost budget (never more than the config's)."""
+    load = orchestrator_runner.load_endpoints
+
+    def capped(path):
+        cfg = load(path)
+        return cfg.model_copy(update={"budgets": cfg.budgets.model_copy(
+            update={"max_cost_usd": min(cfg.budgets.max_cost_usd, per_run)})})
+
+    orchestrator_runner.load_endpoints = capped
 
 
 QUOTA_RECHECK_S = 600  # --wait-for-quota: how often to look again
@@ -273,6 +299,13 @@ def run_endpoints(endpoints: list, keys: list[tuple], plan: str, wait_for_quota:
         key = f"{ep.name}|{mode}|{i}"
         if ep not in endpoints or key in done() or ep.name in stopped:
             continue
+        priced = ep.prices.input or ep.prices.output
+        if priced and COST_TOTAL is not None:
+            spent = spent_usd(read_records(), ep.name)
+            if spent + (COST_PER_RUN or COST_TOTAL) > COST_TOTAL:
+                stop(ep, "cost_budget", f"${spent:.4f} spent + up to ${COST_PER_RUN or COST_TOTAL:.2f} for the next "
+                                        f"run > ${COST_TOTAL:.2f}")
+                continue
         ok, why = fits_today(read_records(), ep, mode)
         waited = 0
         while not ok and wait_for_quota and waited < QUOTA_MAX_WAIT_S:  # usage leaves the window over time
@@ -315,6 +348,8 @@ def main() -> int:
     ap.add_argument("--start-at", help="ISO time with zone: wait until then (e.g. a quota reset)")
     ap.add_argument("--quota-since", action="append", default=[], metavar="ENDPOINT=TIME",
                     help="count that endpoint's daily usage only from TIME (ISO, with zone): a new API key")
+    ap.add_argument("--max-cost-per-run", type=float, help="USD; a run's cost budget, checked before every call")
+    ap.add_argument("--max-cost-total", type=float, help="USD per priced endpoint, over every recorded run")
     ap.add_argument("--mode", choices=["tools", "fenced"], help="only this mode")
     ap.add_argument("--wait-for-quota", action="store_true",
                     help="when a run doesn't fit the daily limit, wait until it does instead of deferring it")
@@ -322,6 +357,10 @@ def main() -> int:
                     help="one thread per endpoint, not per provider (when each model has its own limits)")
     args = ap.parse_args()
 
+    global COST_PER_RUN, COST_TOTAL
+    COST_PER_RUN, COST_TOTAL = args.max_cost_per_run, args.max_cost_total
+    if COST_PER_RUN is not None:
+        limit_run_cost(COST_PER_RUN)
     for item in args.quota_since:
         name, _, when = item.partition("=")
         QUOTA_SINCE[name] = dt.datetime.fromisoformat(when)

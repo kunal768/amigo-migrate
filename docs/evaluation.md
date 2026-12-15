@@ -1,6 +1,7 @@
 # Model evaluation
 
-In December 2026 Amigo's demo migration was run against hosted models on free tiers, to see how well real models plan
+In December 2026 Amigo's demo migration was run against hosted models (Groq and Gemini on free tiers, Claude on a
+paid key), to see how well real models plan
 it, and to find problems in the harness that the fake model used in tests could not show. The evaluation found two
 spec gaps, three harness bugs and two feedback gaps. Each was fixed before the next round of runs. This page gives
 the results, then each problem with its evidence and fix.
@@ -19,6 +20,8 @@ the results, then each problem with its evidence and fix.
   - Groq: `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`, each with 8K tokens per minute and
     200K tokens per day.
   - Google: `gemini-4-hydrogen`, with 20 requests per day.
+  - Anthropic: `claude-sonnet-5-5`, paid, through Anthropic's OpenAI-compatible API, with a hard budget of $0.50
+    per run and $3 in all.
 - **Tools:** `scripts/eval_models.py` runs the dry runs. It is resumable and keeps each model within its provider's
   daily limits. `scripts/eval_full_run.py` does a full run. Raw results go to `eval/results/` and are not committed.
 
@@ -26,16 +29,20 @@ the results, then each problem with its evidence and fix.
 
 Dry runs only: every completed run since the schema fix (demo-v2, demo-v3 and the demo-v4 runs done so far).
 
-| Model | Provider | Mode | Runs passed | First-attempt passes | Avg attempts | Main failure reasons |
-|---|---|---|---|---|---|---|
-| gpt-oss-120b | Groq | tools | 3/3 | 3 | 1.00 | none |
-| gpt-oss-120b | Groq | fenced | 5/5 | 3 | 1.40 | none (2 runs needed a second attempt) |
-| gpt-oss-20b | Groq | tools | 4/5 | 3 | 1.60 | the same SQL error 3 times (`RETURNING id` on the quarantine insert), before error feedback gave the line |
-| gpt-oss-20b | Groq | fenced | 8/9 | 6 | 1.44 | the same SQL error 3 times (`RETURNING src.id`), before error feedback gave the line |
-| qwen3.8-27b | Groq | tools | 2/5 | 0 | 2.80 | 3 attempts lost to a retry bug (fixed); a name split that drops the third word; text-times-integer on amounts |
-| qwen3.8-27b | Groq | fenced | 3/5 | 1 | 2.60 | orders written only to the quarantine table; invented syntax (`ATTIMEZONE`); wrong casts |
+| Model | Provider | Mode | Runs passed | First-attempt passes | Avg attempts | Avg input tokens | Avg output tokens | Est. cost per run | Est. cost per passing run | Main failure reasons |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gpt-oss-120b | Groq | tools | 3/3 | 3 | 1.00 | 7,368 | 2,358 | $0.0041 | $0.0041 | none |
+| gpt-oss-120b | Groq | fenced | 5/5 | 3 | 1.40 | 2,979 | 2,095 | $0.0025 | $0.0025 | none (2 runs needed a second attempt) |
+| gpt-oss-20b | Groq | tools | 4/5 | 3 | 1.60 | 11,441 | 10,262 | $0.0056 | $0.0070 | the same SQL error 3 times (`RETURNING id` on the quarantine insert), before error feedback gave the line |
+| gpt-oss-20b | Groq | fenced | 8/9 | 6 | 1.44 | 3,149 | 3,297 | $0.0017 | $0.0019 | the same SQL error 3 times (`RETURNING src.id`), before error feedback gave the line |
+| qwen3.8-27b | Groq | tools | 2/5 | 0 | 2.80 | 20,251 | 2,230 | $0.0251 | $0.0628 | 3 attempts lost to a retry bug (fixed); a name split that drops the third word; text-times-integer on amounts |
+| qwen3.8-27b | Groq | fenced | 3/5 | 1 | 2.60 | 9,573 | 1,763 | $0.0147 | $0.0245 | orders written only to the quarantine table; invented syntax (`ATTIMEZONE`); wrong casts |
+| Claude Sonnet 5.5 | Anthropic | tools | 3/3 | 3 | 1.00 | 3,294 | 1,499 | $0.0216 | $0.0216 | none |
+| Claude Sonnet 5.5 | Anthropic | fenced | 3/3 | 3 | 1.00 | 2,721 | 1,431 | $0.0197 | $0.0197 | none |
 
 Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script (see [Full runs](#full-runs)).
+
+Costs are estimates at paid list prices as of 2026-12-15, worked out under [Cost](#cost) ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini results are pending.
 
 "Avg attempts" counts every run, passed or failed; a failed run used all 3. Gemini is pending: both of its rounds so
 far ran out of the daily quota on HTTP 503 ("high demand") responses before any answer arrived (see
@@ -80,7 +87,7 @@ repeated (`mig-1f503f0a74c0`), and every check passed. Both records are in the r
 | demo-v2 | + fix 1 | 14 Groq runs | 10/14. Found problems 2–6. qwen was stopped by problem 2 after 2 runs. |
 | demo-v3 | + fixes 2–6 | 13 Groq runs (5 deferred by quota) | 10/13; every failure a model limitation. Found problem 7 (dotted names). |
 | full runs | + fixes 2–6 | 2 (gpt-oss-120b, tools) | both correct through cutover and rollback ([Full runs](#full-runs)); not in the table above |
-| demo-v4 | + fix 7 | 5 Groq runs so far | 5/5; still running as daily quotas allow |
+| demo-v4 | + fix 7 | 5 Groq runs so far, 6 Claude runs | 11/11; the Groq runs continue as daily quotas allow |
 
 Per model:
 
@@ -92,6 +99,8 @@ Per model:
 | gpt-oss-20b | fenced | 2/3, 1.67 | 3/3, 1.33 | 3/3, 1.33 |
 | qwen3.8-27b | tools | 0/2, 3.00 (stopped by problem 2) | 2/3, 2.67 | waiting for quota |
 | qwen3.8-27b | fenced | not run | 1/3, 2.33 | 2/2, 3.00 |
+| Claude Sonnet 5.5 | tools | not run | not run | 3/3, 1.00 |
+| Claude Sonnet 5.5 | fenced | not run | not run | 3/3, 1.00 |
 
 ## Problems found and fixed
 
@@ -183,12 +192,50 @@ within 3 attempts. For example:
   - The free tier allows 20 requests per day, and HTTP 503 responses count toward it.
   - In both rounds it was tried, every request got a 503 ("high demand") until the daily quota ran out. No Gemini run
     has completed yet, so it is pending.
+- **Anthropic** (`claude-sonnet-5-5`): paid. The six runs took about 11 s each, with no retries, and cost $0.12 in
+  all, as recorded by Amigo. Each run had a $0.50 cost budget, which Amigo checks before every call against that
+  call's worst case: its prompt plus the endpoint's full output limit. The runner would have stopped before any run
+  that could take the total past $3.
+
+## Cost
+
+Estimated cost per run is each run's input and output tokens at the provider's paid list price, averaged over all
+runs of that model and mode. Estimated cost per passing run is the total for all runs, failed ones included, divided
+by the runs that passed. Token counts are what each provider reported, including reasoning tokens in the output.
+Each provider counts tokens with its own tokenizer, so token counts are not exactly comparable across providers.
+
+Paid list prices on 2026-12-15, in USD per million tokens:
+
+| Model | Input | Output | Source |
+|---|---|---|---|
+| gpt-oss-120b | 0.33 | 0.71 | [Groq models](https://console.groq.com/docs/models) |
+| gpt-oss-20b | 0.17 | 0.36 | [Groq models](https://console.groq.com/docs/models) |
+| qwen3.8-27b (preview) | 0.80 | 4.00 | [Groq models](https://console.groq.com/docs/models) |
+| gemini-4-hydrogen | 1.50 | 7.50 | [Gemini API pricing](https://aistudio.google.com/docs/pricing) (no runs yet) |
+| claude-sonnet-5-5 | 2.00 | 10.00 | [Anthropic pricing](https://www.anthropic.com/pricing#api); verified against Anthropic's model docs |
+
+| Model | Mode | Runs | Passed | Input tokens (all runs) | Output tokens (all runs) | Est. total | Per run | Per passing run |
+|---|---|---|---|---|---|---|---|---|
+| gpt-oss-120b | tools | 3 | 3 | 22,105 | 7,075 | $0.0123 | $0.0041 | $0.0041 |
+| gpt-oss-120b | fenced | 5 | 5 | 14,893 | 10,473 | $0.0124 | $0.0025 | $0.0025 |
+| gpt-oss-20b | tools | 5 | 4 | 57,205 | 51,309 | $0.0282 | $0.0056 | $0.0070 |
+| gpt-oss-20b | fenced | 9 | 8 | 28,343 | 29,673 | $0.0155 | $0.0017 | $0.0019 |
+| qwen3.8-27b | tools | 5 | 2 | 101,256 | 11,149 | $0.1256 | $0.0251 | $0.0628 |
+| qwen3.8-27b | fenced | 5 | 3 | 47,864 | 8,815 | $0.0736 | $0.0147 | $0.0245 |
+| Claude Sonnet 5.5 | tools | 3 | 3 | 9,882 | 4,497 | $0.0647 | $0.0216 | $0.0216 |
+| Claude Sonnet 5.5 | fenced | 3 | 3 | 8,163 | 4,292 | $0.0592 | $0.0197 | $0.0197 |
+
+For example, gpt-oss-20b in tools mode: (57,205 × $0.17 + 51,309 × $0.36) / 1,000,000 = $0.0282 for 5 runs, so
+$0.0056 per run, and $0.0282 / 4 passing runs = $0.0070 per passing run. For Claude, the estimate equals what Amigo
+recorded from the billed tokens ($0.1239 for the six runs).
 
 ## Reproducing
 
 ```sh
-export GROQ_API_KEY=... GEMINI_API_KEY=...   # never in a file
+export GROQ_API_KEY=... GEMINI_API_KEY=... AMIGO_CLAUDE_KEY=...   # never in a file
 uv run python scripts/eval_models.py --plan demo-v4 --per-endpoint --fenced-first --wait-for-quota
+uv run python scripts/eval_models.py --plan demo-v4 --endpoint claude-sonnet-5-5 --fenced-first \
+    --max-cost-per-run 0.50 --max-cost-total 3.00
 uv run python scripts/eval_models.py --status --plan demo-v4
 uv run python scripts/eval_full_run.py --endpoint groq-gpt-oss-120b
 ```

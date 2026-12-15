@@ -195,7 +195,8 @@ class Agent:
         messages = self._fit_context()
         prompt_tokens = self._estimate_tokens(messages)
         check_request_size(self.endpoint, prompt_tokens)  # before the context budget: name the real cause
-        self.budget.check_before_call(prompt_tokens)
+        self.budget.check_before_call(
+            prompt_tokens, self.endpoint.cost_usd(prompt_tokens, 0, self.endpoint.max_output_tokens))
 
         def on_wait(info: dict) -> None:  # retries and pacing: not malformed, not failures, but timed
             kind = "model_retry" if info.pop("kind") == "retry" else "model_paced"
