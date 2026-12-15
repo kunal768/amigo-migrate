@@ -246,6 +246,9 @@ def create_app(
         view["model"] = (snap.get("endpoint") or {}).get("model")
         view["budgets"] = snap.get("budgets")
         view["interrupted"] = run["state"] not in STOPS and run["id"] not in worker.active
+        tables = (snap.get("checker_config") or {}).get("tables", [])
+        view["sensitive_columns"] = {t["name"]: [c["name"] for c in t["columns"] if c.get("sensitive")]
+                                     for t in tables if any(c.get("sensitive") for c in t["columns"])}
         return view
 
     @app.post("/api/runs", status_code=202)
@@ -269,6 +272,44 @@ def create_app(
               dry_run=body.dry_run, config_hash=run["config_hash"])
         worker.submit(run_id, lambda: orch.run(run_id))
         return {"id": run_id, "state": run["state"], "config_hash": run["config_hash"]}
+
+    @app.get("/api/catalog")
+    def catalog(_=Depends(require("read"))):
+        """What a new run can use: configs (tables, tagged columns, invariants,
+        estimated chunks), endpoints (name, locality, model; never keys), tasks."""
+        from amigo.checker.config import load_config
+
+        models = load_endpoints(models_path)
+        configs = []
+        for path in sorted(configs_dir.glob("*.toml")):
+            if path.stem == "models" or not NAME.match(path.stem):
+                continue
+            try:
+                cfg = load_config(path)
+            except (ValueError, OSError) as exc:  # pydantic and TOML errors are ValueErrors; shown, not hidden
+                configs.append({"name": path.stem, "error": str(exc)[:300]})
+                continue
+            rows = _estimated_rows([t.source_table for t in cfg.tables])
+            configs.append({
+                "name": path.stem, "title": cfg.name,
+                "sensitive": any(c.sensitive for t in cfg.tables for c in t.columns),
+                "tables": [{
+                    "name": t.name, "source_table": t.source_table, "key": t.key, "chunk_rows": t.chunk_rows,
+                    "sample": t.sample, "estimated_rows": rows.get(t.source_table),
+                    "estimated_chunks": -(-rows[t.source_table] // t.chunk_rows) if rows.get(t.source_table) else None,
+                    "columns": [{"name": c.name, "sensitive": c.sensitive, "key": c.name == t.key} for c in t.columns],
+                    "quarantine": t.quarantine.reason if t.quarantine else None,
+                } for t in cfg.tables],
+                "invariants": [i.name for i in cfg.invariants],
+            })
+        return {
+            "configs": configs,
+            "endpoints": [{"name": n, "locality": e.locality, "model": e.model, "supports_tools": e.supports_tools}
+                          for n, e in models.endpoints.items()],
+            "default_endpoint": models.default_endpoint,
+            "tasks": sorted(p.stem for p in tasks_dir.glob("*.md") if NAME.match(p.stem)),
+            "policies": ["masked", "schema_only", "raw"],
+        }
 
     @app.get("/api/runs")
     def list_runs(_=Depends(require("read"))):
@@ -532,6 +573,17 @@ def _ledger_chunks(db: str, engine_run_id: str) -> list[dict]:
             return []
         cols = [d.name for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def _estimated_rows(tables: list[str]) -> dict[str, int]:
+    """Planner estimates (pg_class.reltuples): instant, good enough for a form."""
+    try:
+        with psycopg.connect(settings.source_dsn()) as conn:
+            return {t: max(0, int(n)) for t, n in conn.execute(
+                "SELECT t, reltuples FROM unnest(%s::text[]) AS t, LATERAL "
+                "(SELECT reltuples FROM pg_class WHERE oid = to_regclass(t)) c", (tables,)).fetchall()}
+    except psycopg.Error:
+        return {}
 
 
 def _ledger_report(engine_run_id: str) -> dict | None:

@@ -85,9 +85,11 @@ def _add_db(p: argparse.ArgumentParser) -> None:
 
 
 def _progress(event: dict) -> None:
-    if event["type"] == "chunk":
-        mark = {"done": ".", "failed": "F", "error": "E"}[event["status"]]
-        print(mark, end="" if mark == "." else f"[{event['table']}#{event['seq']}]", file=sys.stderr, flush=True)
+    if event["type"] == "chunks":
+        for u in event["updates"]:
+            mark = {"done": ".", "failed": "F", "error": "E"}.get(u["status"])
+            if mark:
+                print(mark, end="" if mark == "." else f"[{u['table']}#{u['seq']}]", file=sys.stderr, flush=True)
     else:
         print(f"\n{event}", file=sys.stderr, flush=True)
 
@@ -240,7 +242,7 @@ def cmd_status(args) -> int:
         orch = _orchestrator()
         _run_summary(orch.store.get_run(args.run_id))
         for e in orch.store.events(args.run_id):
-            if e["type"] != "chunk":
+            if e["type"] != "chunks":
                 print(f"{e['ts']}  {e['state']:<17} a{e['attempt']}  {e['type']:<16} {json.dumps(e['payload'])[:160]}")
         return 0
     return _engine_status(args)

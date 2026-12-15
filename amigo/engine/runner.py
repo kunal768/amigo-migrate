@@ -15,6 +15,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Self
 
 import psycopg
 from psycopg import sql
@@ -159,14 +160,15 @@ def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_
 
     stop = FailFast()
     problems: list[ChunkResult] = []
-    for table in cfg.tables:
-        statement = bind(run.transforms[table.name])
-        problems += _run_workers(cfg, run, db, table, statement, stop, on_event)
-        if not stop.is_set():
-            # Chunks a just-killed session still had locked were skipped; wait for them.
-            problems += _worker_loop("drain", cfg, run, db, table, statement, stop, on_event, wait=True)
-        if stop.is_set():
-            break
+    with ChunkBatcher(on_event, run.run_id, run.mode) as batch:
+        for table in cfg.tables:
+            statement = bind(run.transforms[table.name])
+            problems += _run_workers(cfg, run, db, table, statement, stop, batch)
+            if not stop.is_set():
+                # Chunks a just-killed session still had locked were skipped; wait for them.
+                problems += _worker_loop("drain", cfg, run, db, table, statement, stop, batch, wait=True)
+            if stop.is_set():
+                break
 
     counts = ledger.count_by_status(dst, run.run_id)
     if problems:
@@ -180,6 +182,47 @@ def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_
     _vacuum_landing(dst, cfg)
     _emit(on_event, type="run", run_id=run.run_id, status=status, chunks=counts)
     return RunSummary(run.run_id, status, counts, problems)
+
+
+class ChunkBatcher:
+    """Coalesces chunk status changes (running, done, failed, error) into one
+    `chunks` event per interval, so a 10,000-chunk run emits a bounded number of
+    events instead of one or two per chunk. The latest status of a chunk wins."""
+
+    def __init__(self, sink: EventSink | None, run_id: str, mode: str, interval_s: float = 0.25):
+        self.sink, self.run_id, self.mode, self.interval_s = sink, run_id, mode, interval_s
+        self._pending: dict[tuple[str, int], dict] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> Self:
+        if self.sink:
+            self._thread = threading.Thread(target=self._loop, daemon=True, name="amigo-chunk-events")
+            self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join()
+        self.flush()
+
+    def update(self, table: str, seq: int, status: str, **extra) -> None:
+        if self.sink:
+            with self._lock:
+                self._pending[(table, seq)] = {"table": table, "seq": seq, "status": status, **extra}
+
+    def flush(self) -> None:
+        with self._lock:
+            updates, self._pending = list(self._pending.values()), {}
+        if updates and self.sink:
+            self.sink({"type": "chunks", "run_id": self.run_id, "mode": self.mode,
+                       "updates": sorted(updates, key=lambda u: (u["table"], u["seq"]))})
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval_s):
+            self.flush()
 
 
 class FailFast:
@@ -208,10 +251,10 @@ class FailFast:
         return self.aborted or self.first_failed is not None
 
 
-def _run_workers(cfg, run, db, table, statement, stop, on_event) -> list[ChunkResult]:
+def _run_workers(cfg, run, db, table, statement, stop, batch: ChunkBatcher) -> list[ChunkResult]:
     with ThreadPoolExecutor(max_workers=run.workers, thread_name_prefix="amigo") as pool:
         futures = [
-            pool.submit(_worker_loop, f"w{i + 1}", cfg, run, db, table, statement, stop, on_event)
+            pool.submit(_worker_loop, f"w{i + 1}", cfg, run, db, table, statement, stop, batch)
             for i in range(run.workers)
         ]
         problems: list[ChunkResult] = []
@@ -224,15 +267,17 @@ def _run_workers(cfg, run, db, table, statement, stop, on_event) -> list[ChunkRe
         return problems
 
 
-def _worker_loop(worker, cfg, run, db, table, statement, stop, on_event, wait=False) -> list[ChunkResult]:
+def _worker_loop(worker, cfg, run, db, table, statement, stop, batch: ChunkBatcher, wait=False) -> list[ChunkResult]:
     """Claim and process chunks of one table until none are left or the run stops."""
     problems = []
     with connect_writer(db, autocommit=True) as dst, connect_source() as src:
         while not stop.aborted:
-            result = _process_chunk(dst, src, cfg, run, table, statement, worker, wait, below_seq=stop.first_failed)
+            result = _process_chunk(dst, src, cfg, run, table, statement, worker, wait, below_seq=stop.first_failed,
+                                    on_claim=lambda c: batch.update(c.table, c.seq, "running", worker=worker))
             if result is None:
                 break
-            _emit(on_event, type="chunk", run_id=run.run_id, **result.__dict__)
+            batch.update(result.table, result.seq, result.status, worker=worker,
+                         **({"failed_checks": result.failed_checks} if result.failed_checks else {}))
             if result.status != "done":
                 problems.append(result)
                 stop.failed(result.seq)  # fail fast: only chunks before this one are still claimed
@@ -245,32 +290,38 @@ class _ChunkRejected(Exception):
 
 
 def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, statement: str, worker: str,
-                   wait: bool, below_seq: int | None = None) -> ChunkResult | None:
-    try:
-        with dst.transaction():
-            if wait:
-                dst.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
-            chunk = ledger.claim(dst, run.run_id, table.name, wait=wait, below_seq=below_seq)
-            if chunk is None:
-                return None
-            landing = f"amigo_landing.{table.source_table.split('.')[1]}"
-            copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi)
-            try:
-                dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
-            except psycopg.Error as exc:
-                raise _ChunkRejected(chunk, error=_one_line(exc)) from exc
-            rng = KeyRange(lo=chunk.lo, hi=chunk.hi)
-            outcome = check_chunk(src, dst, cfg, table, run.target_schema, run.run_id, rng)
-            if not outcome.passed:
-                raise _ChunkRejected(chunk, failure=_explain(src, dst, cfg, table, run, outcome))
-            _clear_landing(dst, landing, table.key, chunk)
-            ledger.mark_done(dst, run.run_id, chunk, worker, _digests(outcome))
-    except _ChunkRejected as rejected:  # the chunk's transaction has rolled back
-        with dst.transaction():
-            ledger.mark_failed(dst, run.run_id, rejected.chunk, worker, error=rejected.error, failure=rejected.failure)
-        c = rejected.chunk
-        return ChunkResult(c.table, c.seq, c.lo, c.hi, "error" if rejected.error else "failed", worker,
-                           sorted(rejected.failure or {}), rejected.error)
+                   wait: bool, below_seq: int | None = None, on_claim=None) -> ChunkResult | None:
+    """One chunk. The outer transaction holds the claim (a row lock) until the
+    outcome is recorded; the chunk's own work runs in a savepoint, so a failure
+    rolls back its data without ever releasing the claim. (Releasing it between
+    the rollback and recording the failure would let another worker claim and
+    run the same chunk again.)"""
+    with dst.transaction():
+        if wait:
+            dst.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
+        chunk = ledger.claim(dst, run.run_id, table.name, wait=wait, below_seq=below_seq)
+        if chunk is None:
+            return None
+        if on_claim:
+            on_claim(chunk)
+        try:
+            with dst.transaction():  # savepoint: the chunk's data
+                landing = f"amigo_landing.{table.source_table.split('.')[1]}"
+                copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi)
+                try:
+                    dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
+                except psycopg.Error as exc:
+                    raise _ChunkRejected(chunk, error=_one_line(exc)) from exc
+                rng = KeyRange(lo=chunk.lo, hi=chunk.hi)
+                outcome = check_chunk(src, dst, cfg, table, run.target_schema, run.run_id, rng)
+                if not outcome.passed:
+                    raise _ChunkRejected(chunk, failure=_explain(src, dst, cfg, table, run, outcome))
+                _clear_landing(dst, landing, table.key, chunk)
+                ledger.mark_done(dst, run.run_id, chunk, worker, _digests(outcome))
+        except _ChunkRejected as rejected:  # rolled back to the savepoint; the claim is still held
+            ledger.mark_failed(dst, run.run_id, chunk, worker, error=rejected.error, failure=rejected.failure)
+            return ChunkResult(chunk.table, chunk.seq, chunk.lo, chunk.hi, "error" if rejected.error else "failed",
+                               worker, sorted(rejected.failure or {}), rejected.error)
     return ChunkResult(chunk.table, chunk.seq, chunk.lo, chunk.hi, "done", worker)
 
 

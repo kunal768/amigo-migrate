@@ -386,3 +386,13 @@ def test_reader_cannot_rename_schemas():
         conn.execute("SET default_transaction_read_only = off")
         conn.commit()
         conn.execute("ALTER SCHEMA app RENAME TO app_hijacked")
+
+
+def test_a_failed_chunk_is_never_processed_twice():
+    """Regression: the claim must be held until the failure is recorded, or another
+    worker can run the same chunk in between (fail-fast still claims earlier chunks)."""
+    for _ in range(5):
+        summary = run_bug("bug7_chunk_boundary_off_by_one.orders.sql")
+        seen = [(p.table, p.seq) for p in summary.problems]
+        assert len(seen) == len(set(seen)), f"a chunk was processed twice: {seen}"
+        assert len(seen) == summary.chunks.get("failed", 0) + summary.chunks.get("error", 0)

@@ -214,9 +214,9 @@ class Orchestrator:
         run = self.store.get_run(ctx.run_id)
 
         def on_engine_event(event: dict) -> None:
-            if event.get("type") == "chunk":
-                self._event(ctx.run_id, state, run["attempt"], "chunk", {
-                    k: event[k] for k in ("table", "seq", "lo", "hi", "status", "worker", "failed_checks")})
+            if event.get("type") == "chunks":  # batched by the engine, ~4 per second at most
+                self._event(ctx.run_id, state, run["attempt"], "chunks", {
+                    "engine_run_id": event["run_id"], "db": db, "mode": mode, "updates": event["updates"]})
             else:
                 self._event(ctx.run_id, state, run["attempt"], "engine_run", event)
 
@@ -319,6 +319,7 @@ class Orchestrator:
             "latency_s": round(sum(c["latency_s"] for c in calls), 3),
             "cost_usd": round(sum(c["cost_usd"] for c in calls), 6),
             "tables": sorted(r.transforms or {}),
+            "transforms": r.transforms,  # the model's SQL for this attempt (no data), for the UI's tabs and diff
         }
 
     # ------------------------------------------------------------------ context

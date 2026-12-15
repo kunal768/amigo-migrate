@@ -10,3 +10,8 @@ node_modules/
 dist/
 .DS_Store
 amigo.sqlite*
+frontend/e2e/.seed.json
+frontend/e2e/screenshots/
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e/.auth/

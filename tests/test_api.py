@@ -557,3 +557,41 @@ def test_startup_warning_when_exposed_without_secure_cookies(monkeypatch, caplog
         assert main(["serve", "--host", host]) == 0
     logged = any("AMIGO_COOKIE_SECURE" in r.getMessage() for r in caplog.records)
     assert logged is warns and ("WARNING:" in capsys.readouterr().err) is warns
+
+
+# ============================================================ M5 backend additions
+
+
+def test_catalog_lists_configs_endpoints_and_tasks_for_every_role(env, monkeypatch):
+    monkeypatch.setenv("AMIGO_SECRET_FOR_TEST", "sk-must-not-leak")
+    for user in USERS:
+        r = env.client.get("/api/catalog", headers=env.as_(user))
+        assert r.status_code == 200
+    body = r.json()
+    demo = next(c for c in body["configs"] if c["name"] == "demo")
+    assert demo["sensitive"] is True and demo["invariants"]
+    customers = next(t for t in demo["tables"] if t["name"] == "customers")
+    assert {c["name"] for c in customers["columns"] if c["sensitive"]} == {"email", "phone"}
+    assert next(c for c in customers["columns"] if c["name"] == "id")["key"] is True
+    assert all(t["estimated_chunks"] and t["estimated_chunks"] > 0 for t in demo["tables"])
+    untagged = next(c for c in body["configs"] if c["name"] == "demo_untagged")
+    assert untagged["sensitive"] is False
+    assert body["endpoints"] == [{"name": "local-ollama", "locality": "internal", "model": "qwen2.5-coder:7b",
+                                  "supports_tools": False}]
+    assert body["tasks"] == ["demo"] and "models" not in {c["name"] for c in body["configs"]}
+    assert "sk-must-not-leak" not in r.text and "api_key" not in r.text
+
+
+def test_run_view_has_tagged_columns_and_events_carry_each_attempts_sql(env, target):
+    env.script += [fenced("bug1_null_email_dropped.customers.sql"), fenced()]
+    run = wait_for(env, start(env, dry_run=True)["id"], {"SAMPLE_PASSED", "FAILED"})
+    assert run["sensitive_columns"] == {"customers": ["email", "phone"]}
+    events = [json.loads(e["data"]) for e in read_sse(env.client, f"/api/runs/{run['id']}/events", env.as_("vera"))
+              if e.get("event") == "attempt_finished"]
+    sql = [e["payload"]["transforms"] for e in events]
+    assert len(sql) == 2 and "email IS NOT NULL" in sql[0]["customers"] and "email IS NOT NULL" not in sql[1]["customers"]
+    chunk_events = [e for e in read_sse(env.client, f"/api/runs/{run['id']}/events", env.as_("vera"))
+                    if e.get("event") in ("chunk", "chunks")]
+    assert chunk_events and all(e["event"] == "chunks" for e in chunk_events)  # batched only
+    payload = json.loads(chunk_events[0]["data"])["payload"]
+    assert {"engine_run_id", "db", "mode", "updates"} <= set(payload)

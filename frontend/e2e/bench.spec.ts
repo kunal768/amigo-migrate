@@ -1,0 +1,80 @@
+import { expect, test } from "@playwright/test"
+import { login } from "./helpers"
+
+// A synthetic 10,000-chunk run (API responses intercepted in the browser), then
+// 10,000 chunk updates streamed at 1,000 per second as ~250 ms batches, the way
+// the engine sends them. Measures first paint and frame times.
+test("chunk grid: 10,000 chunks, live updates stay smooth", async ({ page }) => {
+  await login(page, "vera")
+  const N = 10_000
+  const runId = "mig-synthetic10k"
+  const chunks = Array.from({ length: N }, (_, i) => ({
+    table_name: "orders", seq: i, lo: i * 100, hi: (i + 1) * 100, status: "pending", source_rows: 100, loaded_rows: null,
+    rejected_rows: null, source_hash: null, target_hash: null, worker: null, finished_at: null, error: null, failure: null,
+  }))
+  const run = {
+    id: runId, state: "LOADING", attempt: 1, max_attempts: 3, endpoint: "stub", locality: "internal", policy: "masked",
+    use_tools: 0, dry_run: 0, model: "stub", config_name: "synthetic 10k", config_hash: "f".repeat(64), started_by: "oscar",
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(), tokens: 0, cost_usd: 0, wall_seconds: 0,
+    failure_reason: null, failure_detail: null, load_run_id: "run-syn", sample_run_ids: [], sensitive_columns: {},
+    interrupted: false, budgets: null,
+  }
+  await page.route(`**/api/runs/${runId}`, (r) => r.fulfill({ json: run }))
+  await page.route(`**/api/runs/${runId}/chunks`, (r) =>
+    r.fulfill({ json: [{ engine_run_id: "run-syn", db: "target", mode: "full", chunks }] }))
+  await page.route(`**/api/runs/${runId}/report`, (r) => r.fulfill({ json: { report: null } }))
+  await page.route(`**/api/runs/${runId}/events**`, (r) =>
+    r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: ": synthetic\n\n" }))
+  await page.addInitScript(() => { (window as any).__AMIGO_TEST__ = true })
+
+  const t0 = Date.now()
+  await page.goto(`/runs/${runId}`)
+  await expect(page.getByTestId("chunk-grid-orders")).toBeVisible()
+  const paint = await page.evaluate(() => {
+    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming
+    const mark = performance.getEntriesByName("amigo-grid-painted-orders")[0]
+    return { sinceNavStart: mark ? mark.startTime : null, domContentLoaded: nav.domContentLoadedEventEnd }
+  })
+  // First paint of the grid after the chunk data arrived: measured in the page.
+  const firstPaint = await page.evaluate(async () => {
+    const before = performance.now()
+    ;(window as any).__amigoGrid([{ table: "orders", seq: 0, status: "pending" }])
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    return performance.now() - before
+  })
+
+  // Stream 10,000 updates at 1,000/s: 40 batches of 250, one every 250 ms; record every frame.
+  const frames: number[] = await page.evaluate(async (n) => {
+    const times: number[] = []
+    let last = performance.now()
+    let running = true
+    const tick = (t: number) => { times.push(t - last); last = t; if (running) requestAnimationFrame(tick) }
+    requestAnimationFrame(tick)
+    const push = (window as any).__amigoGrid
+    for (let b = 0; b < n / 250; b++) {
+      const batch = []
+      for (let i = b * 250; i < (b + 1) * 250; i++) {
+        batch.push({ table: "orders", seq: i, status: i % 997 === 0 ? "failed" : "running" })
+        if (i >= 250) batch.push({ table: "orders", seq: i - 250, status: (i - 250) % 997 === 0 ? "failed" : "done" })
+      }
+      push(batch)
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    running = false
+    return times.slice(2)
+  }, N)
+  frames.sort((a, b) => a - b)
+  const p95 = frames[Math.floor(frames.length * 0.95)]
+  const summary = await page.getByTestId("chunk-summary").innerText()
+  console.log(JSON.stringify({ chunks: N, gridPaintedAtMs: paint.sinceNavStart, firstPaintAfterDataMs: Math.round(paint.sinceNavStart! - paint.domContentLoaded),
+    updateFrameMs: firstPaint.toFixed(1), frames: frames.length, p50: frames[Math.floor(frames.length / 2)].toFixed(1), p95: p95.toFixed(1),
+    max: frames[frames.length - 1].toFixed(1), wallMs: Date.now() - t0, summary }))
+  expect(paint.sinceNavStart! - paint.domContentLoaded).toBeLessThan(300)
+  expect(p95).toBeLessThan(33)
+  // Expected end state: the last 250 still running, every 997th chunk failed, the rest done.
+  const failed = Array.from({ length: N }, (_, i) => i).filter((i) => i % 997 === 0).length
+  const running = 250 - Array.from({ length: 250 }, (_, k) => N - 250 + k).filter((i) => i % 997 === 0).length
+  const done = N - failed - running
+  await expect(page.getByTestId("chunk-summary")).toHaveText(
+    `${done.toLocaleString("en-US")} done, ${failed} failed, ${running} running of 10,000`)
+})

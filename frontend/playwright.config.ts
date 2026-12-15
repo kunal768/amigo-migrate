@@ -1,0 +1,22 @@
+import { defineConfig, devices } from "@playwright/test"
+
+// The server seeds real runs (real engine, fake model) into a scratch state DB,
+// then serves the API and the built UI on one origin. Build the UI first.
+export default defineConfig({
+  testDir: "e2e",
+  timeout: 60_000,
+  workers: 1,
+  reporter: [["list"]],
+  use: { baseURL: "http://127.0.0.1:8766", trace: "retain-on-failure" },
+  projects: [
+    { name: "setup", testMatch: /auth\.setup\.ts/ },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], testIgnore: /auth\.setup\.ts/ },
+  ],
+  webServer: {
+    command: "cd .. && uv run python scripts/e2e_server.py --port 8766",
+    url: "http://127.0.0.1:8766/api/me",
+    timeout: 240_000,
+    reuseExistingServer: false,
+    stdout: "pipe",
+  },
+})
