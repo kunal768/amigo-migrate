@@ -1,0 +1,56 @@
+# Security model
+
+To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+
+- **Read access is enforced by Postgres.** Every read connection uses the
+  `amigo_reader` role, which has SELECT-only grants. Only the engine and the
+  cutover module hold the target's write connection, and tests fail if any
+  other module uses it.
+- **The checker never uses a model,** and always reads the real source, never
+  the landing tables the agent's SQL reads from.
+- **The agent can't see the answer key.** It never reads `configs/` or the
+  checker's column mapping, and does no file I/O. It gets the two schemas, the
+  task description and masked feedback. Tests fail if a mapping expression
+  appears in any prompt.
+- **Data exposure is set per run:** `schema_only`, `masked` (default) or
+  `raw`. Columns an admin tags as sensitive (email and phone in the demo
+  config) are never sent to a model as values under any policy; the model
+  gets a description such as `[31 chars: letters, digits, punctuation]`.
+  Under `masked`, other text and timestamps are replaced with
+  shape-preserving fakes, and numbers are sent as they are. Tables with
+  tagged columns can only use endpoints marked `internal`.
+- **API responses never contain raw values of tagged columns,** for any role.
+- **Data from the database is marked untrusted** in prompts, and the model is
+  told not to follow instructions inside it.
+- **Roles and separation of duties.** Amigo has four roles: `viewer` (read
+  runs, reports and the audit log), `operator` (start runs and dry runs,
+  resume), `approver` (approve the cutover, reject, roll back) and `admin`
+  (users, tokens, endpoints, column tags, settings). Roles don't include each
+  other: an admin can't approve and an approver can't start runs unless they
+  also hold those roles. By default the person who started a run can't
+  approve it. **A one-person install gives its user all four roles and
+  turns separation of duties off**, either with the commands below or with
+  the switch on the Admin page. Both changes are recorded in the audit log.
+
+      uv run amigo admin create-user --username you --role viewer --role operator --role approver --role admin
+      uv run amigo admin settings --separation-of-duties off
+
+- **Every user action is in the audit log** with the user and role,
+  including refused actions.
+- **Sign-in.** Passwords are hashed with scrypt and must be at least 12
+  characters. Repeated failures lock the account for 15 minutes; lockouts and
+  rate limits survive restarts. API tokens are stored hashed.
+- **One origin.** The API is served under `/api` from the same origin as the
+  UI, with no CORS. Cookie-authenticated requests that change anything need
+  the `X-Amigo-Request: 1` header. The server warns at startup if it listens
+  on a public address without secure cookies.
+- **Runs use a snapshot.** A run keeps the checker config, endpoint and task
+  it started with, including when it resumes.
+
+Screenshots use synthetic demo data.
+
+![A run's approval panel telling an approver that someone else must approve](images/approval-separation-of-duties.png)
+*The approver who started this run is asked to find another approver.*
+
+![Admin screen for column tags](images/admin-column-tags.png)
+*An admin tags the columns that must never reach a model.*

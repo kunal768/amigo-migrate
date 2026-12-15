@@ -1,0 +1,89 @@
+# Contributing
+
+## Setup
+
+You need Docker, [uv](https://docs.astral.sh/uv/) and Node 22 or later.
+
+    cp .env.example .env              # local development passwords only
+    docker compose up -d --wait       # source, staging and target Postgres 17
+    uv sync                           # Python dependencies
+    cd frontend && npm ci && cd ..    # UI dependencies
+
+`make demo` does all of this and starts a demo run; `make demo-reset` removes
+the databases, their volumes and the demo state. `make help` lists every
+target.
+
+The source is seeded with about 1.1 million synthetic rows. For faster test
+runs, build it smaller: run `make demo-reset`, then
+`AMIGO_SEED_SCALE=0.1 docker compose up -d --wait`. The seed records its
+scale on the source database, and tests read their expected values from the
+source, so the suite passes at any scale. CI uses 0.1.
+
+## Tests
+
+    make test       # Python: checker, engine, agent, orchestrator, API (about 10 minutes at full size)
+    make test-ui    # Vitest
+    make e2e        # Playwright: run pages, screenshots with axe checks, the grid benchmark, the UI gate
+    uv run ruff check .
+
+The Playwright tests start their own server (`scripts/e2e_server.py`), which
+seeds runs through the real orchestrator, engine and checker with a scripted
+model. Build the UI first (`make ui`); `make e2e` does this for you.
+
+The grid benchmark (`frontend/e2e/bench.spec.ts`) requires first paint of a
+10,000-chunk grid under 300 ms (median of three loads) and a p95 frame time
+under 33 ms. CI records first paint in the job summary without failing on it
+(`AMIGO_BENCH_FIRST_PAINT=report`), because shared runners vary too much;
+the frame-time limit applies everywhere.
+
+## Gates
+
+    make gates      # scripts/gate_m0.sh and scripts/gate_m4.sh
+
+`gate_m0.sh` deletes and rebuilds all three databases (`docker compose down
+-v`), then checks the database roles (the read role has SELECT only) and the
+seed: sizes, id gaps and the hard cases. It prints the data fingerprints at
+the end; a rebuild must produce the same ones. It expects the full-size seed,
+so run it without `AMIGO_SEED_SCALE`.
+
+`gate_m4.sh` starts its own API server and stub model, then uses curl to
+check permissions, separation of duties, the cutover and rollback, the audit
+log and the config hash recorded on each run. It resets the development
+target before and after.
+
+Both must pass before a change is merged.
+
+## Screenshots and recordings
+
+`make e2e` writes a full screenshot set to `frontend/e2e/screenshots/`: every
+page and run state in dark and light themes, at 1440 x 900 and 390 px wide,
+with an axe report (`axe.json`). The images in `docs/images/` are a curated
+copy; update them by copying from that folder when a page changes.
+
+`make record` re-records the two README videos into `docs/media/` (needs
+ffmpeg). Each must stay under 30 seconds and the GIFs under 5 MB.
+
+Screenshots and recordings use synthetic demo data only. Don't commit
+images of real data.
+
+## Rules for changes
+
+- **Checker and engine tests are never weakened, skipped or deleted to make a
+  change pass.** If a test looks wrong, say why in the pull request and
+  change it in a separate commit that explains the reason. Expected values in
+  tests come from the source database or the seed parameters, never from the
+  target, `app_next` or the engine's ledger.
+- Fix the code, not the test, when a gate fails.
+- The checker must not import from the agent, and the agent must not import
+  from the checker. Tests enforce this, and the other boundaries listed in
+  `CLAUDE.md`.
+- Keep each check small and readable.
+- No secrets in the repository. Keys are read from environment variables
+  named in `configs/models.toml`.
+
+## Background
+
+[PLAN.md](PLAN.md) is the full specification, written milestone by milestone,
+and [CLAUDE.md](CLAUDE.md) holds the rules the coding agent that built Amigo
+worked under. Together with the git history they explain why the code is the
+way it is.

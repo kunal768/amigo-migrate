@@ -2,14 +2,34 @@
 
 [![CI](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml)
 
-Amigo runs Postgres-to-Postgres data migrations whose SQL transforms are
-written by a language model, and checks every row against the source with
-plain code before anything goes live. The new data is loaded into a shadow
-schema in chunks, verified chunk by chunk, and swapped in atomically only
-after a person approves it.
+Verified data migrations, written by AI and approved by people.
+
+Amigo lets a language model write the transformation for a data
+migration, then checks its work with plain code. The new data loads
+into a shadow copy in chunks, every chunk is compared with the source,
+and nothing goes live until the checks pass and a person approves.
+If anything is wrong, the live data is never touched.
+
+**Status:** v0.1. Postgres to Postgres today. Verify mode, MongoDB
+sources and Python transforms are next ([roadmap](#roadmap)).
+
+- Works with any OpenAI-compatible model, including local models
+  through Ollama. Data stays in your network unless you choose an
+  external endpoint.
+- Verification never uses a model: row counts, row hashes and
+  invariants, computed in SQL.
+- Chunked, resumable loads with an atomic cutover and one-step
+  rollback.
+- Roles, separation of duties, masking of sensitive columns and a
+  full audit log.
+- A web UI for watching runs live, reviewing failures and approving.
+
+Try it in under a minute with `make demo`. No model or API key needed.
+
+Screenshots and recordings use synthetic demo data.
 
 ![A run waiting for approval: the pipeline stepper, the chunk grid and the approval bar](docs/images/run-awaiting-approval.png)
-*Demo data. A finished run waiting for approval.*
+*A finished run waiting for approval.*
 
 ## Quickstart
 
@@ -53,9 +73,10 @@ A run moves through fixed states:
 3. **Load.** The engine copies each chunk out of the source with `COPY`
    into a landing table in the target, runs the transform into the shadow
    schema `app_next`, and the checker verifies that chunk before the
-   chunk is marked done, all in one target transaction. A chunk ledger in `amigo_meta` records each chunk, so a run
-   that is killed resumes from the first unfinished chunk. Chunks run in
-   parallel; the first failed chunk stops the load.
+   chunk is marked done, all in one target transaction. A chunk ledger
+   in `amigo_meta` records each chunk, so a run that is killed resumes
+   from the first unfinished chunk. Chunks run in parallel; the first
+   failed chunk stops the load.
 4. **Final check.** Secondary indexes and foreign keys are added, and the
    checker runs the whole-table checks and invariants against the source.
 5. **Approval and cutover.** An approver reviews the report and approves.
@@ -91,123 +112,33 @@ zone shift, rounded amounts, orphans loaded, orphans silently dropped, a
 chunk boundary off by one). The tests require the checker to catch each one
 and to pass the correct transform.
 
+| A run that used up its attempts | The run page at phone width |
+| --- | --- |
+| ![A failed run: two attempts, both failed the sample check](docs/images/run-failed-checks.png) | ![The run page on a phone](docs/images/mobile-run.png) |
+
 ## Connecting models
 
-Amigo talks to models through one adapter for the OpenAI-compatible chat
-completions API. Endpoints are defined in `configs/models.toml`:
-
-```toml
-[endpoints.local-ollama]
-base_url = "http://localhost:11434/v1"
-model = "qwen2.5-coder:7b"
-api_key_env = ""          # the name of an environment variable, never the key
-locality = "internal"     # "internal" or "external"
-context_window = 16384
-supports_tools = false
-```
-
-- **Ollama** (the default). Install Ollama, run
-  `ollama pull qwen2.5-coder:7b`, and start it with
-  `OLLAMA_CONTEXT_LENGTH=16384`.
-- **vLLM, LM Studio, llama.cpp server** or any other server that speaks the
-  OpenAI-compatible API: set `base_url` and `model`.
-- **Hosted models on Bedrock, Vertex AI or Azure OpenAI**: put a gateway such
-  as LiteLLM in front of them and point an endpoint at the gateway. Mark it
-  `external` unless you operate it inside your own boundary.
-
-API keys are read from the named environment variable at call time and are
-never written to a file.
-
-**Tool calls or fenced SQL.** With `supports_tools = true` the model uses two
-tools, `read_schema` and `submit_transform`. Some models, including
-`qwen2.5-coder:7b` through Ollama, write tool calls as plain text instead of
-emitting them. For those, set `supports_tools = false`: the model then
-answers with one fenced SQL block per table, headed `-- table: <name>`.
-A run whose failures were all tool calls written as text stops with the
-reason `tool_calls_as_text`, which says to switch modes.
-
-Each run has a budget for tokens, cost and wall time, set under `[budgets]`.
+Amigo uses one adapter for the OpenAI-compatible API, so it works with
+Ollama (the default), vLLM, LM Studio, or a gateway such as LiteLLM in front
+of hosted models. Models that don't emit tool calls reliably can answer in
+fenced SQL instead. Details: [docs/models.md](docs/models.md).
 
 ## Security model
 
-- **Read access is enforced by Postgres.** Every read connection uses the
-  `amigo_reader` role, which has SELECT-only grants. Only the engine and the
-  cutover module hold the target's write connection, and tests fail if any
-  other module uses it.
-- **The checker never uses a model,** and always reads the real source, never
-  the landing tables the agent's SQL reads from.
-- **The agent can't see the answer key.** It never reads `configs/` or the
-  checker's column mapping, and does no file I/O. It gets the two schemas, the
-  task description and masked feedback. Tests fail if a mapping expression
-  appears in any prompt.
-- **Data exposure is set per run:** `schema_only`, `masked` (default) or
-  `raw`. Columns an admin tags as sensitive (email and phone in the demo
-  config) are never sent to a model as values under any policy; the model
-  gets a description such as `[31 chars: letters, digits, punctuation]`.
-  Under `masked`, other text and timestamps are replaced with
-  shape-preserving fakes, and numbers are sent as they are. Tables with
-  tagged columns can only use endpoints marked `internal`.
-- **API responses never contain raw values of tagged columns,** for any role.
-- **Data from the database is marked untrusted** in prompts, and the model is
-  told not to follow instructions inside it.
-- **Roles and separation of duties.** Amigo has four roles: `viewer` (read
-  runs, reports and the audit log), `operator` (start runs and dry runs,
-  resume), `approver` (approve the cutover, reject, roll back) and `admin`
-  (users, tokens, endpoints, column tags, settings). Roles don't include each
-  other: an admin can't approve and an approver can't start runs unless they
-  also hold those roles. By default the person who started a run can't
-  approve it. **A one-person install gives its user all four roles and
-  turns separation of duties off**, either with the commands below or with
-  the switch on the Admin page. Both changes are recorded in the audit log.
-
-      uv run amigo admin create-user --username you --role viewer --role operator --role approver --role admin
-      uv run amigo admin settings --separation-of-duties off
-
-- **Every user action is in the audit log** with the user and role,
-  including refused actions.
-- **Sign-in.** Passwords are hashed with scrypt and must be at least 12
-  characters. Repeated failures lock the account for 15 minutes; lockouts and
-  rate limits survive restarts. API tokens are stored hashed.
-- **One origin.** The API is served under `/api` from the same origin as the
-  UI, with no CORS. Cookie-authenticated requests that change anything need
-  the `X-Amigo-Request: 1` header. The server warns at startup if it listens
-  on a public address without secure cookies.
-- **Runs use a snapshot.** A run keeps the checker config, endpoint and task
-  it started with, including when it resumes.
-
-![A run's approval panel telling an approver that someone else must approve](docs/images/approval-separation-of-duties.png)
-*Demo data. The approver who started this run is asked to find another approver.*
-
-![Admin screen for column tags](docs/images/admin-column-tags.png)
-*Demo data. An admin tags the columns that must never reach a model.*
+Read access is enforced by Postgres roles, the checker never uses a model,
+and the agent never sees the checker's mapping. Sensitive columns never reach
+a model or an API response as values, and every action is audited with the
+user and role. Details: [docs/security.md](docs/security.md).
 
 ## Design decisions
 
-- **COPY, not a foreign data wrapper.** Each chunk is streamed out of the
-  source with `COPY` and into a landing table in the target. This needs no
-  extension on either database, works across networks where the target
-  can't reach the source, and gives a clear unit of work to record, retry
-  and verify.
-- **The checker never uses a model.** It is plain SQL and small Python
-  functions, so a check can be read and explained, and a model that writes a
-  wrong transform can't also write a check that accepts it.
-- **The mapping is hidden from the agent.** The checker's column mapping says
-  how each target column derives from the source. If the agent could read
-  it, it could copy the expected answer instead of working it out, and a
-  passing check would prove less.
-- **The task description must state every rule the checker enforces.**
-  Because the agent can't see the mapping, a rule the checker enforces but
-  the task doesn't mention would be an unfair test. `tasks/demo.md` lists
-  each one, and tests check that transforms which follow the task, in any
-  of the ways it allows, pass.
-- **Shadow schema and rename.** Loading into `app_next` and renaming schemas
-  makes the cutover a single transaction and keeps the old data as
-  `app_prev` for rollback until someone discards it.
+Why chunks move with `COPY`, why the checker is plain code, why the mapping
+is hidden from the agent and why the task must state every rule:
+[docs/design.md](docs/design.md).
 
-![A failed run: two attempts, both failed the sample check](docs/images/run-failed-checks.png)
-*Demo data. A run that used up its attempts, with the failing checks and the transform under review.*
+## Roadmap
 
-## Current limits and roadmap
+### Current limits
 
 - **The first/last name split isn't checked.** The checker verifies that
   `first_name` and `last_name`, joined with a space, equal the source
@@ -222,7 +153,22 @@ Each run has a budget for tokens, cost and wall time, set under `[budgets]`.
   (CDC), which is on the roadmap.
 - **Postgres to Postgres only,** with one source table per target table.
 
-Planned:
+### Next
+
+- **v0.2: verify mode.** Run the checker against a migration that another
+  tool loaded: point Amigo at a source and a target, give it the mapping,
+  and get the same per-chunk report without the agent or the engine.
+- **v0.2: product foundation.** `amigo init`, a general project config in
+  place of the demo files, reference docs, a pip package and a Docker image.
+- **v0.3: MongoDB to Postgres.** A connector interface, and a MongoDB source
+  whose documents can fan out into several target tables.
+- **v0.4: Python transforms.** Transforms written in Python, run in a Docker
+  sandbox, for changes that are awkward in SQL.
+- **v0.5: model evaluation.** A suite that runs models against the planted
+  bugs and tasks, and reports how often each one produces a transform that
+  passes.
+
+### Later
 
 - Live migrations: after the chunked load, replay changes from the source's
   write-ahead log until the target catches up, then cut over.
@@ -237,9 +183,6 @@ Planned:
 - Single sign-on with OIDC, and an audited permission to reveal tagged values.
 - Rebuilding the planning conversation from the event log after a crash.
 - A Go version of the checker using the same config and report format.
-
-![The run page on a phone](docs/images/mobile-run.png)
-*Demo data. The run page at phone width.*
 
 ## Development
 
@@ -260,6 +203,11 @@ Playwright screenshots are written to `frontend/e2e/screenshots/`. The ones in
 
 `PLAN.md` is the full specification. `CLAUDE.md` holds the rules the coding
 agent that built Amigo worked under.
+
+Setup, the gates and the rules for changing checks are in
+[CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
+[CHANGELOG.md](CHANGELOG.md). To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## License
 

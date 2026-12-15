@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-15
+
+First release. Amigo runs Postgres-to-Postgres data migrations whose SQL
+transforms are written by a language model, checks every chunk against the
+source with plain code, and swaps the new data in only after a person
+approves.
+
+### Added
+
+- **Chunk engine.** Each table is split into chunks on its source key. A chunk
+  is streamed out of the source with `COPY` into a landing table, transformed
+  into the shadow schema `app_next`, and checked, in one target transaction. A
+  ledger in `amigo_meta` records every chunk, so a run that is killed resumes
+  from the first unfinished chunk. Chunks run in parallel and the first failed
+  chunk stops the load. Foreign keys and secondary indexes are added after the
+  load.
+- **Shadow-schema cutover and rollback.** Cutover renames `app` to `app_prev`
+  and `app_next` to `app` in one transaction, and needs an approver. Rollback
+  swaps them back. `app_prev` is kept until someone discards it.
+- **Independent checker.** Plain SQL and small Python functions, with no model
+  involved. It always reads the real source, never the landing tables. Per
+  chunk it compares row counts and a hash of every row normalized through a
+  column mapping; it also checks that orphaned rows are quarantined rather
+  than loaded or dropped, and evaluates invariants on the whole tables. The
+  agent never sees the mapping. Seven planted bugs in `tests/planted_bugs/`
+  are each caught by the tests.
+- **Model layer.** One adapter for the OpenAI-compatible chat completions API,
+  so it works with Ollama (the default, `qwen2.5-coder:7b`), vLLM, LM Studio,
+  or a gateway such as LiteLLM in front of hosted models. Endpoints are
+  configured in `configs/models.toml`; API keys are read from named
+  environment variables and never written to a file. Models that don't emit
+  tool calls reliably can use fenced-SQL mode (`supports_tools = false`). Each
+  run has token, cost and time budgets, and up to three attempts.
+- **Data exposure.** Each run has a policy: `schema_only`, `masked` (default)
+  or `raw`. Columns tagged as sensitive are never sent to a model as values
+  under any policy, and tables with tagged columns can only use endpoints
+  marked `internal`. Under `masked`, other text and timestamps are replaced
+  with shape-preserving fakes and numbers are sent as they are. API responses
+  never contain raw values of tagged columns.
+- **Roles and separation of duties.** Four roles (viewer, operator, approver,
+  admin) that don't include each other. By default the person who started a
+  run can't approve it; a one-person install can turn this off with
+  `amigo admin settings --separation-of-duties off` or on the Admin page.
+  Every action, including refused ones, is in the audit log with the user and
+  role. Passwords are hashed with scrypt, with lockout after repeated
+  failures.
+- **Web UI.** Run list, run page with a pipeline stepper, a live chunk grid
+  (keyboard navigable, tested at 10,000+ chunks), attempts and model calls,
+  the checker report, an approval panel, and admin screens for users, tokens,
+  endpoints, column tags and settings. Light and dark themes, works at phone
+  width, no axe violations on the tested pages.
+- **`make demo`.** Starts three Postgres 17 databases, seeds about 1.1 million
+  synthetic rows, and launches a run with a stub model that makes a planted
+  mistake on its first attempt, so you can watch the checker catch it and the
+  retry pass. No model or API key needed.
+
+### Known limits
+
+- Postgres to Postgres only, one source table per target table.
+- The source must not change during a run.
+- The checker verifies that first and last names join back to the full name,
+  but not where the split happens.
+
+[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kunal768/amigo-migrate/releases/tag/v0.1.0
