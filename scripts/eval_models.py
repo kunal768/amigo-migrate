@@ -25,6 +25,7 @@ Usage:
 """
 
 import argparse
+import fcntl
 import datetime as dt
 import json
 import sys
@@ -160,7 +161,10 @@ def instrument() -> None:
 
     def serialized_load(*args, **kwargs):
         waited = time.monotonic()
-        with _engine_lock:
+        RESULTS.mkdir(parents=True, exist_ok=True)
+        # A thread lock for this process, a file lock for other eval processes on the same staging database.
+        with _engine_lock, (RESULTS / ".staging.lock").open("w") as lockfile:
+            fcntl.flock(lockfile, fcntl.LOCK_EX)
             _local.engine_wait += time.monotonic() - waited
             return load(*args, **kwargs)
 
