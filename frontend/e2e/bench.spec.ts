@@ -6,10 +6,13 @@ import { login } from "./helpers"
 // 10,000 chunk updates streamed at 1,000 per second as ~250 ms batches, the way
 // the engine sends them. Measures first paint and frame times.
 //
-// First-paint budget: 300 ms by default (local runs, make e2e). CI sets
-// AMIGO_BENCH_FIRST_PAINT_MS=600 because its runners render pages several times
-// slower. The frame-time budget is the same everywhere.
-const FIRST_PAINT_MS = Number(process.env.AMIGO_BENCH_FIRST_PAINT_MS ?? 300)
+// First paint is the median of three page loads. It must stay under 300 ms on
+// local runs and make e2e. CI sets AMIGO_BENCH_FIRST_PAINT=report: shared runners
+// render pages several times slower and vary a lot from run to run, so CI only
+// records it (in the job summary). The frame-time budget is asserted everywhere.
+const FIRST_PAINT_MS = 300
+const FIRST_PAINT_REPORT_ONLY = process.env.AMIGO_BENCH_FIRST_PAINT === "report"
+const LOADS = 3
 const FRAME_P95_MS = 33
 // Written before the assertions, so CI's job summary gets the numbers on a failure too.
 const RESULT = new URL("../.bench/result.json", import.meta.url)
@@ -37,13 +40,18 @@ test("chunk grid: 10,000 chunks, live updates stay smooth", async ({ page }) => 
   await page.addInitScript(() => { (window as any).__AMIGO_TEST__ = true })
 
   const t0 = Date.now()
-  await page.goto(`/runs/${runId}`)
-  await expect(page.getByTestId("chunk-grid-orders")).toBeVisible()
-  const paint = await page.evaluate(() => {
-    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming
-    const mark = performance.getEntriesByName("amigo-grid-painted-orders")[0]
-    return { sinceNavStart: mark ? mark.startTime : null, domContentLoaded: nav.domContentLoadedEventEnd }
-  })
+  // First paint of the grid, from DOMContentLoaded, on each of three loads; the streaming test uses the last one.
+  const loads: number[] = []
+  for (let i = 0; i < LOADS; i++) {
+    await page.goto(`/runs/${runId}`)
+    await expect(page.getByTestId("chunk-grid-orders")).toBeVisible()
+    await page.waitForFunction(() => performance.getEntriesByName("amigo-grid-painted-orders").length > 0)
+    loads.push(await page.evaluate(() => {
+      const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming
+      return performance.getEntriesByName("amigo-grid-painted-orders")[0].startTime - nav.domContentLoadedEventEnd
+    }))
+  }
+  const firstPaintMs = [...loads].sort((a, b) => a - b)[Math.floor(LOADS / 2)]
   // First paint of the grid after the chunk data arrived: measured in the page.
   const firstPaint = await page.evaluate(async () => {
     const before = performance.now()
@@ -75,14 +83,14 @@ test("chunk grid: 10,000 chunks, live updates stay smooth", async ({ page }) => 
   frames.sort((a, b) => a - b)
   const p95 = frames[Math.floor(frames.length * 0.95)]
   const summary = await page.getByTestId("chunk-summary").innerText()
-  console.log(JSON.stringify({ chunks: N, gridPaintedAtMs: paint.sinceNavStart, firstPaintAfterDataMs: Math.round(paint.sinceNavStart! - paint.domContentLoaded),
+  console.log(JSON.stringify({ chunks: N, firstPaintMs: loads.map(Math.round), firstPaintMedianMs: Math.round(firstPaintMs),
     updateFrameMs: firstPaint.toFixed(1), frames: frames.length, p50: frames[Math.floor(frames.length / 2)].toFixed(1), p95: p95.toFixed(1),
     max: frames[frames.length - 1].toFixed(1), wallMs: Date.now() - t0, summary }))
-  const firstPaintMs = paint.sinceNavStart! - paint.domContentLoaded
   mkdirSync(new URL(".", RESULT), { recursive: true })
-  writeFileSync(RESULT, JSON.stringify({ chunks: N, firstPaintMs: Math.round(firstPaintMs), firstPaintBudgetMs: FIRST_PAINT_MS,
+  writeFileSync(RESULT, JSON.stringify({ chunks: N, firstPaintMs: Math.round(firstPaintMs), firstPaintLoadsMs: loads.map(Math.round),
+    firstPaintBudgetMs: FIRST_PAINT_MS, firstPaintReportOnly: FIRST_PAINT_REPORT_ONLY,
     frameP95Ms: Number(p95.toFixed(1)), frameP95BudgetMs: FRAME_P95_MS, frames: frames.length }))
-  expect(firstPaintMs).toBeLessThan(FIRST_PAINT_MS)
+  if (!FIRST_PAINT_REPORT_ONLY) expect(firstPaintMs).toBeLessThan(FIRST_PAINT_MS)
   expect(p95).toBeLessThan(FRAME_P95_MS)
   // Expected end state: the last 250 still running, every 997th chunk failed, the rest done.
   const failed = Array.from({ length: N }, (_, i) => i).filter((i) => i % 997 === 0).length

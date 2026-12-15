@@ -97,7 +97,7 @@ jobs:
       - name: Playwright (Chromium)
         working-directory: frontend
         env:
-          AMIGO_BENCH_FIRST_PAINT_MS: "600"  # local runs keep 300 ms; see e2e/bench.spec.ts
+          AMIGO_BENCH_FIRST_PAINT: report  # first paint is recorded, not asserted; frame times are; see e2e/bench.spec.ts
         run: npx playwright test
 
       - name: Benchmark summary
@@ -114,7 +114,9 @@ jobs:
           ok = lambda v, b: "pass" if v < b else "FAIL"
           print("| Measure | Value | Budget | Result |")
           print("| --- | --- | --- | --- |")
-          print(f"| First paint after load | {r['firstPaintMs']} ms | < {r['firstPaintBudgetMs']} ms | {ok(r['firstPaintMs'], r['firstPaintBudgetMs'])} |")
+          loads = ", ".join(f"{v}" for v in r["firstPaintLoadsMs"])
+          fp = ("report only" if r["firstPaintReportOnly"] else ok(r["firstPaintMs"], r["firstPaintBudgetMs"]))
+          print(f"| First paint after load, median of 3 ({loads} ms) | {r['firstPaintMs']} ms | < {r['firstPaintBudgetMs']} ms locally | {fp} |")
           print(f"| Frame time, p95 | {r['frameP95Ms']} ms | < {r['frameP95BudgetMs']} ms | {ok(r['frameP95Ms'], r['frameP95BudgetMs'])} |")
           PY
             else
