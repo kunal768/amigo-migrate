@@ -1,11 +1,11 @@
-"""M3 harness gate: one real `amigo run` against a model endpoint.
+"""Model check (the M3 harness gate in PLAN.md): one real `amigo run` against a model endpoint.
 
 PASS when the run either
   - reaches AWAITING_APPROVAL with every final check passing, or
   - fails cleanly: FAILED with a reason, a complete event trail, within budget,
 and in both cases the live `app` schema in the target is untouched.
 
-Usage: uv run python scripts/gate_m3.py [--endpoint local-ollama] [--tools | --no-tools]
+Usage: uv run python scripts/check_model.py [--endpoint local-ollama] [--tools | --no-tools]
 Resets the *development* target first (drops app_next / app_prev / ledger).
 """
 
@@ -46,7 +46,7 @@ def main() -> int:
     run_id = next((ln.split()[-1] for ln in proc.stderr.splitlines() if ln.startswith("started mig-")), None)
     if not run_id:
         print(proc.stdout, proc.stderr)
-        print("M3 HARNESS GATE: FAIL (run did not start)")
+        print("MODEL CHECK: FAIL (run did not start)")
         return 1
 
     store = Store(settings.state_db_path())
@@ -88,7 +88,7 @@ def main() -> int:
     for label, ok, detail in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {label:<42} {detail}")
     passed = all(ok for _, ok, _ in checks)
-    print(f"\nM3 HARNESS GATE: {'PASS' if passed else 'FAIL'}")
+    print(f"\nMODEL CHECK: {'PASS' if passed else 'FAIL'}")
     reset_target(load_config("configs/demo.toml"))  # don't leave a 1M-row app_next behind
     return 0 if passed else 1
 
