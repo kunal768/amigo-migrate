@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Gemini 4 Hydrogen, all `external`.
 - `scripts/eval_models.py`: a small, resumable model evaluation of dry runs.
 
+### Fixed
+
+- **The agent was shown the wrong target schema.** The prompt showed the live
+  schema `app` with the bare type `order_status`, but transforms write into
+  `app_next`, where neither `order_status` nor `app.order_status` resolves.
+  The target schema is now shown as `app_next`, with every type and
+  foreign-key target qualified (`app_next.order_status`,
+  `REFERENCES app_next.customers(id)`). A regression test type-checks a
+  transform written only from what the prompt shows.
+
 ## [0.1.0] - 2026-12-15
 
 First release. Amigo runs Postgres-to-Postgres data migrations whose SQL

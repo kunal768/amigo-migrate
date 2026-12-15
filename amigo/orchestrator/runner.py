@@ -364,7 +364,7 @@ class Orchestrator:
         )
         exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker())
         tables = [t.name for t in cfg.tables]
-        schemas = load_schemas()
+        schemas = load_schemas(cfg.target_schema)
         agent = Agent(
             self.client_factory(endpoint), endpoint, tables,
             read_schema=lambda side: feedback.untrusted(f"{side} schema", schemas[side]),
@@ -403,9 +403,13 @@ def _engine_status(db: str, engine_run_id: str | None) -> str | None:
     return row[0] if row else None
 
 
-def load_schemas() -> dict:
-    """Both sides' structure, read through amigo_reader. Stable across attempts and runs."""
+def load_schemas(target_schema: str = "app_next") -> dict:
+    """Both sides' structure, read through amigo_reader. Stable across attempts and runs.
+
+    The target is read from the live `app` schema but shown as the run's shadow schema
+    (`target_schema`), the one the transforms write into, with every name qualified."""
     import psycopg
 
     with psycopg.connect(settings.source_dsn()) as src, connect_reader("target") as tgt:
-        return {"source": read_schema(src, "legacy"), "target": read_schema(tgt, "app")}
+        return {"source": read_schema(src, "legacy"),
+                "target": read_schema(tgt, "app", present_as=target_schema)}

@@ -15,8 +15,12 @@ Daily limits: token and request use per endpoint over the last 24 hours is
 summed from the results files, and a run starts only if its worst case still
 fits under the provider's daily limit.
 
+Providers run in parallel (one thread each; their limits are separate), and
+endpoints of one provider run one after another. Model calls overlap, but the
+sample loads take turns: every dry run rebuilds app_next in staging.
+
 Usage:
-  uv run python scripts/eval_models.py [--endpoint NAME ...] [--runs 3] [--plan demo-v1]
+  uv run python scripts/eval_models.py [--endpoint NAME ...] [--runs 3] [--plan demo-v2]
   uv run python scripts/eval_models.py --status      # what's done and what's left
 """
 
@@ -24,6 +28,7 @@ import argparse
 import datetime as dt
 import json
 import sys
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -31,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from amigo import settings  # noqa: E402  (loads .env)
 from amigo.agent import loop  # noqa: E402
+from amigo.engine import runner as engine  # noqa: E402
 from amigo.models import load_endpoints  # noqa: E402
 from amigo.models.ratelimit import provider_of  # noqa: E402
 from amigo.orchestrator.runner import Orchestrator, RunOptions  # noqa: E402
@@ -47,7 +53,7 @@ DAILY_MARGIN = 0.95  # stop before the limit, not at it
 # Worst case for one run of 3 attempts, used to decide whether a run still fits today.
 WORST_CASE = {"tools": {"tokens": 60_000, "requests": 24}, "fenced": {"tokens": 25_000, "requests": 9}}
 UNAVAILABLE_PAUSE_S = 120  # after a run the provider couldn't serve
-PAUSE_BETWEEN_RUNS_S = 10
+UNAVAILABLE_LIMIT_S = 1800  # then defer the endpoint: 30 minutes of 503s in all
 
 
 def now_iso() -> str:
@@ -66,10 +72,13 @@ def read_records() -> list[dict]:
     return out
 
 
+_append_lock = threading.Lock()
+
+
 def append(record: dict) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     path = RESULTS / f"{dt.date.today().isoformat()}.jsonl"
-    with path.open("a") as f:
+    with _append_lock, path.open("a") as f:
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         f.flush()
 
@@ -100,34 +109,42 @@ def fits_today(records: list[dict], endpoint, mode: str) -> tuple[bool, str]:
 # ---------------------------------------------------------------- one run
 
 
-class FeedbackTap:
-    """Records the text each attempt started from (the feedback the model got), for the analysis."""
+_local = threading.local()
+_engine_lock = threading.Lock()
 
-    def __init__(self):
-        self.texts: dict[int, str] = {}
-        self._orig = loop.Agent.attempt
-        tap = self
 
-        def attempt(agent, number, user_text):
-            tap.texts[number] = user_text
-            return tap._orig(agent, number, user_text)
-        loop.Agent.attempt = attempt
+def instrument() -> None:
+    """Script-level hooks, installed once: record the text each attempt started from (the feedback
+    the model got) per thread, and let one sample load at a time use staging."""
+    attempt, load = loop.Agent.attempt, engine.load
 
-    def close(self):
-        loop.Agent.attempt = self._orig
+    def tapped_attempt(agent, number, user_text):
+        _local.texts[number] = user_text
+        return attempt(agent, number, user_text)
+
+    def serialized_load(*args, **kwargs):
+        waited = time.monotonic()
+        with _engine_lock:
+            _local.engine_wait += time.monotonic() - waited
+            return load(*args, **kwargs)
+
+    loop.Agent.attempt, engine.load = tapped_attempt, serialized_load
 
 
 def run_one(orch: Orchestrator, store: Store, endpoint, mode: str, index: int, plan: str) -> dict:
-    tap = FeedbackTap()
+    _local.texts, _local.engine_wait = {}, 0.0
     started = time.monotonic()
-    try:
-        run_id = orch.start(RunOptions(config_path=CONFIG, endpoint=endpoint.name, use_tools=(mode == "tools"),
-                                       dry_run=True, started_by="eval"))
-        print(f"  {run_id} started", flush=True)
-        run = orch.run(run_id)
-    finally:
-        tap.close()
-    return summarize(store, run, endpoint, mode, index, plan, tap.texts, time.monotonic() - started)
+    run_id = orch.start(RunOptions(config_path=CONFIG, endpoint=endpoint.name, use_tools=(mode == "tools"),
+                                   dry_run=True, started_by="eval"))
+    log(f"  {endpoint.name} {mode} {index}: {run_id} started")
+    run = orch.run(run_id)
+    rec = summarize(store, run, endpoint, mode, index, plan, _local.texts, time.monotonic() - started)
+    rec["staging_wait_s"] = round(_local.engine_wait, 1)  # waiting for the other provider's sample load
+    return rec
+
+
+def log(msg: str) -> None:
+    print(f"{dt.datetime.now().strftime('%H:%M:%S')} {msg}", flush=True)
 
 
 def summarize(store: Store, run: dict, endpoint, mode, index, plan, feedback_texts, wall) -> dict:
@@ -187,20 +204,62 @@ def plan_keys(models, names: list[str], runs: int) -> list[tuple]:
     return keys
 
 
+def run_endpoints(endpoints: list, keys: list[tuple], plan: str) -> dict[str, str]:
+    """One provider's endpoints, one after another. Returns {endpoint: why it stopped early}."""
+    store = Store(settings.state_db_path())
+    orch = Orchestrator(store)
+    stopped: dict[str, str] = {}
+    unavailable_s: Counter = Counter()
+
+    def done() -> set[str]:
+        return {r["key"] for r in read_records() if r.get("plan") == plan and counted(r)}
+
+    def stop(ep, reason: str, detail: str) -> None:
+        stopped[ep.name] = f"{reason}: {detail}"
+        append({"type": "endpoint_stopped", "plan": plan, "endpoint": ep.name, "at": now_iso(),
+                "reason": reason, "detail": detail})
+        log(f"STOP {ep.name}: {reason}: {detail}")
+
+    for ep, mode, i in keys:
+        key = f"{ep.name}|{mode}|{i}"
+        if ep not in endpoints or key in done() or ep.name in stopped:
+            continue
+        ok, why = fits_today(read_records(), ep, mode)
+        if not ok:  # a smaller run (fenced) may still fit
+            append({"type": "run_deferred", "plan": plan, "key": key, "endpoint": ep.name, "at": now_iso(),
+                    "reason": "daily_limit", "detail": why})
+            log(f"DEFER {key}: daily limit ({why})")
+            continue
+        while True:
+            started = time.monotonic()
+            rec = run_one(orch, store, ep, mode, i, plan)
+            append(rec)
+            log(f"  -> {key}: {rec['outcome']} after {rec['attempts']} attempt(s), {rec['tokens']['total']} tokens, "
+                f"{rec['wall_seconds']}s, {rec['retries']['count']} retries")
+            if rec["outcome"] != "provider_unavailable":
+                break
+            unavailable_s[ep.name] += time.monotonic() - started + UNAVAILABLE_PAUSE_S
+            if unavailable_s[ep.name] >= UNAVAILABLE_LIMIT_S:
+                stop(ep, "provider_unavailable", f"HTTP 503 for {unavailable_s[ep.name] / 60:.0f} minutes of retries; "
+                     f"last: {rec['failure_detail']}")
+                break
+            time.sleep(UNAVAILABLE_PAUSE_S)
+        if rec["outcome"] == "quota_exhausted":
+            stop(ep, "quota_exhausted", rec["failure_detail"] or "daily quota used up")
+    return stopped
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--endpoint", action="append", help="default: the four evaluated endpoints")
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--plan", default="demo-v1", help="runs of the same plan are skipped once recorded")
+    ap.add_argument("--plan", default="demo-v2", help="runs of the same plan are skipped once recorded")
     ap.add_argument("--status", action="store_true")
     args = ap.parse_args()
 
     models = load_endpoints("configs/models.toml")
     names = args.endpoint or DEFAULT_ENDPOINTS
     keys = plan_keys(models, names, args.runs)
-    store = Store(settings.state_db_path())
-    orch = Orchestrator(store)
-    stopped: dict[str, str] = {}
 
     def done() -> set[str]:
         return {r["key"] for r in read_records() if r.get("plan") == args.plan and counted(r)}
@@ -213,42 +272,25 @@ def main() -> int:
             print(name, "last 24h:", usage_last_24h(read_records(), name))
         return 0
 
-    for ep, mode, i in keys:
-        key = f"{ep.name}|{mode}|{i}"
-        if key in done() or ep.name in stopped:
-            continue
-        ok, why = fits_today(read_records(), ep, mode)
-        if not ok:
-            stopped[ep.name] = f"daily limit: {why}"
-            append({"type": "endpoint_stopped", "plan": args.plan, "endpoint": ep.name, "at": now_iso(),
-                    "reason": "daily_limit", "detail": why})
-            print(f"STOP {ep.name}: daily limit ({why})", flush=True)
-            continue
-        for tries in (1, 2):
-            print(f"== {key} (try {tries})", flush=True)
-            rec = run_one(orch, store, ep, mode, i, args.plan)
-            append(rec)
-            print(f"  -> {rec['outcome']} after {rec['attempts']} attempt(s), {rec['tokens']['total']} tokens, "
-                  f"{rec['wall_seconds']}s, {rec['retries']['count']} retries", flush=True)
-            if rec["outcome"] != "provider_unavailable":
-                break
-            time.sleep(UNAVAILABLE_PAUSE_S)
-        if rec["outcome"] == "quota_exhausted":
-            stopped[ep.name] = "daily quota used up (reported by the provider)"
-        elif rec["outcome"] == "provider_unavailable":
-            stopped[ep.name] = "provider unavailable (persistent 503) on two tries"
-        if ep.name in stopped:
-            append({"type": "endpoint_stopped", "plan": args.plan, "endpoint": ep.name, "at": now_iso(),
-                    "reason": rec["outcome"], "detail": rec["failure_detail"]})
-            print(f"STOP {ep.name}: {stopped[ep.name]}", flush=True)
-        time.sleep(PAUSE_BETWEEN_RUNS_S)
+    instrument()
+    by_provider: dict[str, list] = {}
+    for name in names:
+        ep = models.endpoints[name]
+        by_provider.setdefault(provider_of(ep), []).append(ep)
+    stopped: dict[str, str] = {}
+    threads = [threading.Thread(target=lambda eps=eps: stopped.update(run_endpoints(eps, keys, args.plan)),
+                                name=provider) for provider, eps in by_provider.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
 
     left = [k for k in (f"{e.name}|{m}|{i}" for e, m, i in keys) if k not in done()]
-    print(f"\n{len(keys) - len(left)}/{len(keys)} runs recorded for plan {args.plan}.")
+    log(f"{len(keys) - len(left)}/{len(keys)} runs recorded for plan {args.plan}.")
     for name, why in stopped.items():
-        print(f"stopped {name}: {why}")
+        log(f"stopped {name}: {why}")
     if left:
-        print("left:", ", ".join(left))
+        log("left: " + ", ".join(left))
     return 0
 
 
