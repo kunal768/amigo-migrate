@@ -386,6 +386,14 @@ def test_no_raw_tagged_value_appears_in_any_api_response(env, target):
     assert re.search(r"\[\d+ chars: ", chunks), "tagged values should appear as descriptions"
 
 
+def test_people_see_config_names_in_errors_but_not_values_that_look_like_names(cfg):
+    from amigo.api import visibility
+    assert visibility.sql_error(cfg, 'column "email" of relation "customers" does not exist LINE 2: x') == \
+        'column "email" of relation "customers" does not exist'
+    for value in ("jose", "john.smith"):
+        assert f'"{value}"' not in visibility.sql_error(cfg, f'invalid input syntax for type bigint: "{value}"')
+
+
 # ============================================================ config snapshots
 
 

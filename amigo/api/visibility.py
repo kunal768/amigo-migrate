@@ -53,5 +53,17 @@ def chunk(cfg: Config, row: dict) -> dict:
 
 
 def sql_error(cfg: Config, message: str) -> str:
-    """People get the 'raw' tier: real values except anything that could be tagged."""
-    return Exposure("raw", cfg, Masker()).first_line_error(message)
+    """People get the 'raw' tier: real values except anything that could be tagged. Quoted text
+    is shown only if it is a name from the run's config; anything else could be a value."""
+    return Exposure("raw", cfg, Masker(), identifiers=config_names(cfg)).first_line_error(message)
+
+
+def config_names(cfg: Config) -> frozenset[str]:
+    """Schema, table and column names the config itself uses (never its SQL expressions)."""
+    names = {cfg.target_schema, "amigo_landing", *cfg.quarantine_table.split("."), cfg.quarantine_table}
+    for t in cfg.tables:
+        schema, _, table = t.source_table.rpartition(".")
+        names |= {t.name, f"{cfg.target_schema}.{t.name}", t.source_table, schema, table, f"amigo_landing.{table}"}
+        names |= {c.name for c in t.columns} | {f"{cfg.target_schema}.{t.name}.{c.name}" for c in t.columns}
+        names.add(t.key)
+    return frozenset(names)

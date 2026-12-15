@@ -60,6 +60,12 @@ def _read(conn: psycopg.Connection, schema: str) -> dict:
     return {"schema": schema, "tables": tables, "enums": enums}
 
 
+def constraint_names(conn: psycopg.Connection, schema: str) -> frozenset[str]:
+    """The names of the schema's constraints (they appear in errors such as 'violates check constraint')."""
+    return frozenset(r[0] for r in conn.execute(
+        "SELECT conname FROM pg_constraint WHERE connamespace = to_regnamespace(%s)", (schema,)))
+
+
 def _rename(out: dict, schema: str, new: str) -> dict:
     """`app.order_status` -> `app_next.order_status`, `REFERENCES app.customers` -> `app_next.customers`."""
     pattern = re.compile(rf'(?<![\w."]){re.escape(schema)}\.')

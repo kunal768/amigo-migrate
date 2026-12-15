@@ -188,8 +188,9 @@ class Exposure:
     policy: Policy
     cfg: Config
     masker: Masker
-    # Dotted names (schema.table, schema.table.column) from the run's catalog: in an error message these
-    # are shown as they are. Any other quoted dotted text ("john.smith", "J.R.") is a value and is masked.
+    # Names from the run's catalog (schemas, tables, columns, types, constraints, bare and qualified).
+    # Quoted text in an error is shown as is only if it is one of these or a token of the model's own
+    # SQL; anything else ("jose", "john.smith", "J.R.") is a value and is masked.
     identifiers: frozenset[str] = frozenset()
 
     def column_info(self, table: str | None, column: str) -> tuple[str, bool]:
@@ -217,7 +218,8 @@ class Exposure:
         quote whole rows, e.g. "Failing row contains (...)"), CONTEXT, and Postgres's own LINE
         snippet. The message and HINT get the same treatment as other values under the policy."""
         parts = _error_parts(message)
-        lines = [self._error_text(parts["message"])]
+        names = self.identifiers | sql_tokens(sql or "")
+        lines = [self._error_text(parts["message"], names)]
         if (n := parts.get("line")) is not None:
             own = sql.splitlines() if sql else []
             if 1 <= n <= len(own):
@@ -225,25 +227,21 @@ class Exposure:
             else:
                 lines.append(f"At line {n} of your transform.")
         if parts.get("hint"):
-            lines.append(f"Hint: {self._error_text(parts['hint'])}")
+            lines.append(f"Hint: {self._error_text(parts['hint'], names)}")
         return "\n".join(lines)
 
     def first_line_error(self, message: str) -> str:
         """The error's first line only (what people see in the API and UI)."""
-        return self._error_text(_error_parts(message)["message"])
+        return self._error_text(_error_parts(message)["message"], self.identifiers)
 
-    def _error_text(self, text: str) -> str:
+    def _error_text(self, text: str, names: frozenset[str]) -> str:
         if self.policy == "raw" and not self.any_tagged():
             return text
         if self.policy == "schema_only":
             return re.sub(r'"[^"]*"', '"[value]"', text)
         # A literal can't be traced to its column, so describe it instead of masking it.
-        return re.sub(r'"([^"]*)"', lambda m: m.group(0) if self._is_name(m.group(1)) else describe(m.group(1)),
-                      text)
-
-    def _is_name(self, text: str) -> bool:
-        """A bare identifier, or a dotted name that exactly matches the run's catalog."""
-        return text in self.identifiers if "." in text else _is_identifier(text)
+        # Only an exact match is a name: no pattern, so a value that merely looks like one stays masked.
+        return re.sub(r'"([^"]*)"', lambda m: m.group(0) if m.group(1) in names else describe(m.group(1)), text)
 
 
 _ERROR_MARKER = re.compile(r"\s+(LINE (\d+):|DETAIL:|HINT:|CONTEXT:|QUERY:|WHERE:)")
@@ -262,25 +260,56 @@ def _error_parts(message: str) -> dict:
     return out
 
 
-def catalog_names(schemas: dict[str, dict], landing_schema: str = "amigo_landing") -> frozenset[str]:
-    """Every schema, table, schema.table and schema.table.column of the run's catalog: the source,
-    the target as the run sees it (app_next), and the landing tables (the source's tables and columns)."""
-    names: set[str] = set()
+def catalog_names(schemas: dict[str, dict], landing_schema: str = "amigo_landing",
+                  constraints: frozenset[str] = frozenset()) -> frozenset[str]:
+    """Every schema, table, column and type name of the run's catalog, bare and qualified
+    (schema.table, schema.table.column): the source, the target as the run sees it (app_next), and
+    the landing tables (the source's tables and columns). Plus the target's constraint names."""
+    names: set[str] = set(constraints)
 
-    def add(schema: str, tables: dict) -> None:
+    def add(schema: str, tables: dict, enums: dict) -> None:
         names.add(schema)
         for table, spec in tables.items():
             names.update({table, f"{schema}.{table}"})
-            names.update(f"{schema}.{table}.{c['name']}" for c in spec["columns"])
+            for c in spec["columns"]:
+                names.update({c["name"], f"{schema}.{table}.{c['name']}", c["type"]})
+        for enum in enums:
+            names.update({enum, enum.rsplit(".", 1)[-1]})
 
     for side in ("source", "target"):
-        add(schemas[side]["schema"], schemas[side]["tables"])
-    add(landing_schema, schemas["source"]["tables"])
+        add(schemas[side]["schema"], schemas[side]["tables"], schemas[side].get("enums", {}))
+    add(landing_schema, schemas["source"]["tables"], {})
+    for side in ("source", "target"):  # format_type qualifies names: "app_next.order_status" -> also "order_status"
+        names.update(c["type"].rsplit(".", 1)[-1] for t in schemas[side]["tables"].values() for c in t["columns"])
     return frozenset(names)
 
 
-def _is_identifier(text: str) -> bool:
-    return bool(re.fullmatch(r"[a-z_][a-z0-9_]*", text))
+_SQL_SKIP = re.compile(r"""
+      --[^\n]*                      # line comment
+    | /\*.*?\*/                     # block comment
+    | (?<![\w$])[Ee]'(?:[^'\\]|\\.|'')*'  # escape string
+    | '(?:[^']|'')*'                # string literal
+    | \$([A-Za-z_]*)\$.*?\$\1\$       # dollar-quoted string
+""", re.VERBOSE | re.DOTALL)
+_SQL_NAME = re.compile(r'(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)(?:\s*\.\s*(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*))*')
+
+
+def sql_tokens(sql: str) -> frozenset[str]:
+    """The names the model itself wrote: words and quoted identifiers outside strings and comments,
+    and dotted chains of them (src.id, app_next.orders), as Postgres sees them (unquoted ones
+    folded to lower case). String literals are not tokens, so a value in a literal stays masked."""
+    if not sql:
+        return frozenset()
+    names: set[str] = set()
+    for m in _SQL_NAME.finditer(_SQL_SKIP.sub(" ", sql)):
+        parts = [_fold(p) for p in re.findall(r'"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*', m.group(0))]
+        names.update(parts)
+        names.update(".".join(parts[i:j]) for i in range(len(parts)) for j in range(i + 2, len(parts) + 1))
+    return frozenset(names)
+
+
+def _fold(part: str) -> str:
+    return part[1:-1].replace('""', '"') if part.startswith('"') else part.lower()
 
 
 # ============================================================ rendering

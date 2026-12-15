@@ -22,7 +22,7 @@ from amigo.engine.transform import TransformError
 from amigo.models import Endpoint, ModelClient, load_endpoints
 from amigo.models.openai_compat import OpenAICompatibleClient
 from amigo.orchestrator import feedback
-from amigo.orchestrator.schema import read_schema
+from amigo.orchestrator.schema import constraint_names, read_schema
 from amigo.orchestrator.states import STOPS, InvalidTransition, check_transition
 from amigo.orchestrator.store import Store
 
@@ -366,7 +366,7 @@ class Orchestrator:
         tables = [t.name for t in cfg.tables]
         schemas = load_schemas(cfg.target_schema)
         exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker(),
-                                     identifiers=feedback.catalog_names(schemas))
+                                     identifiers=feedback.catalog_names(schemas, constraints=load_constraint_names()))
         agent = Agent(
             self.client_factory(endpoint), endpoint, tables,
             read_schema=lambda side: feedback.untrusted(f"{side} schema", schemas[side]),
@@ -403,6 +403,12 @@ def _engine_status(db: str, engine_run_id: str | None) -> str | None:
     with connect_reader(db) as conn:
         row = conn.execute("SELECT status FROM amigo_meta.runs WHERE run_id = %s", (engine_run_id,)).fetchone()
     return row[0] if row else None
+
+
+def load_constraint_names() -> frozenset[str]:
+    """The target's constraint names (the same on the live schema and the run's shadow schema)."""
+    with connect_reader("target") as tgt:
+        return constraint_names(tgt, "app")
 
 
 def load_schemas(target_schema: str = "app_next") -> dict:

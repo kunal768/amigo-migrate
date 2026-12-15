@@ -332,3 +332,43 @@ def test_the_catalog_has_exactly_the_runs_schemas(run_catalog):
     assert {n for n in run_catalog if "." not in n} >= {"legacy", "app_next", "amigo_landing", "customers", "orders"}
     assert {n.split(".")[0] for n in run_catalog if "." in n} == {"legacy", "app_next", "amigo_landing"}
     assert "app.customers" not in run_catalog and "amigo_meta.rejected_rows" not in run_catalog
+
+
+# ============================================================ undotted names in errors (catalog or the model's own SQL)
+
+MODEL_SQL = ("WITH src AS (SELECT s.id, normalize_phone(s.phone_raw) AS phone, s.full_name\n"
+             "  FROM amigo_landing.customers s WHERE s.full_name <> 'jose' -- not bob\n)\n"
+             "INSERT INTO app_next.customers SELECT * FROM src")
+
+
+def test_a_quoted_data_value_like_jose_is_masked(cfg, run_catalog):
+    ex = Exposure("masked", cfg, Masker(b"k" * 16), identifiers=run_catalog)
+    for value in ("jose", "bob", "cancelled_by_customer"):  # lowercase one-word values that look like names
+        text = ex.sql_error(f'invalid input value for enum app_next.order_status: "{value}"', MODEL_SQL)
+        assert f'"{value}"' not in text and text.endswith(": " + describe(value))
+
+
+def test_a_column_and_a_function_from_the_models_own_sql_are_shown(cfg):
+    ex = Exposure("masked", cfg, Masker(b"k" * 16))  # no catalog: these come from the model's SQL alone
+    assert ex.sql_error('column "phone_raw" does not exist', MODEL_SQL) == 'column "phone_raw" does not exist'
+    assert ex.sql_error('function "normalize_phone" does not exist', MODEL_SQL) == \
+        'function "normalize_phone" does not exist'
+    assert ex.sql_error('missing FROM-clause entry for table "src"', MODEL_SQL).endswith('"src"')
+
+
+def test_a_literal_or_a_comment_in_the_models_sql_is_not_a_token(cfg):
+    ex = Exposure("masked", cfg, Masker(b"k" * 16))
+    for value in ("jose", "bob"):  # 'jose' is a string literal, bob is in a comment
+        assert f'"{value}"' not in ex.sql_error(f'invalid input syntax for type bigint: "{value}"', MODEL_SQL)
+
+
+def test_catalog_names_without_a_dot_are_shown(cfg, run_catalog):
+    ex = Exposure("masked", cfg, Masker(b"k" * 16), identifiers=run_catalog)
+    for name in ("customers", "amount_cents", "order_status", "app_next.order_status", "legacy"):
+        assert ex.sql_error(f'column "{name}" does not exist') == f'column "{name}" does not exist'
+
+
+def test_sql_tokens_fold_unquoted_names_and_keep_quoted_ones():
+    toks = feedback.sql_tokens('SELECT S.Id, "MixedCase".x, E\'it\\\'s\' FROM t WHERE name=\'jose\'')
+    assert {"s", "id", "s.id", "MixedCase", "MixedCase.x", "t", "name"} <= toks
+    assert "jose" not in toks and "S" not in toks and "it" not in toks and "nam" not in toks

@@ -1,7 +1,7 @@
 # Model evaluation report
 
-Updated 2026-12-15, 03:10 PST. Branch `eval-demo-v2` (local only: not pushed, not
-merged; local `main` matches `origin/main`). Raw results:
+Updated 2026-12-15, 09:10 PST. Branch `eval-demo-v2` (pushed for a pull request; not
+merged). Raw results:
 `eval/results/2026-12-15.jsonl` (git-ignored).
 
 All evaluation runs are dry runs (sample in staging, no target writes) of the
@@ -9,7 +9,7 @@ demo migration with `configs/demo_untagged.toml` (synthetic data) and the
 default `masked` exposure policy. Free tiers only: no endpoint asked for
 billing, and nothing was charged. No check, invariant or task text was
 changed. The masking was changed only as you approved: SQL error feedback,
-and catalog-matched dotted names.
+and catalog-or-own-SQL matching for quoted names.
 
 ## Summary
 
@@ -17,8 +17,8 @@ and catalog-matched dotted names.
   endpoint-rejected tool calls count as malformed calls, there is no provider
   error text anywhere, transforms with two statements are rejected, and SQL
   error feedback gives the line and HINT. The identifier fix you approved
-  during demo-v3 is in too. Full suite: **264 passed** (9 min 6 s), run after the last
-  change.
+  during demo-v3, and the undotted-name fix from your review, are in too. Full
+  suite: **270 passed** (8 min 59 s), run after the last change.
 - **Full run with gpt-oss-120b (tools): passed every step.** 1 attempt, 7,088
   tokens. It loaded 99,005 customers and 999,162 orders, passed 14 of 14
   final checks, cut over in 0.01 s and rolled back in 0.02 s to the original
@@ -35,8 +35,8 @@ and catalog-matched dotted names.
   - With the line of SQL in the feedback, gpt-oss-20b fixed a `RETURNING`
     error on the next attempt. The same kind of error failed two of its runs
     in demo-v2.
-- **Gemini** has not run yet. Its runs are scheduled for 00:05 PT tonight,
-  after the quota resets (details below).
+- **Gemini** has not run. Its scheduled demo-v3 process was cancelled after
+  your review because it had loaded the old masking; Gemini runs in demo-v4.
 - **New in demo-v3:** 1 feedback gap (dotted names masked, now fixed as you
   directed) and 1 bug in my own full-run script (fixed; the run itself was
   correct). No new harness bugs or spec gaps.
@@ -53,6 +53,7 @@ All on `eval-demo-v2`.
 | A transform with two statements reached Postgres | `check_submission` counts statements, ignoring `;` inside strings, comments, quoted identifiers and dollar quotes. More than one is rejected with "submit exactly one statement per table … as a data-modifying CTE". Not a malformed call: the model can fix it in the same attempt. | `tests/test_agent.py` (5, including every hand-written transform counting as one statement) |
 | SQL error feedback dropped the error's position | Feedback gives "At line N of your transform: <that line of the model's own SQL>", plus `Hint:` masked like any other value. DETAIL is still removed, and the API and UI still show only the first line. | `tests/test_feedback.py`: a DETAIL with a whole row never appears in a prompt; LINE and HINT do; HINT is masked under every policy. `tests/test_orchestrator.py`: through the real engine, an unknown column on line 22 is reported as line 22, and a NOT NULL violation's "Failing row contains (…)" never reaches the prompt. |
 | Dotted names in errors were masked like values (new in demo-v3, fixed as you directed) | A quoted value containing a dot is shown only if it exactly matches a schema, table, `schema.table` or `schema.table.column` from the run's catalog (`legacy`, `app_next`, `amigo_landing`). The pattern for undotted names is unchanged, and so is `schema_only`. | `tests/test_feedback.py`: `amigo_landing.customers` is shown as is; `john.smith`, `J.R.`, a made-up `amigo_landing.customers_customerid_placeholder` and `amigo_meta.secrets` stay masked; with no catalog, everything dotted is masked. `tests/test_orchestrator.py`: a run builds its exposure from its own catalog. |
+| Undotted values in errors were shown as names (`"jose"`; fixed after your review) | Quoted text in an error is shown only if it exactly matches a catalog name (schema, table, column, type, constraint; bare or qualified) or a name in the model's own SQL for that table, outside strings and comments. No pattern is used any more. The API matches against the names in the run's config. | `tests/test_feedback.py`: `"jose"`, `"bob"`, `"cancelled_by_customer"` from data are masked; `phone_raw` and `normalize_phone` from the model's SQL are shown; a string literal or comment in that SQL is not a name; tokens are folded like Postgres. `tests/test_orchestrator.py`: a run's catalog includes constraint names and masks `"jose"`. `tests/test_api.py`: people see config names, not `"jose"` or `"john.smith"`. |
 
 **Groq organization ID:** it is in no file in the repository and in no commit
 on any branch. It had been in the git-ignored `eval/results` file (6 times) and
@@ -66,8 +67,8 @@ repository is a placeholder in a test fixture (`org_000…x`).
 `main` is back at `origin/main` (`78a63f8`). Nothing was pushed, merged or
 tagged.
 
-**Test results:** full suite **264 passed** (9 min 6 s), after the identifier fix (the
-last code change). The earlier run with the first five fixes: 252 passed.
+**Test results:** full suite **270 passed** (8 min 59 s), after the undotted-name fix (the
+last code change). Before it: 264 after the dotted-name fix, 252 with the first five fixes.
 
 ## Results
 
@@ -81,7 +82,7 @@ last code change). The earlier run with the first five fixes: 252 passed.
 | gpt-oss-20b | Groq | fenced | 3/3 | 1.33 | 6,200 | one first attempt: `RETURNING o.id` (fixed on the next attempt) |
 | qwen3.8-27b | Groq | tools | 2/3 | 2.67 | 28,200 | `full_name` split drops the third word; `text * integer` on `amount` |
 | qwen3.8-27b | Groq | fenced | 1/3 | 2.33 | 10,800 | orders transform writes only the quarantine rows; invented syntax (`ATTIMEZONE`) and an int-to-enum cast |
-| gemini-4-hydrogen | Gemini | fenced, tools | scheduled | | | quota resets at 00:00 PT |
+| gemini-4-hydrogen | Gemini | fenced, tools | cancelled | | | moved to demo-v4 |
 
 "Avg attempts" is over all counted runs (3 = used every attempt).
 
@@ -143,16 +144,25 @@ clean record. Both are in the results file.
   matches a name from the run's catalog. That particular name was made up,
   so it is still masked; real names such as `amigo_landing.customers` are
   shown.
-- **Runs that used the old masking:** every demo-v1, demo-v2 and demo-v3 run,
-  both full runs, and the Gemini demo-v3 runs scheduled for tonight. That
-  process loaded the code before the fix, which keeps demo-v3 on one masking
-  version. Only runs started from now on use the new rule.
-- **Observation for you (not changed):** the undotted rule is unchanged, so a
-  lowercase one-word data value (for example `"jose"`) quoted in a Postgres
-  error is shown as if it were an identifier. Tagged columns still never
-  reach a prompt as values; this concerns literals that Postgres quotes in
-  error messages. A catalog match for undotted names too would close it, if
-  you want it.
+- **Undotted names (fixed after your review):** the old rule showed any
+  lowercase one-word text as is, so a data value such as `"jose"` quoted in a
+  Postgres error reached the prompt. Now quoted text is shown only if it
+  exactly matches a catalog name (schema, table, column, type, or constraint
+  name, bare or qualified) or a name in the model's own SQL for that table
+  (outside string literals and comments, folded to lower case as Postgres
+  does). Everything else is masked. Tests: `"jose"` from a data value is
+  masked; a column name and a function name from the model's SQL are shown; a
+  string literal or comment in the model's SQL is not a name.
+  - I added constraint names to the catalog, beyond the list in your
+    message. Postgres quotes them in "violates check constraint" errors, they
+    come from the schema rather than the data, and masking them would remove
+    the only pointer to which check failed. Remove them if you'd rather not.
+  - The API had no catalog, so it now matches against the names in the run's
+    config (schemas, tables, columns; never the mapping expressions).
+- **Runs that used the old masking (both rules):** every demo-v1, demo-v2 and
+  demo-v3 run and both full runs. The scheduled Gemini demo-v3 process was
+  cancelled before it started, as you asked. demo-v4 is the first set on the
+  final masking.
 
 ### Observation: the content-hash pattern line misdescribes missing rows (not a gap; not changed)
 
@@ -186,14 +196,9 @@ there. The run was repeated (`mig-1f503f0a74c0`) and passed every check.
 | qwen3.8-27b | 145K / 200K tokens, 50 / 100 requests | none (6/6) | |
 | gemini-4-hydrogen | 20 / 20 requests (503s count) | all 6 | 00:00 PT on 2026-12-16 |
 
-**Gemini is scheduled:** process 97735 (with `caffeinate -w`) waits until
-2026-12-16 08:05 UTC (00:05 PT). It then runs `--fenced-first`, with at most 2
-retries per call on 503s and a 60 s backoff base (30–60 s, then 60–120 s). It
-counts every request Gemini bills, 503s included, against 20 per Pacific day,
-and stops cleanly on a daily-quota error. A fenced run takes about 1–3
-requests, so the fenced runs and maybe one tools run fit in one day. The
-results append to the same results file. I'll add them to this report when
-the process exits.
+**Gemini:** the scheduled process (97735) was stopped before it started, as
+you asked after your review. Gemini runs in demo-v4 with the final code:
+fenced mode after midnight Pacific, tools mode the night after.
 
 ## Recommendation
 

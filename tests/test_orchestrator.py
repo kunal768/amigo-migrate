@@ -323,3 +323,5 @@ def test_a_run_masks_errors_with_its_own_catalog(tmp_path):
     assert ex.sql_error('relation "amigo_landing.customers" does not exist') == \
         'relation "amigo_landing.customers" does not exist'
     assert "john.smith" not in ex.sql_error('invalid input syntax for type bigint: "john.smith"')
+    assert '"jose"' not in ex.sql_error('invalid input syntax for type bigint: "jose"')
+    assert "orders_amount_cents_check" in ex.identifiers  # constraint names come from the target's catalog

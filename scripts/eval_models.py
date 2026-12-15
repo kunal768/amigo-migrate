@@ -241,7 +241,11 @@ def plan_keys(models, names: list[str], runs: int, fenced_first: bool = False) -
     return keys
 
 
-def run_endpoints(endpoints: list, keys: list[tuple], plan: str) -> dict[str, str]:
+QUOTA_RECHECK_S = 600  # --wait-for-quota: how often to look again
+QUOTA_MAX_WAIT_S = 26 * 3600
+
+
+def run_endpoints(endpoints: list, keys: list[tuple], plan: str, wait_for_quota: bool = False) -> dict[str, str]:
     """One provider's endpoints, one after another. Returns {endpoint: why it stopped early}."""
     store = Store(settings.state_db_path())
     orch = Orchestrator(store)
@@ -262,6 +266,13 @@ def run_endpoints(endpoints: list, keys: list[tuple], plan: str) -> dict[str, st
         if ep not in endpoints or key in done() or ep.name in stopped:
             continue
         ok, why = fits_today(read_records(), ep, mode)
+        waited = 0
+        while not ok and wait_for_quota and waited < QUOTA_MAX_WAIT_S:  # usage leaves the window over time
+            if waited == 0:
+                log(f"WAIT {key}: daily limit ({why}); checking every {QUOTA_RECHECK_S // 60} min")
+            time.sleep(QUOTA_RECHECK_S)
+            waited += QUOTA_RECHECK_S
+            ok, why = fits_today(read_records(), ep, mode)
         if not ok:  # a smaller run (fenced) may still fit
             append({"type": "run_deferred", "plan": plan, "key": key, "endpoint": ep.name, "at": now_iso(),
                     "reason": "daily_limit", "detail": why})
@@ -294,13 +305,16 @@ def main() -> int:
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--fenced-first", action="store_true", help="fenced-SQL runs before tools runs")
     ap.add_argument("--start-at", help="ISO time with zone: wait until then (e.g. a quota reset)")
+    ap.add_argument("--mode", choices=["tools", "fenced"], help="only this mode")
+    ap.add_argument("--wait-for-quota", action="store_true",
+                    help="when a run doesn't fit the daily limit, wait until it does instead of deferring it")
     ap.add_argument("--per-endpoint", action="store_true",
                     help="one thread per endpoint, not per provider (when each model has its own limits)")
     args = ap.parse_args()
 
     models = load_endpoints("configs/models.toml")
     names = args.endpoint or DEFAULT_ENDPOINTS
-    keys = plan_keys(models, names, args.runs, args.fenced_first)
+    keys = [k for k in plan_keys(models, names, args.runs, args.fenced_first) if args.mode in (None, k[1])]
     if args.start_at and not args.status:
         wait = (dt.datetime.fromisoformat(args.start_at) - dt.datetime.now(dt.timezone.utc)).total_seconds()
         if wait > 0:
@@ -326,7 +340,7 @@ def main() -> int:
         ep = models.endpoints[name]
         by_provider.setdefault(ep.name if args.per_endpoint else provider_of(ep), []).append(ep)
     stopped: dict[str, str] = {}
-    threads = [threading.Thread(target=lambda eps=eps: stopped.update(run_endpoints(eps, keys, args.plan)),
+    threads = [threading.Thread(target=lambda eps=eps: stopped.update(run_endpoints(eps, keys, args.plan, args.wait_for_quota)),
                                 name=provider) for provider, eps in by_provider.items()]
     for t in threads:
         t.start()
