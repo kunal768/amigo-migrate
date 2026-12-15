@@ -54,4 +54,4 @@ def chunk(cfg: Config, row: dict) -> dict:
 
 def sql_error(cfg: Config, message: str) -> str:
     """People get the 'raw' tier: real values except anything that could be tagged."""
-    return Exposure("raw", cfg, Masker()).sql_error(message)
+    return Exposure("raw", cfg, Masker()).first_line_error(message)

@@ -91,6 +91,8 @@ supports_tools = true
 supports_strict_schema = false
 supports_prompt_caching = false
 min_request_interval_s = 0  # free-tier limits aren't published: 429s (with a retry delay) set the pace
+max_unavailable_retries = 2   # free tier: 20 requests/day, and a 503 counts toward it
+unavailable_backoff_s = 60
 prices = { input = 0, cached_input = 0, output = 0 }  # free tier
 
 # Example external endpoint through a gateway (uncomment and adjust):

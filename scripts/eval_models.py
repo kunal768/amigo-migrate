@@ -48,10 +48,18 @@ DEFAULT_ENDPOINTS = ["groq-gpt-oss-120b", "groq-qwen3-8-27b", "groq-gpt-oss-20b"
 
 # Free-tier daily limits per model (provider docs and response headers, 2026-12-15).
 # None: not published; the endpoint is stopped when it reports a used-up daily quota.
-DAILY_LIMITS = {"api.groq.com": {"tokens": 200_000, "requests": 100}}
+# "day": "rolling" (the last 24 hours) or "pacific" (since midnight America/Los_Angeles).
+DAILY_LIMITS = {
+    "api.groq.com": {"tokens": 200_000, "requests": 100, "day": "rolling"},
+    "generativelanguage.googleapis.com": {"requests": 20, "day": "pacific"},  # 503s count too
+}
 DAILY_MARGIN = 0.95  # stop before the limit, not at it
 # Worst case for one run of 3 attempts, used to decide whether a run still fits today.
 WORST_CASE = {"tools": {"tokens": 60_000, "requests": 24}, "fenced": {"tokens": 25_000, "requests": 9}}
+# Under a small daily request quota the worst case never fits; use a typical run instead, and rely on
+# the provider's daily-quota error to stop the endpoint cleanly.
+TYPICAL_REQUESTS = {"tools": 4, "fenced": 2}
+SMALL_REQUEST_QUOTA = 50
 UNAVAILABLE_PAUSE_S = 120  # after a run the provider couldn't serve
 UNAVAILABLE_LIMIT_S = 1800  # then defer the endpoint: 30 minutes of 503s in all
 
@@ -87,22 +95,46 @@ def counted(r: dict) -> bool:
     return r.get("type") == "run" and r["outcome"] in ("passed", "failed")
 
 
-def usage_last_24h(records: list[dict], endpoint: str) -> dict:
-    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)
-    rows = [r for r in records if r.get("type") == "run" and r["endpoint"] == endpoint
+def window_start(day: str) -> dt.datetime:
+    now = dt.datetime.now(dt.timezone.utc)
+    if day == "pacific":
+        from zoneinfo import ZoneInfo
+        local = now.astimezone(ZoneInfo("America/Los_Angeles"))
+        return local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return now - dt.timedelta(hours=24)
+
+
+def requests_of(r: dict) -> int:
+    """Requests the provider saw: answered calls, retried ones, and calls that failed outright."""
+    if "requests" in r:
+        return r["requests"]
+    return r["model_calls"] + r["retries"]["count"]
+
+
+def usage_since(records: list[dict], endpoint: str, since: dt.datetime) -> dict:
+    rows = [r for r in records if r.get("type") in ("run", "full_run") and r["endpoint"] == endpoint
             and dt.datetime.fromisoformat(r["finished_at"]) >= since]
-    return {"tokens": sum(r["tokens"]["total"] for r in rows), "requests": sum(r["model_calls"] for r in rows)}
+    return {"tokens": sum(r["tokens"]["total"] for r in rows), "requests": sum(requests_of(r) for r in rows)}
+
+
+def usage_last_24h(records: list[dict], endpoint: str) -> dict:
+    return usage_since(records, endpoint, window_start("rolling"))
 
 
 def fits_today(records: list[dict], endpoint, mode: str) -> tuple[bool, str]:
     limits = DAILY_LIMITS.get(provider_of(endpoint))
     if not limits:
         return True, ""
-    used = usage_last_24h(records, endpoint.name)
+    used = usage_since(records, endpoint.name, window_start(limits["day"]))
     for k in ("tokens", "requests"):
+        if k not in limits:
+            continue
         cap = int(limits[k] * DAILY_MARGIN)
-        if used[k] + WORST_CASE[mode][k] > cap:
-            return False, f"{k}: {used[k]} used in 24h + worst case {WORST_CASE[mode][k]} > {cap}"
+        need = WORST_CASE[mode][k]
+        if k == "requests" and limits[k] < SMALL_REQUEST_QUOTA:
+            need = TYPICAL_REQUESTS[mode]
+        if used[k] + need > cap:
+            return False, f"{k}: {used[k]} used today + {need} for this run > {cap}"
     return True, ""
 
 
@@ -184,7 +216,11 @@ def summarize(store: Store, run: dict, endpoint, mode, index, plan, feedback_tex
         "state": run["state"], "failure_reason": run["failure_reason"], "failure_detail": run["failure_detail"],
         "attempts": len(attempts), "attempt_details": attempts,
         "malformed": dict(sum((Counter(a["malformed"]) for a in attempts), Counter())),
-        "model_calls": len(calls), "tokens": {"input": tin, "output": tout, "total": tin + tout},
+        "model_calls": len(calls),
+        "requests": len(calls) + len(retries) + sum(1 for a in attempts if a["agent_failure"] in (
+            "model_error", "quota_exhausted", "timeout", "refusal")) + sum(a["malformed"].get("rejected_by_endpoint", 0)
+                                                                          for a in attempts),
+        "tokens": {"input": tin, "output": tout, "total": tin + tout},
         "wall_seconds": round(wall, 1), "run_wall_seconds": run["wall_seconds"],
         "retries": {"count": len(retries), "wait_s": round(sum(r["wait_s"] for r in retries), 1),
                     "by_status": dict(Counter(str(r["status"]) for r in retries)), "events": retries},
@@ -195,11 +231,12 @@ def summarize(store: Store, run: dict, endpoint, mode, index, plan, feedback_tex
 # ---------------------------------------------------------------- the plan
 
 
-def plan_keys(models, names: list[str], runs: int) -> list[tuple]:
+def plan_keys(models, names: list[str], runs: int, fenced_first: bool = False) -> list[tuple]:
     keys = []
     for name in names:
         ep = models.endpoints[name]
-        for mode in (["tools", "fenced"] if ep.supports_tools else ["fenced"]):
+        modes = ["tools", "fenced"] if ep.supports_tools else ["fenced"]
+        for mode in (sorted(modes) if fenced_first else modes):
             keys += [(ep, mode, i) for i in range(1, runs + 1)]
     return keys
 
@@ -253,13 +290,20 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--endpoint", action="append", help="default: the four evaluated endpoints")
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--plan", default="demo-v2", help="runs of the same plan are skipped once recorded")
+    ap.add_argument("--plan", default="demo-v3", help="runs of the same plan are skipped once recorded")
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--fenced-first", action="store_true", help="fenced-SQL runs before tools runs")
+    ap.add_argument("--start-at", help="ISO time with zone: wait until then (e.g. a quota reset)")
     args = ap.parse_args()
 
     models = load_endpoints("configs/models.toml")
     names = args.endpoint or DEFAULT_ENDPOINTS
-    keys = plan_keys(models, names, args.runs)
+    keys = plan_keys(models, names, args.runs, args.fenced_first)
+    if args.start_at and not args.status:
+        wait = (dt.datetime.fromisoformat(args.start_at) - dt.datetime.now(dt.timezone.utc)).total_seconds()
+        if wait > 0:
+            log(f"waiting {wait / 3600:.1f} h until {args.start_at}")
+            time.sleep(wait)
 
     def done() -> set[str]:
         return {r["key"] for r in read_records() if r.get("plan") == args.plan and counted(r)}
@@ -269,7 +313,9 @@ def main() -> int:
         for ep, mode, i in keys:
             print(f"{'done' if f'{ep.name}|{mode}|{i}' in d else 'todo'}  {ep.name} {mode} {i}")
         for name in names:
-            print(name, "last 24h:", usage_last_24h(read_records(), name))
+            limits = DAILY_LIMITS.get(provider_of(models.endpoints[name]), {"day": "rolling"})
+            print(name, f"used ({limits['day']} day):",
+                  usage_since(read_records(), name, window_start(limits["day"])))
         return 0
 
     instrument()

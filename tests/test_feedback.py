@@ -249,3 +249,45 @@ def test_sql_errors_lose_data_and_detail(cfg):
         assert "jose@example.com" not in text and "Failing row" not in text and "LINE" not in text
         assert " 7.0x " not in text  # demo has tagged columns, so literals are never passed through
         assert text.startswith("invalid input syntax for type numeric")
+
+
+# ============================================================ SQL error position and hint (demo-v2 feedback gap)
+
+OWN_SQL = "WITH src AS (\n  SELECT * FROM amigo_landing.orders WHERE id >= :lo AND id < :hi\n)\nINSERT INTO x\nRETURNING id"
+
+
+def test_sql_errors_show_the_line_of_the_models_own_sql_and_the_hint(cfg):
+    message = ('column "id" does not exist LINE 5: RETURNING id ^ DETAIL: There is a column named "id" in table '
+               '"*SELECT*", but it cannot be referenced from this part of the query. '
+               'HINT: Perhaps you meant to reference the column "src.id".')
+    for policy in POLICIES:
+        text = Exposure(policy, cfg, Masker(b"k" * 16)).sql_error(message, OWN_SQL)
+        assert "At line 5 of your transform: RETURNING id" in text
+        assert "Hint: Perhaps you meant to reference the column" in text
+        assert "DETAIL" not in text and "There is a column named" not in text and "LINE 5" not in text
+
+
+def test_a_detail_with_a_full_row_never_reaches_a_prompt_but_line_and_hint_do(cfg):
+    row = "(1044850, 41375, -41233, cancelled, 2024-09-15 18:47:42+00)"
+    message = (f'new row for relation "orders" violates check constraint "orders_amount_cents_check" '
+               f'LINE 2: SELECT * FROM amigo_landing.orders ^ DETAIL: Failing row contains {row}. '
+               f'HINT: Check the value "jose@example.com".')
+    for policy in POLICIES:
+        text = Exposure(policy, cfg, Masker(b"k" * 16)).sql_error(message, OWN_SQL)
+        assert row not in text and "Failing row" not in text and "41233" not in text
+        assert "At line 2 of your transform: SELECT * FROM amigo_landing.orders" in text
+        assert text.count("Hint: Check the value") == 1
+        assert "jose@example.com" not in text  # the hint is masked like any other value
+
+
+def test_a_hint_is_masked_by_policy(cfg):
+    message = 'invalid input syntax for type bigint: "12.5x" HINT: The value "12.5x" is not an integer.'
+    text = Exposure("schema_only", cfg, Masker(b"k" * 16)).sql_error(message)
+    assert "12.5x" not in text and text.endswith('Hint: The value "[value]" is not an integer.')
+    text = Exposure("masked", cfg, Masker(b"k" * 16)).sql_error(message)
+    assert "12.5x" not in text and "Hint: The value [" in text
+
+
+def test_a_line_outside_the_models_sql_gives_only_the_number(cfg):
+    text = Exposure("masked", cfg, Masker(b"k" * 16)).sql_error('syntax error at end of input LINE 99: ^', OWN_SQL)
+    assert text.splitlines() == ["syntax error at end of input", "At line 99 of your transform."]

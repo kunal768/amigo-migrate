@@ -88,14 +88,29 @@ def test_429_with_retry_after_waits_that_long_and_is_not_a_failure():
 
 
 def test_429_without_retry_after_backs_off_exponentially_with_jitter():
-    agent, fake, events, ft = make([ModelRateLimited(429, "x"), ModelRateLimited(503, "x"),
-                                    ModelRateLimited(429, "x"), submit_all()])
+    agent, fake, events, ft = make([ModelRateLimited(429), ModelRateLimited(429), ModelRateLimited(429),
+                                    submit_all()])
     assert agent.attempt(1, "go").failure is None
     assert [r["source"] for r in of(events, "model_retry")] == ["backoff"] * 3
-    assert [r["status"] for r in of(events, "model_retry")] == [429, 503, 429]
+    assert [r["status"] for r in of(events, "model_retry")] == [429, 429, 429]
     for n, wait in enumerate(ft.slept, 1):  # 2s, 4s, 8s ceilings, each jittered into [50%, 100%]
         ceiling = ratelimit.BACKOFF_BASE_S * 2 ** (n - 1)
         assert ceiling / 2 <= wait <= ceiling
+
+
+def test_503_has_its_own_retry_cap_and_backoff():
+    """Some free tiers count a 503 against the daily request quota: few retries, long waits."""
+    agent, fake, events, ft = make([ModelRateLimited(503, "unavailable")] * 3 + [submit_all()],
+                                   max_unavailable_retries=2, unavailable_backoff_s=60.0)
+    result = agent.attempt(1, "go")
+    assert result.failure == "model_error" and result.detail == "HTTP 503 unavailable after 2 retries"
+    assert len(fake.requests) == 3 and len(ft.slept) == 2
+    assert 30.0 <= ft.slept[0] <= 60.0 and 60.0 <= ft.slept[1] <= 120.0
+    # 429s keep their own count: two 503s don't use up the 429 retries.
+    agent, fake, events, ft = make([ModelRateLimited(503), ModelRateLimited(429), ModelRateLimited(503),
+                                    ModelRateLimited(429), submit_all()], max_unavailable_retries=2,
+                                   max_rate_limit_retries=2)
+    assert agent.attempt(1, "go").failure is None and len(fake.requests) == 5
 
 
 def test_retry_waits_count_toward_the_wall_clock_budget():
@@ -207,11 +222,35 @@ def test_adapter_reads_a_retry_delay_from_the_error_body():
 
 @pytest.mark.parametrize("status,message", [
     (413, "Request too large for model on tokens per minute (TPM): Limit 8000, Requested 9133"),
-    (429, "Request too large for model. Please reduce your message size and try again."),
+    (429, "Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 9133, "
+          "please reduce your message size and try again."),
 ])
-def test_adapter_reports_too_large_requests(status, message):
+def test_adapter_reports_requests_larger_than_the_whole_limit(status, message):
     with pytest.raises(ModelRequestTooLarge):
         call(respond(status, {"error": {"message": message}}))
+
+
+@pytest.mark.parametrize("message", [
+    # demo-v2, qwen3.8-27b: the same max_tokens succeeded on later calls. Output tokens are an estimate.
+    "Request too large for model `qwen/qwen3.8-27b` in organization `org_0000000000000000000000000x` service "
+    "tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Requested 1606. The request's expected "
+    "output tokens exceed the enforced limit; reduce max_tokens (or the request's expected output) and try again.",
+    # a per-minute limit the request fits under, just not right now
+    "Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 7900, "
+    "please reduce your message size and try again.",
+])
+def test_per_minute_429s_are_retryable_even_when_worded_as_too_large(message):
+    with pytest.raises(ModelRateLimited) as exc:
+        call(respond(429, {"error": {"message": message, "type": "tokens", "code": "rate_limit_exceeded"}}))
+    assert exc.value.hints == {"per_minute": ratelimit.PER_MINUTE_WAIT_S}
+
+
+def test_a_per_minute_429_is_retried_through_the_agent():
+    otpm = ModelRateLimited(429, "rate_limited", {"per_minute": ratelimit.PER_MINUTE_WAIT_S})
+    agent, fake, events, ft = make([otpm, submit_all()])
+    result = agent.attempt(1, "go")
+    assert result.failure is None and len(fake.requests) == 2
+    assert of(events, "model_retry")[0]["source"] == "per_minute" and ft.slept[0] >= ratelimit.PER_MINUTE_WAIT_S
 
 
 @pytest.mark.parametrize("message", [

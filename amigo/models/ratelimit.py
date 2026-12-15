@@ -40,13 +40,20 @@ from amigo.models.endpoints import Endpoint
 BACKOFF_BASE_S = 2.0
 BACKOFF_CAP_S = 60.0
 
-ErrorKind = Literal["rate_limited", "too_large", "daily_quota", "other"]
+ErrorKind = Literal["rate_limited", "unavailable", "too_large", "daily_quota", "tool_call_rejected",
+                    "auth_error", "server_error", "client_error"]
 
 _DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
 _TOO_LARGE = re.compile(r"request too large|reduce your message size", re.IGNORECASE)
 _DAILY = re.compile(r"per day|PerDay|\((?:TPD|RPD)\)", re.IGNORECASE)
+_PER_MINUTE = re.compile(r"per minute|PerMinute|\((?:TPM|RPM|ITPM|OTPM)\)", re.IGNORECASE)
+# "on tokens per minute (TPM): Limit 8000, Requested 9133": the request itself, against the whole limit.
+# Output-token limits (OTPM) count an estimate of output that varies call to call, so they are never "too large".
+_TPM_REQUEST = re.compile(r"\(TPM\):\s*Limit\s+(\d+),\s*Requested\s+(\d+)")
+_TOOL_REJECTED = re.compile(r"tool_use_failed|tool call validation failed", re.IGNORECASE)
 _BODY_DELAY = re.compile(r'"retryDelay"\s*:\s*"([\d.]+)s"|(?:retry|try again) in ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)',
                          re.IGNORECASE)
+PER_MINUTE_WAIT_S = 15.0  # a per-minute limit with no suggested wait: a quarter of the window
 
 
 # ---------------------------------------------------------------- reading the endpoint's signals
@@ -104,13 +111,20 @@ def _number(text: str | None) -> float | None:
 
 
 def classify_error(status: int, headers: Mapping[str, str], body: str) -> tuple[ErrorKind, dict[str, float]]:
-    """What an HTTP error means for retrying, and any wait the endpoint suggested."""
-    if status == 413 or (status in (400, 429) and _TOO_LARGE.search(body)):
+    """What an HTTP error means, and any wait the endpoint suggested. The body is read here and
+    nowhere else: callers get a category and a status code, never the provider's text."""
+    if status == 413:
         return "too_large", {}
+    if status == 400 and _TOOL_REJECTED.search(body):
+        return "tool_call_rejected", {}
+    if status in (401, 403):
+        return "auth_error", {}
     if status not in (429, 503):
-        return "other", {}
+        return ("server_error" if status >= 500 else "client_error"), {}
     if status == 429 and _DAILY.search(body):
         return "daily_quota", {}
+    if status == 429 and (m := _TPM_REQUEST.search(body)) and int(m.group(2)) > int(m.group(1)):
+        return "too_large", {}  # this one request is bigger than the whole per-minute limit
     hints: dict[str, float] = {}
     if (ra := _retry_after(headers.get("retry-after"))) is not None:
         hints["retry_after"] = ra
@@ -123,7 +137,9 @@ def classify_error(status: int, headers: Mapping[str, str], body: str) -> tuple[
         hints["reset_tokens"] = limits["reset_tokens_s"]
     if limits.get("remaining_requests") == 0 and "reset_requests_s" in limits:
         hints["reset_requests"] = limits["reset_requests_s"]
-    return "rate_limited", hints
+    if not hints and status == 429 and (_PER_MINUTE.search(body) or _TOO_LARGE.search(body)):
+        hints["per_minute"] = PER_MINUTE_WAIT_S
+    return ("unavailable" if status == 503 else "rate_limited"), hints
 
 
 def provider_of(endpoint: Endpoint) -> str:
@@ -183,13 +199,14 @@ class Waits:
     on_wait: Callable[[dict], None] = field(default=lambda _: None)
 
 
-def backoff(retry: int, hints: dict[str, float], rng: Callable[[], float]) -> tuple[float, str]:
+def backoff(retry: int, hints: dict[str, float], rng: Callable[[], float],
+            base_s: float = BACKOFF_BASE_S) -> tuple[float, str]:
     """Seconds to wait before retry number `retry` (1-based), and where the number came from."""
-    for source in ("retry_after", "retry_delay", "reset_tokens", "reset_requests"):
+    for source in ("retry_after", "retry_delay", "reset_tokens", "reset_requests", "per_minute"):
         if source in hints:
             base = hints[source]
             return base + rng() * min(1.0, 0.1 * base + 0.25), source  # a little jitter on top
-    ceiling = min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2 ** (retry - 1))
+    ceiling = min(max(BACKOFF_CAP_S, 2 * base_s), base_s * 2 ** (retry - 1))
     return ceiling * (0.5 + 0.5 * rng()), "backoff"
 
 
@@ -206,7 +223,7 @@ def complete_with_retry(client: ModelClient, endpoint: Endpoint, messages: list[
                         waits: Waits) -> Completion:
     check_request_size(endpoint, prompt_tokens)
     pacer = pacer_for(endpoint)
-    retry = 0
+    retry = unavailable = 0
     while True:
         wait, reason = pacer.wait_needed(endpoint, prompt_tokens, waits.clock())
         if wait > 0:
@@ -217,9 +234,21 @@ def complete_with_retry(client: ModelClient, endpoint: Endpoint, messages: list[
             completion = client.complete(messages, tools, strict=strict, timeout_s=timeout)
         except ModelRateLimited as exc:
             retry += 1
-            if retry > endpoint.max_rate_limit_retries:
-                raise ModelError(f"still rate limited after {endpoint.max_rate_limit_retries} retries: {exc}") from exc
-            wait, source = backoff(retry, exc.hints, waits.rng)
+            if exc.status == 503:  # unavailable: may count against a daily request quota, so it has its own cap
+                unavailable += 1
+                limit = endpoint.max_unavailable_retries
+                if limit is None:
+                    limit = endpoint.max_rate_limit_retries
+                if unavailable > limit:
+                    raise ModelError(f"HTTP 503 unavailable after {limit} retries", status=503,
+                                     category="unavailable") from exc
+                wait, source = backoff(unavailable, exc.hints, waits.rng, endpoint.unavailable_backoff_s)
+            else:
+                if retry - unavailable > endpoint.max_rate_limit_retries:
+                    raise ModelError(f"HTTP {exc.status} still rate limited after "
+                                     f"{endpoint.max_rate_limit_retries} retries", status=exc.status,
+                                     category="rate_limited") from exc
+                wait, source = backoff(retry - unavailable, exc.hints, waits.rng)
             _wait(waits, wait, {"kind": "retry", "retry": retry, "status": exc.status, "source": source})
             continue
         pacer.observe(completion.rate_limit, waits.clock())

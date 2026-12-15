@@ -27,6 +27,7 @@ from amigo.models import (
     ModelRefused,
     ModelRequestTooLarge,
     ModelTimeout,
+    ModelToolCallRejected,
     ModelWaitTooLong,
 )
 from amigo.models.ratelimit import Waits, check_request_size, complete_with_retry, provider_of
@@ -66,6 +67,10 @@ FENCE = re.compile(r"```(?:sql|SQL)?\s*\n(.*?)```", re.DOTALL)
 TABLE_LINE = re.compile(r"^\s*--\s*table:\s*([A-Za-z_][A-Za-z0-9_]*)\s*$", re.MULTILINE)
 
 EventSink = Callable[[str, dict], None]
+
+TOOL_CALL_REJECTED = ("The endpoint rejected the tool call in your last reply as invalid (an unknown tool name or "
+                      "arguments that don't match the schema). The only tools are read_schema(side) and "
+                      "submit_transform(table, sql); call them by exactly those names.")
 
 
 @dataclass
@@ -150,12 +155,19 @@ class Agent:
         malformed = 0
         try:
             for turn in range(1, MAX_TURNS_PER_ATTEMPT + 1):
-                completion = self._call(number, turn)
-                current.messages.append(Message("assistant", completion.text, tuple(completion.tool_calls)))
-                if self.use_tools:
-                    malformed += self._handle_tools(current, completion)
-                else:
-                    malformed += self._handle_fenced(current, completion)
+                try:
+                    completion = self._call(number, turn)
+                except ModelToolCallRejected as exc:  # the endpoint caught a malformed call: same as us catching it
+                    malformed += 1
+                    current.messages.append(Message("user", TOOL_CALL_REJECTED))
+                    self.emit("malformed_call", {"attempt": number, "kind": "rejected_by_endpoint", "error": str(exc)})
+                    completion = None
+                if completion is not None:
+                    current.messages.append(Message("assistant", completion.text, tuple(completion.tool_calls)))
+                    if self.use_tools:
+                        malformed += self._handle_tools(current, completion)
+                    else:
+                        malformed += self._handle_fenced(current, completion)
                 if malformed >= self.endpoint.max_malformed_calls_per_attempt:
                     return AttemptResult(number, None, "malformed",
                                          f"{malformed} malformed calls (limit {self.endpoint.max_malformed_calls_per_attempt})",

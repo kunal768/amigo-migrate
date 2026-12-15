@@ -221,3 +221,65 @@ def test_older_attempts_are_summarized_when_the_context_would_overflow():
     assert any(m.content.startswith("Summary of attempt 1") for m in last)
     assert ("context_compacted", {"attempt": 1}) in events
     assert last[:2] == fake.requests[0].messages[:2]  # the prefix is never summarized
+
+
+# ============================================================ one statement per table (demo-v2 feedback gap)
+
+
+TWO_STATEMENTS = ("WITH v AS (SELECT * FROM amigo_landing.orders WHERE id >= :lo AND id < :hi)\n"
+                  "INSERT INTO app_next.orders SELECT * FROM v RETURNING 1;\n\n"
+                  "INSERT INTO amigo_meta.rejected_rows SELECT :run_id, 'orders', id::text, 'x' "
+                  "FROM amigo_landing.orders WHERE id >= :lo AND id < :hi;")
+
+
+def test_a_transform_with_two_statements_is_rejected_with_the_rule():
+    with pytest.raises(Rejected, match="2 SQL statements; submit exactly one statement per table"):
+        parse_call(call("submit_transform", {"table": "orders", "sql": TWO_STATEMENTS}), TABLES)
+    agent, fake, events = make([reply(call("submit_transform", {"table": "orders", "sql": TWO_STATEMENTS})),
+                                submit_all()])
+    result = agent.attempt(1, "go")
+    assert result.failure is None and result.malformed == 0  # rejected, then fixed in the same attempt
+    tool_results = [m.content for m in fake.requests[1].messages if m.role == "tool"]
+    assert any("exactly one statement per table" in t for t in tool_results)
+
+
+def test_fenced_mode_rejects_two_statements_too():
+    text = f"```sql\n-- table: customers\n{SQL['customers']}\n```\n```sql\n-- table: orders\n{TWO_STATEMENTS}\n```"
+    with pytest.raises(Rejected, match="exactly one statement"):
+        parse_fenced(text, TABLES)
+
+
+@pytest.mark.parametrize("sql", [
+    SQL["orders"] + ";", SQL["orders"] + ";\n-- done", SQL["orders"].replace("*", "'a;b', *"),
+    SQL["orders"].replace("*", "$$a;b$$, *"), SQL["orders"] + " /* ; */",
+])
+def test_semicolons_in_strings_comments_or_at_the_end_are_one_statement(sql):
+    parse_call(call("submit_transform", {"table": "orders", "sql": sql}), TABLES)
+
+
+def test_every_hand_written_transform_is_one_statement():
+    from amigo import settings
+    from amigo.agent.tools import count_statements
+    for path in (settings.REPO_ROOT / "tests" / "planted_bugs").glob("*.sql"):
+        assert count_statements(path.read_text()) == 1, path.name
+
+
+# ============================================================ tool calls the endpoint rejects (demo-v2 harness bug)
+
+
+def test_a_tool_call_rejected_by_the_endpoint_is_one_malformed_call_and_the_attempt_goes_on():
+    from amigo.models import ModelToolCallRejected
+    agent, fake, events = make([ModelToolCallRejected("HTTP 400 tool_call_rejected", status=400,
+                                                      category="tool_call_rejected"), submit_all()])
+    result = agent.attempt(1, "go")
+    assert result.failure is None and result.malformed == 1 and len(fake.requests) == 2
+    assert [p["kind"] for t, p in events if t == "malformed_call"] == ["rejected_by_endpoint"]
+    assert "rejected the tool call" in fake.requests[1].messages[-1].content
+
+
+def test_endpoint_rejected_calls_count_toward_the_malformed_limit():
+    from amigo.models import ModelToolCallRejected
+    rejected = ModelToolCallRejected("HTTP 400 tool_call_rejected", status=400, category="tool_call_rejected")
+    agent, fake, _ = make([rejected] * 3 + [submit_all()])
+    result = agent.attempt(1, "go")
+    assert result.failure == "malformed" and len(fake.requests) == 3

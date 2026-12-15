@@ -19,6 +19,7 @@ from amigo.models.base import (
     ModelRefused,
     ModelRequestTooLarge,
     ModelTimeout,
+    ModelToolCallRejected,
     ToolCall,
     ToolSpec,
 )
@@ -49,26 +50,36 @@ class OpenAICompatibleClient:
             resp = self._http.post("/chat/completions", json=body, headers=headers, timeout=timeout_s)
         except httpx.TimeoutException as exc:
             raise ModelTimeout(f"no response within {timeout_s:.0f}s") from exc
-        except httpx.HTTPError as exc:
-            raise ModelError(f"request failed: {exc}") from exc
+        except httpx.HTTPError as exc:  # the exception's text names hosts and paths: keep only its kind
+            raise ModelError(f"connection_error ({type(exc).__name__})", category="connection_error") from exc
         latency = time.monotonic() - started
         if resp.status_code >= 400:
             raise _error(resp)
-        completion = _parse(resp.json(), latency)
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise ModelError(f"HTTP {resp.status_code} unexpected_response (not JSON)", status=resp.status_code,
+                             category="unexpected_response") from exc
+        completion = _parse(data, latency)
         completion.rate_limit = limits_from_headers(resp.headers)
         return completion
 
 
 def _error(resp: httpx.Response) -> ModelError:
-    kind, hints = classify_error(resp.status_code, resp.headers, resp.text)
-    detail = resp.text[:500]
+    """A category and the status code. The provider's error body stays here."""
+    status = resp.status_code
+    kind, hints = classify_error(status, resp.headers, resp.text)
     if kind == "too_large":
-        return ModelRequestTooLarge(f"HTTP {resp.status_code}: request larger than the endpoint's limit: {detail}")
+        return ModelRequestTooLarge(f"HTTP {status} request_too_large: the request alone is larger than the "
+                                    "endpoint's per-minute limit", status=status, category=kind)
     if kind == "daily_quota":
-        return ModelQuotaExhausted(f"HTTP {resp.status_code}: daily quota used up: {detail}")
-    if kind == "rate_limited":
-        return ModelRateLimited(resp.status_code, detail, hints)
-    return ModelError(f"HTTP {resp.status_code}: {detail}")
+        return ModelQuotaExhausted(f"HTTP {status} daily_quota: the endpoint's daily quota is used up",
+                                   status=status, category=kind)
+    if kind in ("rate_limited", "unavailable"):
+        return ModelRateLimited(status, kind, hints)
+    if kind == "tool_call_rejected":
+        return ModelToolCallRejected(f"HTTP {status} tool_call_rejected", status=status, category=kind)
+    return ModelError(f"HTTP {status} {kind}", status=status, category=kind)
 
 
 def _message_json(m: Message) -> dict[str, Any]:
@@ -95,7 +106,7 @@ def _parse(data: dict[str, Any], latency: float) -> Completion:
         choice = data["choices"][0]
         msg = choice["message"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise ModelError(f"unexpected response shape: {str(data)[:300]}") from exc
+        raise ModelError("unexpected_response (no choices[0].message)", category="unexpected_response") from exc
     if msg.get("refusal") or choice.get("finish_reason") == "content_filter":
         raise ModelRefused(msg.get("refusal") or "content filtered")
     calls = [

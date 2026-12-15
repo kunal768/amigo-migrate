@@ -44,7 +44,14 @@ class Completion:
 
 
 class ModelError(RuntimeError):
-    """The endpoint returned an error or an unreadable response."""
+    """The endpoint returned an error or an unreadable response.
+
+    The message is Amigo's own short text (a category and an HTTP status), never the
+    provider's error body: that can carry account details and goes nowhere."""
+
+    def __init__(self, message: str, *, status: int | None = None, category: str = "model_error"):
+        super().__init__(message)
+        self.status, self.category = status, category
 
 
 class ModelTimeout(ModelError):
@@ -60,9 +67,9 @@ class ModelRateLimited(ModelError):
     retry_after (Retry-After header), retry_delay (in the error body), reset_tokens / reset_requests
     (x-ratelimit-reset-*, only when the matching remaining count is 0)."""
 
-    def __init__(self, status: int, detail: str, hints: dict[str, float] | None = None):
-        super().__init__(f"HTTP {status}: {detail}")
-        self.status, self.hints = status, hints or {}
+    def __init__(self, status: int, category: str = "rate_limited", hints: dict[str, float] | None = None):
+        super().__init__(f"HTTP {status} {category}", status=status, category=category)
+        self.hints = hints or {}
 
 
 class ModelRequestTooLarge(ModelError):
@@ -71,6 +78,11 @@ class ModelRequestTooLarge(ModelError):
 
 class ModelQuotaExhausted(ModelError):
     """A daily quota is used up: retrying within this run can't succeed."""
+
+
+class ModelToolCallRejected(ModelError):
+    """The endpoint itself rejected a tool call the model produced (e.g. an unknown tool name).
+    It's a malformed call: the attempt goes on, and it counts toward the malformed-call limit."""
 
 
 class ModelWaitTooLong(ModelError):

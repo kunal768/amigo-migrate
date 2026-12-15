@@ -5,6 +5,7 @@ Neither tool takes a path or touches a file: read_schema accepts exactly
 """
 
 import json
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -76,7 +77,39 @@ def parse_call(call: ToolCall, tables: list[str]) -> ReadSchemaArgs | SubmitTran
 def check_submission(table: str, sql: str, tables: list[str]) -> None:
     if table not in tables:
         raise Malformed(f"unknown table {table!r}; expected one of {tables}")
+    if (n := count_statements(sql)) != 1:
+        raise Rejected(f"the transform for {table} has {n} SQL statements; submit exactly one statement per table. "
+                       "Every write for a table (including quarantine rows) goes in that one statement, "
+                       "as a data-modifying CTE.")
     try:
         validate(sql)
     except TransformError as exc:
         raise Rejected(str(exc)) from exc
+
+
+_SQL_TOKENS = re.compile(r"""
+      --[^\n]*                      # line comment
+    | /\*.*?\*/                     # block comment (not nested)
+    | '(?:[^']|'')*'                # string literal
+    | E'(?:[^'\\]|\\.|'')*'          # escape string
+    | "(?:[^"]|"")*"                # quoted identifier
+    | (\$[A-Za-z_]*\$).*?\1          # dollar-quoted string
+    | (;)                           # a statement separator
+""", re.VERBOSE | re.DOTALL | re.IGNORECASE)
+
+
+def count_statements(sql: str) -> int:
+    """Statements separated by `;` outside comments, strings and quoted identifiers.
+    A trailing `;` and empty statements don't count."""
+    parts, start = [], 0
+    for m in _SQL_TOKENS.finditer(sql):
+        if m.group(2):
+            parts.append(_strip_sql(sql[start:m.start()]))
+            start = m.end()
+    parts.append(_strip_sql(sql[start:]))
+    return sum(1 for p in parts if p)
+
+
+def _strip_sql(text: str) -> str:
+    """The text with comments and whitespace removed (strings kept)."""
+    return re.sub(r"--[^\n]*|/\*.*?\*/", "", text, flags=re.DOTALL).strip()

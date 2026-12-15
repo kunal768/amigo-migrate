@@ -46,6 +46,10 @@ class Endpoint(BaseModel):
     tokens_per_minute: int | None = Field(default=None, gt=0)
     min_request_interval_s: float = Field(default=0.0, ge=0)
     max_rate_limit_retries: int = Field(default=8, ge=0)
+    # HTTP 503 (unavailable) on its own cap and backoff: some free tiers count a 503 against the daily
+    # request quota. None: same cap as max_rate_limit_retries.
+    max_unavailable_retries: int | None = Field(default=None, ge=0)
+    unavailable_backoff_s: float = Field(default=2.0, gt=0)
     prices: Prices = Prices()
     # The stub model server (scripts/stub_model.py), for tests and the demo. Only a
     # stub endpoint can run the sabotage demo; configs/models.toml never has one.

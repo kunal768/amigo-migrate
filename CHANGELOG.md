@@ -33,6 +33,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   foreign-key target qualified (`app_next.order_status`,
   `REFERENCES app_next.customers(id)`). A regression test type-checks a
   transform written only from what the prompt shows.
+- **Per-minute 429s worded "request too large" were not retried.** Groq's
+  output-tokens-per-minute 429 failed the attempt as `request_too_large`.
+  Only a request larger than the whole per-minute limit now fails without a
+  retry. HTTP 503 has its own retry cap and backoff
+  (`max_unavailable_retries`, `unavailable_backoff_s`).
+- **A tool call the endpoint rejected ended the attempt.** HTTP 400
+  `tool_use_failed` now counts as one malformed call, and the attempt goes on.
+- **Provider error text reached prompts and run details.** Errors are now a
+  category and an HTTP status; the provider's body (which can carry an
+  organization ID or billing links) never leaves `amigo/models/`.
+- **SQL error feedback didn't say where the error was.** It now gives the line
+  number and that line of the model's own SQL, and Postgres's HINT (masked
+  like any other value). DETAIL, which can quote a whole row, is still
+  removed. The API and UI still show the first line only.
+- **A transform with two statements reached the database.** It is now
+  rejected at submission, with an error that states the
+  one-statement-per-table rule.
 
 ## [0.1.0] - 2026-12-15
 

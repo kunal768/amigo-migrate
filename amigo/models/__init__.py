@@ -12,6 +12,7 @@ from amigo.models.base import (
     ModelRefused,
     ModelRequestTooLarge,
     ModelTimeout,
+    ModelToolCallRejected,
     ModelWaitTooLong,
     ToolCall,
     ToolSpec,
@@ -20,6 +21,6 @@ from amigo.models.endpoints import Endpoint, load_endpoints
 
 __all__ = [
     "Completion", "Endpoint", "Message", "ModelClient", "ModelError", "ModelQuotaExhausted", "ModelRateLimited",
-    "ModelRefused", "ModelRequestTooLarge", "ModelTimeout", "ModelWaitTooLong",
+    "ModelRefused", "ModelRequestTooLarge", "ModelTimeout", "ModelToolCallRejected", "ModelWaitTooLong",
     "ToolCall", "ToolSpec", "load_endpoints",
 ]

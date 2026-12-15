@@ -297,7 +297,8 @@ class Orchestrator:
             return (f"Attempt {attempt} did not produce a usable submission ({agent_problem}).\n"
                     f"Attempt {attempt + 1}. Submit one transform for each table: {', '.join(ctx.tables)}.")
         return feedback.render_feedback(findings, ctx.exposure, attempt + 1, ctx.tables,
-                                        first_failure_only=first_only)
+                                        first_failure_only=first_only,
+                                        transforms=self.store.get_run(ctx.run_id)["transforms"])
 
     def _retry_or_fail(self, ctx: "_Ctx", attempt: int, state: str, text: str) -> str:
         run = self.store.get_run(ctx.run_id)

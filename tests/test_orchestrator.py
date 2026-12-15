@@ -280,3 +280,37 @@ def test_engine_runs_are_recorded_when_they_start_not_when_they_finish(tmp_path,
     assert sample_run in during_sample["sample_run_ids"]
     full_run, during_load = at_first_update["full"]
     assert during_load["load_run_id"] == full_run
+
+
+# ============================================================ SQL errors in feedback (demo-v2 feedback gap)
+
+
+def submit_sql(orders_sql: str) -> Completion:
+    calls = [ToolCall("c1", "submit_transform", json.dumps({"table": "customers",
+                                                            "sql": (BUGS / "correct.customers.sql").read_text()})),
+             ToolCall("c2", "submit_transform", json.dumps({"table": "orders", "sql": orders_sql}))]
+    return Completion(text="", tool_calls=calls, finish_reason="tool_calls", input_tokens=4000, output_tokens=900)
+
+
+def test_sql_error_feedback_names_the_line_and_never_carries_a_failing_row(tmp_path, cfg):
+    """Through the real engine (dry run, staging): Postgres's position becomes a line of the model's
+    own SQL; a NOT NULL violation's DETAIL ("Failing row contains (...)") never reaches the prompt."""
+    correct = (BUGS / "correct.orders.sql").read_text()
+    lines = correct.splitlines()
+    assert lines[21].strip().startswith("placed_at AT TIME ZONE")
+    unknown_column = "\n".join(lines[:21] + ["    placed_at AT TIME ZONE 'America/New_York' + no_such_col"]
+                               + lines[22:])
+    null_amount = correct.replace("round(trim(amount)::numeric * 100)::bigint", "NULL::bigint")
+    orch, store, fake, run_id = orchestrate(tmp_path, [submit_sql(unknown_column), submit_sql(null_amount),
+                                                       submit()], dry_run=True)
+    run = orch.run(run_id)
+    assert run["state"] == "SAMPLE_PASSED" and len(fake.requests) == 3
+
+    after_unknown = fake.requests[1].messages[-1].content
+    assert 'column "no_such_col" does not exist' in after_unknown
+    assert ("At line 22 of your transform: placed_at AT TIME ZONE 'America/New_York' + no_such_col"
+            in after_unknown)
+    after_null = fake.requests[2].messages[-1].content
+    assert 'null value in column "amount_cents"' in after_null
+    assert "Failing row" not in after_null and "DETAIL" not in after_null
+    assert not any("Failing row" in t for t in sent_text(fake))
