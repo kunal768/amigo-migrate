@@ -153,6 +153,7 @@ def main() -> int:
     ap.add_argument("--seed", choices=["full", "users"], default="full",
                     help="full: five seeded runs; users: only the users (recordings)")
     ap.add_argument("--work-dir", help="reuse this directory (state DB, configs) instead of a fresh temp dir")
+    ap.add_argument("--stub-port", type=int, default=STUB_PORT)
     args = ap.parse_args()
     work = Path(args.work_dir) if args.work_dir else Path(tempfile.mkdtemp(prefix="amigo-e2e-"))
     work.mkdir(parents=True, exist_ok=True)
@@ -166,13 +167,19 @@ def main() -> int:
         seeds = seed(state_db, configs, models)
         Path(args.seed_file).write_text(json.dumps(seeds, indent=2))
     else:
+        from amigo.checker.config import load_config
+        from amigo.engine.dev import reset_target
+
+        if not args.work_dir or not (work / ".target-reset").exists():  # a restart keeps the run in flight
+            reset_target(load_config(REPO / "configs" / "demo.toml"))
+            (work / ".target-reset").touch()
         seed_users(state_db)
 
     # The stub model for runs started from the UI: correct SQL; the sabotage path
     # (chosen per run) submits planted bug 1 on attempt 1.
     from stub_model import make_server
 
-    stub = make_server(STUB_PORT, ["correct"])
+    stub = make_server(args.stub_port, ["correct"])
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
     import uvicorn

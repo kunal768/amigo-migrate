@@ -8,8 +8,11 @@
 # config tests/fixtures/models_stub.toml, a scratch state DB, and resets the
 # development target before and after.
 set -uo pipefail
-cd "$(dirname "$0")/.."
-set -a; source .env; set +a
+cd "$(dirname "$0")/.." || exit 1
+set -a
+# shellcheck source=/dev/null
+source .env
+set +a
 
 PORT=8765; STUB_PORT=11555; API="http://127.0.0.1:$PORT/api"
 WORK=$(mktemp -d); export AMIGO_STATE_DB="$WORK/state.sqlite" AMIGO_MODELS_FILE="tests/fixtures/models_stub.toml"
@@ -72,7 +75,7 @@ check "live app.orders after rollback" "$(live_orders)" 0
 
 echo; echo "== audit log"
 as vera "$API/audit" > "$WORK/audit.json"
-python3 - "$WORK/audit.json" "$RUN" "$HASH" <<'PY'
+if ! python3 - "$WORK/audit.json" "$RUN" "$HASH" <<'PY'
 import json, sys
 audit, run, h = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
 for a in reversed(audit):
@@ -87,7 +90,7 @@ print(("PASS" if not missing else "FAIL") + f"  every action audited with user a
 print(("PASS" if hashes == {h} else "FAIL") + f"  config hash recorded on run_started, approved, rolled_back ({len(hashes)} distinct)")
 sys.exit(1 if missing or hashes != {h} else 0)
 PY
-(( $? == 0 )) || fails=$((fails + 1))
+then fails=$((fails + 1)); fi
 
 echo
 if (( fails == 0 )); then echo "M4 GATE: PASS"; else echo "M4 GATE: FAIL ($fails)"; exit 1; fi

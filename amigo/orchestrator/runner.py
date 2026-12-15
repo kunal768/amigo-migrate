@@ -222,6 +222,13 @@ class Orchestrator:
         attempt = self.store.get_run(ctx.run_id)["attempt"]
 
         def on_engine_event(event: dict) -> None:
+            if event.get("type") == "run" and event.get("status") == "loading":
+                # Record the engine run the moment it starts, so the UI can show it live.
+                run = self.store.get_run(ctx.run_id)
+                if mode == "sample" and event["run_id"] not in run["sample_run_ids"]:
+                    self.store.update_run(ctx.run_id, sample_run_ids=[*run["sample_run_ids"], event["run_id"]])
+                elif mode == "full":
+                    self.store.update_run(ctx.run_id, load_run_id=event["run_id"])
             if event.get("type") == "chunks":  # batched by the engine, ~4 per second at most
                 self._event(ctx.run_id, state, attempt, "chunks", {
                     "engine_run_id": event["run_id"], "db": db, "mode": mode, "updates": event["updates"]})
@@ -242,7 +249,9 @@ class Orchestrator:
         except engine.EngineError as exc:
             return self._Load(False, [], fatal=str(exc))
         if mode == "sample":
-            self.store.update_run(ctx.run_id, sample_run_ids=[*run["sample_run_ids"], summary.run_id])
+            ids = self.store.get_run(ctx.run_id)["sample_run_ids"]  # usually recorded already, at start
+            if summary.run_id not in ids:
+                self.store.update_run(ctx.run_id, sample_run_ids=[*ids, summary.run_id])
         else:
             self.store.update_run(ctx.run_id, load_run_id=summary.run_id)
         ok = summary.status in ("verified", "loaded")

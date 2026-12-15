@@ -89,6 +89,7 @@ class StartRunBody(BaseModel):
     dry_run: bool = False
     use_tools: bool | None = None
     sabotage: bool = False
+    workers: int = Field(4, ge=1, le=16)
 
 
 class ConfirmBody(BaseModel):
@@ -244,6 +245,7 @@ def create_app(
         view = {k: v for k, v in run.items() if k not in ("snapshot", "budgets")}
         snap = run.get("snapshot") or {}
         view["config_name"] = (snap.get("checker_config") or {}).get("name")
+        view["config_file"] = Path(run["config_path"]).stem  # e.g. demo or demo_untagged
         view["model"] = (snap.get("endpoint") or {}).get("model")
         view["budgets"] = snap.get("budgets")
         view["interrupted"] = run["state"] not in STOPS and run["id"] not in worker.active
@@ -263,7 +265,7 @@ def create_app(
         opts = RunOptions(config_path=str(config_file), task_path=str(task_file), models_path=str(models_path),
                           endpoint=body.endpoint, policy=body.policy, max_attempts=body.max_attempts,
                           use_tools=body.use_tools, started_by=who.username, dry_run=body.dry_run,
-                          sabotage=body.sabotage)
+                          sabotage=body.sabotage, workers=body.workers)
         try:
             run_id = orch.start(opts)
         except (RunRefused, KeyError) as exc:

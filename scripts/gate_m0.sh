@@ -2,10 +2,13 @@
 # M0 gate: rebuild all three databases from scratch and verify the seed.
 # Usage: scripts/gate_m0.sh   (exits non-zero if any check fails)
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 [ -f .env ] || cp .env.example .env
-set -a; source .env; set +a
+set -a
+# shellcheck source=/dev/null
+source .env
+set +a
 
 echo "== Rebuilding databases (docker compose down -v && up --wait)"
 docker compose down -v --remove-orphans >/dev/null 2>&1

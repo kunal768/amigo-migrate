@@ -3,6 +3,8 @@ name = "amigo-migrate"
 version = "0.1.0"
 description = "Amigo: a harness for AI-written data migrations, with chunked loading, plain-code verification and approved cutover."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi",

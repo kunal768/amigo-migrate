@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python, Vitest and Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # A smaller seed (about 10,000 customers and 100,000 orders). The full
+      # ~1.1M-row suite runs locally: make test.
+      AMIGO_SEED_SCALE: "0.1"
+    services:
+      source:
+        image: postgres:17
+        env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+      staging:
+        image: postgres:17
+        env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }
+        ports: ["5434:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+      target:
+        image: postgres:17
+        env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }
+        ports: ["5435:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Prepare the databases (roles, schemas, small seed)
+        run: |
+          cp .env.example .env
+          scripts/ci_init_db.sh
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Python tests
+        run: uv run pytest -q
+
+      - name: Install UI dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Vitest
+        working-directory: frontend
+        run: npx vitest run
+
+      - name: Build the UI
+        working-directory: frontend
+        run: npm run build
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        working-directory: frontend
+        run: npx playwright install-deps chromium
+
+      - name: Playwright (Chromium)
+        working-directory: frontend
+        run: npx playwright test
+
+      - name: Upload Playwright results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            frontend/test-results
+            frontend/e2e/screenshots
+          retention-days: 7

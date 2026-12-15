@@ -30,7 +30,7 @@ done
 
 for v in $(docker volume ls -q --filter "$LABEL"); do
   users=$(docker ps -a -q --filter volume="$v")
-  if [ -n "$users" ]; then echo "skip     volume $v: used by container(s) $(echo $users | tr '\n' ' ')"; continue; fi
+  if [ -n "$users" ]; then echo "skip     volume $v: used by container(s) $(echo "$users" | tr '\n' ' ')"; continue; fi
   act volume "$v" "$v"
 done
 

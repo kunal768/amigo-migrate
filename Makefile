@@ -36,6 +36,6 @@ gates: deps ## M0 and M4 gates (scripts/gate_m0.sh, scripts/gate_m4.sh)
 	scripts/gate_m0.sh && scripts/gate_m4.sh
 
 record: deps ui ## Re-record the two demo videos into docs/media/
-	cd frontend && npx playwright test --project recordings && cd .. && scripts/convert_recordings.sh
+	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh
 
 .PHONY: help ui deps demo demo-reset test test-ui e2e gates record

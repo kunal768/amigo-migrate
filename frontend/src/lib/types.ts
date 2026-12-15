@@ -27,6 +27,7 @@ export interface Run {
   sabotage: number
   model: string | null
   config_name: string | null
+  config_file: string
   config_hash: string
   started_by: string | null
   created_at: string

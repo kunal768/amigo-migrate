@@ -1,0 +1,45 @@
+import { spawn, type ChildProcess } from "node:child_process"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+const REPO = path.resolve(import.meta.dirname, "../../..")
+export const PORT = 8770
+export const PASSWORD = "e2e-password-123"
+
+/** Amigo on PORT with only the users seeded and the target reset; restartable on the same state. */
+export class Server {
+  proc: ChildProcess | null = null
+  readonly workDir = mkdtempSync(path.join(tmpdir(), "amigo-rec-"))
+
+  async start(): Promise<void> {
+    this.proc = spawn("uv", ["run", "python", "scripts/e2e_server.py", "--port", String(PORT), "--seed", "users",
+                             "--work-dir", this.workDir], { cwd: REPO, stdio: "ignore", detached: true })
+    for (let i = 0; i < 300; i++) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${PORT}/api/me`)).status === 401) return
+      } catch { /* not up yet */ }
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    throw new Error("server didn't start")
+  }
+
+  /** SIGKILL the whole process group: the API, the run worker, the engine and the stub. */
+  kill(): void {
+    if (this.proc?.pid) process.kill(-this.proc.pid, "SIGKILL")
+    this.proc = null
+  }
+}
+
+export async function apiLogin(user: string) {
+  const res = await fetch(`http://127.0.0.1:${PORT}/api/auth/login`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: user, password: PASSWORD }),
+  })
+  const cookie = res.headers.get("set-cookie")!.split(";")[0]
+  return {
+    cookie,
+    post: (p: string, body: unknown) => fetch(`http://127.0.0.1:${PORT}/api${p}`, {
+      method: "POST", headers: { "content-type": "application/json", cookie, "X-Amigo-Request": "1" }, body: JSON.stringify(body),
+    }).then((r) => r.json()),
+  }
+}

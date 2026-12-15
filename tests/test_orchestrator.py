@@ -213,8 +213,9 @@ def test_untagged_config_differs_from_demo_only_in_tags():
     from amigo.checker.config import load_config
 
     tagged, untagged = load_config(REPO / "configs" / "demo.toml"), load_config(REPO / "configs" / "demo_untagged.toml")
-    assert untagged.model_dump(exclude={"tables": {"__all__": {"columns": {"__all__": {"sensitive"}}}}}) == \
-        tagged.model_dump(exclude={"tables": {"__all__": {"columns": {"__all__": {"sensitive"}}}}})
+    same = {"name": True, "tables": {"__all__": {"columns": {"__all__": {"sensitive"}}}}}
+    assert untagged.model_dump(exclude=same) == tagged.model_dump(exclude=same)
+    assert "untagged" in untagged.name and "synthetic" in untagged.name  # never mistaken for the tagged config
     assert not any(c.sensitive for t in untagged.tables for c in t.columns)
     assert "SYNTHETIC DATA ONLY" in (REPO / "configs" / "demo_untagged.toml").read_text().splitlines()[1]
 
@@ -257,3 +258,25 @@ def test_mixed_malformed_calls_keep_the_generic_reason(tmp_path, target):
                                               max_attempts=1)
     run = orch.run(run_id)
     assert run["failure_reason"] == "attempts_exhausted"
+
+
+def test_engine_runs_are_recorded_when_they_start_not_when_they_finish(tmp_path, target, monkeypatch):
+    """The UI shows a sample or a load live only if the run already knows that engine
+    run's id when its first chunk updates arrive."""
+    at_first_update: dict[str, tuple[str, dict]] = {}
+    real_load = orch_runner.engine.load
+
+    def spying_load(cfg, transforms, db, mode, workers, on_event):
+        def check(event):
+            if event.get("type") == "chunks" and mode not in at_first_update:
+                at_first_update[mode] = (event["run_id"], store.get_run(run_id))
+            on_event(event)
+        return real_load(cfg, transforms, db=db, mode=mode, workers=workers, on_event=check)
+
+    monkeypatch.setattr(orch_runner.engine, "load", spying_load)
+    orch, store, _fake, run_id = orchestrate(tmp_path, [submit()])
+    assert orch.run(run_id)["state"] == "AWAITING_APPROVAL"
+    sample_run, during_sample = at_first_update["sample"]
+    assert sample_run in during_sample["sample_run_ids"]
+    full_run, during_load = at_first_update["full"]
+    assert during_load["load_run_id"] == full_run

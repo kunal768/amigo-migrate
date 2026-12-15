@@ -4,13 +4,16 @@ import { defineConfig, devices } from "@playwright/test"
 // then serves the API and the built UI on one origin. Build the UI first.
 export default defineConfig({
   testDir: "e2e",
+  // Recordings (e2e/recordings) run only through playwright.record.config.ts (make record).
+  // A project-level testIgnore replaces this one, so each project lists them too.
+  testIgnore: ["**/recordings/**"],
   timeout: 60_000,
   workers: 1,
   reporter: [["list"]],
   use: { baseURL: "http://127.0.0.1:8766", trace: "retain-on-failure" },
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], testIgnore: /(auth\.setup|gate)\.(spec\.)?ts/ },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], testIgnore: [/(auth\.setup|gate)\.(spec\.)?ts/, "**/recordings/**"] },
     // The M5 gate changes state (rejects, starts, approves, rolls back), so it runs last.
     { name: "gate", use: { ...devices["Desktop Chrome"] }, dependencies: ["chromium"], testMatch: /gate\.spec\.ts/ },
   ],

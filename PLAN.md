@@ -325,7 +325,7 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - The API lives under `/api` and is same-origin with the UI; never add CORS. Cookie-authenticated mutating requests require `X-Amigo-Request: 1`.
 - API responses never contain a raw value of a tagged column, for any role. A test must fail if one does.
 - A run uses only the config snapshot taken when it started (checker config, endpoint, task), including on resume.
-- The stub model server is reachable only through a test-only endpoint config, never `configs/models.toml`.
+- The stub model server is reachable only through test-only or demo-only endpoint configs (`tests/fixtures/`, `demo/`), never `configs/models.toml`. Only stub endpoints (`stub = true`) can run the sabotage demo.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
 - Keep the checker's functions small and readable. Each check should be easy to explain in an interview.
 

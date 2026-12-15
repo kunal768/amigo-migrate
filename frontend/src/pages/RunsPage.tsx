@@ -52,7 +52,7 @@ export function RunsPage() {
                   <tr key={r.id} className="cursor-pointer hover:bg-muted/50" onClick={() => nav(`/runs/${r.id}`)}>
                     <td className="px-3 py-2"><Link to={`/runs/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-mono text-[12px] text-foreground underline-offset-2 outline-none hover:underline focus-visible:underline">{r.id}</Link></td>
                     <td className="px-3 py-2"><StateBadge state={r.state} /></td>
-                    <td className="px-3 py-2 whitespace-nowrap"><span className="font-mono text-[12px]">legacy → app</span> <span className="text-muted-foreground">· {r.config_name?.split(":")[0]}</span></td>
+                    <td className="px-3 py-2 whitespace-nowrap"><span className="font-mono text-[12px]">legacy → app</span> <span className="text-muted-foreground">· {r.config_file}</span></td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       <span className="inline-flex items-center gap-1">
                         {r.locality === "internal" ? <Lock className="size-3 text-muted-foreground" aria-label="internal" /> : <Globe className="size-3 text-muted-foreground" aria-label="external" />}
@@ -80,7 +80,7 @@ export function RunsPage() {
                     <StateBadge state={r.state} />
                   </div>
                   <p className="text-[12px] text-muted-foreground">
-                    {r.endpoint} · {POLICY[r.policy]}{r.dry_run ? " · dry run" : ""} · {relativeTime(r.created_at)} by {r.started_by}
+                    {r.config_file} · {r.endpoint} · {POLICY[r.policy]}{r.dry_run ? " · dry run" : ""} · {relativeTime(r.created_at)} by {r.started_by}
                   </p>
                   <p className="font-mono text-[12px] tabular-nums">
                     attempt {r.attempt}/{r.max_attempts}

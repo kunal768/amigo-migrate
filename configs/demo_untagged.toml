@@ -15,7 +15,7 @@
 #   {target}     the schema being checked (app_next during a run, app after cutover)
 #   {source_tz}  the zone of the legacy `timestamp` columns
 
-name = "demo: legacy -> app"
+name = "demo, untagged (synthetic data only): legacy -> app"
 source_timezone = "America/New_York"
 target_schema = "app_next"
 quarantine_table = "amigo_meta.rejected_rows"
