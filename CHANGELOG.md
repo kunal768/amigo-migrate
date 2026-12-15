@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Rate-limit handling.** HTTP 429 and 503 responses are retried with
+  exponential backoff and jitter, honouring `Retry-After`, a retry delay in the
+  error body, and `x-ratelimit-reset-*` headers. Retries are not malformed
+  calls or failed attempts, but their waits count toward the run's wall-clock
+  budget, and each one is recorded as a `model_retry` event (provider, status,
+  wait). A request larger than the endpoint's per-minute token limit fails the
+  attempt with `request_too_large` instead of being retried; a used-up daily
+  quota fails the run with `quota_exhausted`.
+- **Endpoint settings** `tokens_per_minute` (keeps prompts under 7/8 of it, so
+  compaction comes first), `min_request_interval_s` (pacing) and
+  `max_rate_limit_retries`.
+- **Hosted free-tier endpoints** in `configs/models.toml`: three Groq models
+  and Gemini 4 Hydrogen, all `external`.
+- `scripts/eval_models.py`: a small, resumable model evaluation of dry runs.
+
 ## [0.1.0] - 2026-12-15
 
 First release. Amigo runs Postgres-to-Postgres data migrations whose SQL

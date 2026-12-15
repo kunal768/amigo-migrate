@@ -162,7 +162,7 @@ class Orchestrator:
                 result = ctx.agent.attempt(attempt, text)
                 self._event(ctx.run_id, "PLANNING", attempt, "attempt_finished", self._attempt_payload(ctx, result))
                 if result.failure:
-                    if result.failure.startswith("budget_"):
+                    if result.failure.startswith("budget_") or result.failure == "quota_exhausted":
                         return self._fail(ctx, result.failure, result.detail)
                     ctx.agent.record_failure([f"agent:{result.failure}"])
                     findings_text = self._retry_text(ctx, attempt, [], f"{result.failure}: {result.detail}")
@@ -359,7 +359,7 @@ class Orchestrator:
         budget = Budget(
             max_tokens=budgets["max_tokens"], max_cost_usd=budgets["max_cost_usd"],
             max_wall_seconds=budgets["max_wall_seconds"],
-            context_limit_tokens=int(endpoint.context_window * budgets["context_fraction"]) - endpoint.max_output_tokens,
+            context_limit_tokens=endpoint.prompt_token_limit(budgets["context_fraction"]),
             max_output_tokens=endpoint.max_output_tokens, clock=self.clock,
         )
         exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker())

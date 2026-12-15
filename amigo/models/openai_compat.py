@@ -10,8 +10,20 @@ from typing import Any
 
 import httpx
 
-from amigo.models.base import Completion, Message, ModelError, ModelRefused, ModelTimeout, ToolCall, ToolSpec
+from amigo.models.base import (
+    Completion,
+    Message,
+    ModelError,
+    ModelQuotaExhausted,
+    ModelRateLimited,
+    ModelRefused,
+    ModelRequestTooLarge,
+    ModelTimeout,
+    ToolCall,
+    ToolSpec,
+)
 from amigo.models.endpoints import Endpoint
+from amigo.models.ratelimit import classify_error, limits_from_headers
 
 
 class OpenAICompatibleClient:
@@ -41,8 +53,22 @@ class OpenAICompatibleClient:
             raise ModelError(f"request failed: {exc}") from exc
         latency = time.monotonic() - started
         if resp.status_code >= 400:
-            raise ModelError(f"HTTP {resp.status_code}: {resp.text[:500]}")
-        return _parse(resp.json(), latency)
+            raise _error(resp)
+        completion = _parse(resp.json(), latency)
+        completion.rate_limit = limits_from_headers(resp.headers)
+        return completion
+
+
+def _error(resp: httpx.Response) -> ModelError:
+    kind, hints = classify_error(resp.status_code, resp.headers, resp.text)
+    detail = resp.text[:500]
+    if kind == "too_large":
+        return ModelRequestTooLarge(f"HTTP {resp.status_code}: request larger than the endpoint's limit: {detail}")
+    if kind == "daily_quota":
+        return ModelQuotaExhausted(f"HTTP {resp.status_code}: daily quota used up: {detail}")
+    if kind == "rate_limited":
+        return ModelRateLimited(resp.status_code, detail, hints)
+    return ModelError(f"HTTP {resp.status_code}: {detail}")
 
 
 def _message_json(m: Message) -> dict[str, Any]:

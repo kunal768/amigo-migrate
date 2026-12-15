@@ -21,6 +21,9 @@ class Prices(BaseModel):
     output: float = 0.0
 
 
+TPM_PROMPT_SHARE = 0.875  # 7,000 of an 8,000 tokens-per-minute limit
+
+
 class Endpoint(BaseModel):
     model_config = ConfigDict(extra="forbid")  # an `api_key = "..."` field is rejected
 
@@ -36,6 +39,13 @@ class Endpoint(BaseModel):
     supports_strict_schema: bool = False
     supports_prompt_caching: bool = False
     max_malformed_calls_per_attempt: int = 3
+    # Rate limits. tokens_per_minute: the endpoint's per-minute token limit; a single prompt larger than
+    # this can never be sent, and the prompt budget stays under ~7/8 of it so compaction happens first.
+    # min_request_interval_s: the least time between two requests (pacing for unknown limits).
+    # max_rate_limit_retries: 429/503 retries per call; their waits count toward the run's wall clock.
+    tokens_per_minute: int | None = Field(default=None, gt=0)
+    min_request_interval_s: float = Field(default=0.0, ge=0)
+    max_rate_limit_retries: int = Field(default=8, ge=0)
     prices: Prices = Prices()
     # The stub model server (scripts/stub_model.py), for tests and the demo. Only a
     # stub endpoint can run the sabotage demo; configs/models.toml never has one.
@@ -45,6 +55,14 @@ class Endpoint(BaseModel):
         """The same stub, on the path where attempt 1 submits planted bug 1."""
         base, _, version = self.base_url.rstrip("/").rpartition("/")
         return self.model_copy(update={"base_url": f"{base}/sabotage/{version}"})
+
+    def prompt_token_limit(self, context_fraction: float) -> int:
+        """The largest prompt a run may send: a share of the context window, less the output, and
+        under the per-minute token limit with room to spare."""
+        limit = int(self.context_window * context_fraction) - self.max_output_tokens
+        if self.tokens_per_minute:
+            limit = min(limit, int(self.tokens_per_minute * TPM_PROMPT_SHARE))
+        return limit
 
     def api_key(self) -> str | None:
         if not self.api_key_env:

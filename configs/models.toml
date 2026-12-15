@@ -28,6 +28,71 @@ supports_prompt_caching = false
 max_malformed_calls_per_attempt = 3
 prices = { input = 0, cached_input = 0, output = 0 }
 
+# ---------------------------------------------------------------- hosted, free tiers
+# External endpoints: use them only with configs/demo_untagged.toml (synthetic
+# data, no sensitive tags). Limits checked 2026-12-15 from the providers' docs and
+# response headers. Groq free tier: 8K tokens/min, 10 requests/min, 100 requests/day
+# and 200K tokens/day per model.
+
+[endpoints.groq-gpt-oss-120b]
+base_url = "https://api.groq.com/openai/v1"
+model = "openai/gpt-oss-120b"
+api_key_env = "GROQ_API_KEY"
+locality = "external"     # third-party service: untagged configs only (configs/demo_untagged.toml)
+context_window = 131072
+max_output_tokens = 4096  # includes reasoning tokens
+timeout_seconds = 120
+supports_tools = true
+supports_strict_schema = false
+supports_prompt_caching = false
+tokens_per_minute = 8000  # free tier: prompts stay under ~7,000 tokens, so compaction comes first
+min_request_interval_s = 6  # free tier: 10 requests per minute
+prices = { input = 0, cached_input = 0, output = 0 }  # free tier
+
+[endpoints.groq-qwen3-8-27b]
+base_url = "https://api.groq.com/openai/v1"
+model = "qwen/qwen3.8-27b"
+api_key_env = "GROQ_API_KEY"
+locality = "external"     # third-party service: untagged configs only (configs/demo_untagged.toml)
+context_window = 131072
+max_output_tokens = 4096  # includes reasoning tokens
+timeout_seconds = 120
+supports_tools = true
+supports_strict_schema = false
+supports_prompt_caching = false
+tokens_per_minute = 8000  # free tier: prompts stay under ~7,000 tokens, so compaction comes first
+min_request_interval_s = 6  # free tier: 10 requests per minute
+prices = { input = 0, cached_input = 0, output = 0 }  # free tier
+
+[endpoints.groq-gpt-oss-20b]
+base_url = "https://api.groq.com/openai/v1"
+model = "openai/gpt-oss-20b"
+api_key_env = "GROQ_API_KEY"
+locality = "external"     # third-party service: untagged configs only (configs/demo_untagged.toml)
+context_window = 131072
+max_output_tokens = 4096  # includes reasoning tokens
+timeout_seconds = 120
+supports_tools = true
+supports_strict_schema = false
+supports_prompt_caching = false
+tokens_per_minute = 8000  # free tier: prompts stay under ~7,000 tokens, so compaction comes first
+min_request_interval_s = 6  # free tier: 10 requests per minute
+prices = { input = 0, cached_input = 0, output = 0 }  # free tier
+
+[endpoints.gemini-4-hydrogen]
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+model = "gemini-4-hydrogen"   # the one Gemini 4 model with a free tier
+api_key_env = "GEMINI_API_KEY"
+locality = "external"
+context_window = 1048576
+max_output_tokens = 8192  # reasoning can't be turned off and counts as output
+timeout_seconds = 180
+supports_tools = true
+supports_strict_schema = false
+supports_prompt_caching = false
+min_request_interval_s = 15  # free-tier limits aren't published: pace conservatively
+prices = { input = 0, cached_input = 0, output = 0 }  # free tier
+
 # Example external endpoint through a gateway (uncomment and adjust):
 # [endpoints.gateway]
 # base_url = "https://litellm.example.internal/v1"
