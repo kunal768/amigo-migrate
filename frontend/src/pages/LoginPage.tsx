@@ -5,6 +5,7 @@ import { api, ApiError } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Logo } from "@/components/Logo"
 
 export function LoginPage() {
   const [username, setUsername] = useState("")
@@ -33,7 +34,7 @@ export function LoginPage() {
       <div className="w-full max-w-sm space-y-6">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-            <span className="grid size-7 place-items-center rounded-md bg-primary font-mono text-[13px] text-primary-foreground" aria-hidden>a</span>
+            <Logo size={28} />
             Amigo
           </div>
           <p className="text-muted-foreground">Verified data migrations. Sign in to continue.</p>

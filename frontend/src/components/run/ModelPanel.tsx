@@ -1,6 +1,7 @@
 import type { Run, RunEvent } from "@/lib/types"
 import { duration, num, usd } from "@/lib/format"
 import { LocalityBadge } from "./badges"
+import { ScrollRegion } from "@/components/ScrollRegion"
 
 export function ModelPanel({ run, events }: { run: Run; events: RunEvent[] }) {
   const calls = events.filter((e) => e.type === "model_call")
@@ -23,7 +24,7 @@ export function ModelPanel({ run, events }: { run: Run; events: RunEvent[] }) {
           Answered by <span className="font-mono text-foreground">{answered.length ? answered.join(", ") : run.model ?? "–"}</span>
         </p>
       </header>
-      <div className="overflow-x-auto">
+      <ScrollRegion label="Model calls per attempt">
         <table className="w-full text-[12px] tabular-nums">
           <thead className="text-left text-muted-foreground">
             <tr>
@@ -62,7 +63,7 @@ export function ModelPanel({ run, events }: { run: Run; events: RunEvent[] }) {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollRegion>
     </section>
   )
 }

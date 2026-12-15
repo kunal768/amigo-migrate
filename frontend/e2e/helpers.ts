@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { expect, type Page } from "@playwright/test"
 
-export interface Seeds { tool_text: string; failed: string; awaiting: string; password: string }
+export interface Seeds { rolled_back: string; tool_text: string; failed: string; dry: string; awaiting: string; password: string }
 export const seeds = (): Seeds => JSON.parse(readFileSync(new URL("./.seed.json", import.meta.url), "utf8"))
 
 export async function setTheme(page: Page, theme: "dark" | "light") {

@@ -311,13 +311,28 @@ def create_app(
             "policies": ["masked", "schema_only", "raw"],
         }
 
+    def with_stats(views: list[dict]) -> list[dict]:
+        """Rows moved, chunks and checks for each run: two batched ledger queries."""
+        by_db: dict[str, dict[str, dict]] = {"target": {}, "staging": {}}
+        for v in views:
+            if v["load_run_id"]:
+                by_db["target"][v["load_run_id"]] = v
+            elif v["sample_run_ids"]:
+                by_db["staging"][v["sample_run_ids"][-1]] = v
+        for v in views:
+            v.update(rows_moved=None, chunks_done=None, chunks_total=None, checks_passed=None, checks_total=None)
+        for db, engine_runs in by_db.items():
+            for engine_run_id, stats in _engine_stats(db, list(engine_runs)).items():
+                engine_runs[engine_run_id].update(stats)
+        return views
+
     @app.get("/api/runs")
     def list_runs(_=Depends(require("read"))):
-        return [run_view(r) for r in store.list_runs()]
+        return with_stats([run_view(r) for r in store.list_runs()])
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str, _=Depends(require("read"))):
-        return run_view(get_run_or_404(run_id))
+        return with_stats([run_view(get_run_or_404(run_id))])[0]
 
     @app.post("/api/runs/{run_id}/resume", status_code=202)
     def resume_run(run_id: str, ctx=Depends(require("operate"))):
@@ -573,6 +588,26 @@ def _ledger_chunks(db: str, engine_run_id: str) -> list[dict]:
             return []
         cols = [d.name for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def _engine_stats(db: str, engine_run_ids: list[str]) -> dict[str, dict]:
+    if not engine_run_ids:
+        return {}
+    try:
+        with connect_reader(db) as conn:
+            rows = conn.execute(
+                """
+                SELECT c.run_id, count(*), count(*) FILTER (WHERE c.status = 'done'),
+                       sum(c.loaded_rows) FILTER (WHERE c.status = 'done'),
+                       (r.report ->> 'checks_passed')::int, (r.report ->> 'checks_total')::int
+                FROM amigo_meta.chunks c JOIN amigo_meta.runs r USING (run_id)
+                WHERE c.run_id = ANY(%s)
+                GROUP BY c.run_id, r.report
+                """, (engine_run_ids,)).fetchall()
+    except psycopg.errors.UndefinedTable:
+        return {}
+    return {r[0]: {"chunks_total": r[1], "chunks_done": r[2], "rows_moved": int(r[3] or 0),
+                   "checks_passed": r[4], "checks_total": r[5]} for r in rows}
 
 
 def _estimated_rows(tables: list[str]) -> dict[str, int]:

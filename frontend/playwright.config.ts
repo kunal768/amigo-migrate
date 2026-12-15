@@ -10,7 +10,9 @@ export default defineConfig({
   use: { baseURL: "http://127.0.0.1:8766", trace: "retain-on-failure" },
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], testIgnore: /auth\.setup\.ts/ },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], testIgnore: /(auth\.setup|gate)\.(spec\.)?ts/ },
+    // The M5 gate changes state (rejects, starts, approves, rolls back), so it runs last.
+    { name: "gate", use: { ...devices["Desktop Chrome"] }, dependencies: ["chromium"], testMatch: /gate\.spec\.ts/ },
   ],
   webServer: {
     command: "cd .. && uv run python scripts/e2e_server.py --port 8766",

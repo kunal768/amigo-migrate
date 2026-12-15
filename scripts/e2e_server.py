@@ -1,45 +1,80 @@
-"""Seed realistic runs into a scratch state database and serve the API + built UI.
+"""Seed a coherent set of runs into a scratch state database, then serve the
+API and the built UI on one origin. For the UI's end-to-end tests and
+screenshots only.
 
-For the UI's end-to-end tests and screenshots. Runs go through the real
-orchestrator and engine against the development databases; the model is the
-scripted fake client. Resets the development target first.
+Runs go through the real orchestrator, engine and checker against the
+development databases. The model is a scripted fake whose answers, model
+names, token counts and latencies agree with each run's endpoint; it really
+waits for each call's latency, so durations add up. Runs started from the UI
+use the stub model server (scripts/stub_model.py), started here.
 
-    uv run python scripts/e2e_server.py --port 8766 --seed-file frontend/e2e/.seed.json
+    uv run python scripts/e2e_server.py --port 8766
 """
 
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
 
 BUGS = REPO / "tests" / "planted_bugs"
-STUB_MODELS = REPO / "tests" / "fixtures" / "models_stub.toml"
+MODELS = REPO / "tests" / "fixtures" / "models_e2e.toml"
+STUB_PORT = 11556
 PASSWORD = "e2e-password-123"
 USERS = {"ada": ["admin"], "oscar": ["operator"], "april": ["approver"], "vera": ["viewer"],
          "solo": ["operator", "approver"]}
 
 
-def fenced(customers="correct.customers.sql", orders="correct.orders.sql"):
+def sql(name: str) -> str:
+    """A transform as a model would write it: the test annotations stripped."""
+    lines = (BUGS / name).read_text().splitlines()
+    body = [ln for ln in lines if not ln.lstrip().startswith("--")]
+    return re.sub(r"\s+--.*$", "", "\n".join(body), flags=re.MULTILINE).strip()
+
+
+def fenced(model: str, latency: float, tokens: tuple[int, int], customers="correct.customers.sql",
+           orders="correct.orders.sql"):
     from amigo.models import Completion
 
-    files = {"customers": BUGS / customers, "orders": BUGS / orders}
-    return Completion(text="\n".join(f"```sql\n-- table: {t}\n{p.read_text()}\n```" for t, p in files.items()),
-                      input_tokens=2400, output_tokens=520, latency_s=3.2, model="stub-correct-transforms")
+    def answer(_messages):
+        time.sleep(latency)  # a real wait: run durations must cover model time
+        text = "\n\n".join(f"```sql\n-- table: {t}\n{sql(f)}\n```" for t, f in (("customers", customers), ("orders", orders)))
+        return Completion(text=text, input_tokens=tokens[0], output_tokens=tokens[1], latency_s=latency, model=model)
+    return answer
 
 
-def text_tool_call():
+def text_tool_call(latency: float, tokens: tuple[int, int]):
     from amigo.models import Completion
 
-    return Completion(text='{"name": "submit_transform", "arguments": {"table": "customers", "sql": "..."}}',
-                      input_tokens=1900, output_tokens=60, latency_s=1.4, model="qwen2.5-coder:7b")
+    def answer(_messages):
+        time.sleep(latency)
+        return Completion(text='{"name": "submit_transform", "arguments": {"table": "customers", "sql": "INSERT INTO ..."}}',
+                          input_tokens=tokens[0], output_tokens=tokens[1], latency_s=latency, model="qwen2.5-coder:7b")
+    return answer
 
 
-def seed(state_db: Path) -> dict:
+def private_configs(work: Path) -> tuple[Path, Path]:
+    """Copies of configs/ and the endpoint fixture, so admin edits in the tests
+    never touch the repo. Seed paths are made absolute."""
+    configs = work / "configs"
+    configs.mkdir()
+    for f in (REPO / "configs").glob("*.toml"):
+        if f.stem != "models":
+            (configs / f.name).write_text(f.read_text().replace('"../seed/', f'"{REPO}/seed/'))
+    models = work / "models.toml"
+    models.write_text(MODELS.read_text())
+    return configs, models
+
+
+def seed(state_db: Path, configs: Path, models: Path) -> dict:
     from amigo.auth import AuthStore
     from amigo.checker.config import load_config
     from amigo.models.fake import FakeModelClient
@@ -52,24 +87,54 @@ def seed(state_db: Path) -> dict:
     for user, roles in USERS.items():
         auth.create_user(user, PASSWORD, roles)
     store = Store(state_db)
+    audit = store.add_audit
 
-    def run(script, **opts):
+    def run(script, started_by: str, config="demo", **opts):
         fake = FakeModelClient(script)
         orch = Orchestrator(store, client_factory=lambda ep: fake)
-        run_id = orch.start(RunOptions(config_path=str(REPO / "configs" / "demo.toml"), models_path=str(STUB_MODELS),
-                                       **opts))
+        run_id = orch.start(RunOptions(config_path=str(configs / f"{config}.toml"), models_path=str(models),
+                                       started_by=started_by, **opts))
+        r = store.get_run(run_id)
+        audit(started_by, "operator", "run_started", run_id, {"config": config, "endpoint": r["endpoint"],
+              "policy": r["policy"], "dry_run": bool(r["dry_run"]), "config_hash": r["config_hash"]})
         state = orch.run(run_id)["state"]
         print(f"seeded {run_id}: {state}", flush=True)
-        return run_id
+        return orch, run_id
 
-    seeds = {
-        "tool_text": run([text_tool_call()] * 6, use_tools=True, max_attempts=2, started_by="oscar"),
-        "failed": run([fenced(orders="bug7_chunk_boundary_off_by_one.orders.sql")] * 2, max_attempts=2,
-                      started_by="oscar"),
-        "awaiting": run([fenced("bug1_null_email_dropped.customers.sql"), fenced()], started_by="solo"),
-    }
-    seeds["password"] = PASSWORD
-    return seeds
+    audit("ada", "admin", "login", None, {"client": "10.0.4.12"})
+    auth.create_token("oscar", "nightly-ci", ttl_s=90 * 86400)  # a CI job that starts dry runs
+    audit("ada", "admin", "token_created", None, {"username": "oscar", "name": "nightly-ci", "expires_in_days": 90})
+    audit("vera", "-", "login_failed", None, {"client": "10.0.4.31"})
+    audit("vera", "viewer", "login", None, {"client": "10.0.4.31"})
+
+    # 1. A run that was approved, cut over, then rolled back.
+    orch, rolled = run([fenced("llama-3.3-70b-instruct", 2.4, (2310, 512))], "oscar", endpoint="vllm-internal")
+    h = store.get_run(rolled)["config_hash"]
+    orch.approve(rolled, "april")
+    audit("april", "approver", "approved", rolled, {"config_hash": h})
+    orch.rollback(rolled, "april")
+    audit("april", "approver", "rolled_back", rolled, {"config_hash": h})
+
+    # 2. A laptop model that writes its tool calls as plain text.
+    _, tool_text = run([text_tool_call(1.3 + 0.1 * i, (1890 + 140 * i, 58)) for i in range(6)], "oscar",
+                       endpoint="local-qwen", use_tools=True, max_attempts=2)
+    audit("vera", "viewer", "denied", None, {"permission": "operate", "method": "POST", "path": "/api/runs"})
+
+    # 3. The same model in fenced-SQL mode: valid SQL, but it fails the checks twice.
+    _, failed = run([fenced("qwen2.5-coder:7b", 3.1, (2120, 431), orders="bug7_chunk_boundary_off_by_one.orders.sql"),
+                     fenced("qwen2.5-coder:7b", 2.8, (2860, 446), orders="bug4_amount_rounded.orders.sql")],
+                    "oscar", endpoint="local-qwen", use_tools=False, max_attempts=2)
+
+    # 4. A dry run of the untagged (synthetic data) config on an external endpoint.
+    _, dry = run([fenced("gpt-oss-120b", 1.9, (2290, 498))], "solo", config="demo_untagged",
+                 endpoint="gateway-external", policy="raw", dry_run=True)
+
+    # 5. Waiting for approval: attempt 1 drops customers with no email, attempt 2 is right.
+    _, awaiting = run([fenced("llama-3.3-70b-instruct", 2.6, (2310, 509), customers="bug1_null_email_dropped.customers.sql"),
+                       fenced("llama-3.3-70b-instruct", 2.2, (3070, 516))], "solo", endpoint="vllm-internal")
+
+    return {"rolled_back": rolled, "tool_text": tool_text, "failed": failed, "dry": dry, "awaiting": awaiting,
+            "password": PASSWORD}
 
 
 def main() -> int:
@@ -77,16 +142,24 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--seed-file", default=str(REPO / "frontend" / "e2e" / ".seed.json"))
     args = ap.parse_args()
-    state_db = Path(tempfile.mkdtemp(prefix="amigo-e2e-")) / "state.sqlite"
+    work = Path(tempfile.mkdtemp(prefix="amigo-e2e-"))
+    state_db = work / "state.sqlite"
     os.environ["AMIGO_STATE_DB"] = str(state_db)
-    seeds = seed(state_db)
+    configs, models = private_configs(work)
+    seeds = seed(state_db, configs, models)
     Path(args.seed_file).write_text(json.dumps(seeds, indent=2))
+
+    # The stub model for runs started from the UI: catches bug 1 first, then answers correctly.
+    from stub_model import make_server
+
+    stub = make_server(STUB_PORT, ["bug1_null_email_dropped.customers.sql", "correct"])
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
 
     import uvicorn
 
     from amigo.api.app import create_app
 
-    app = create_app(state_db=state_db, models_path=STUB_MODELS, ui_dist=REPO / "frontend" / "dist")
+    app = create_app(state_db=state_db, models_path=models, configs_dir=configs, ui_dist=REPO / "frontend" / "dist")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 

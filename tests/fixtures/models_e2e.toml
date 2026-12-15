@@ -1,0 +1,43 @@
+# TEST-ONLY endpoint config for the UI's end-to-end tests and screenshots
+# (scripts/e2e_server.py). Never copy these endpoints into configs/models.toml.
+default_endpoint = "vllm-internal"
+
+[budgets]
+max_tokens = 400000
+max_cost_usd = 5.0
+max_wall_seconds = 1800
+context_fraction = 0.9
+
+[endpoints.vllm-internal]       # a self-hosted model behind the firewall
+base_url = "http://vllm.internal:8000/v1"
+model = "llama-3.3-70b-instruct"
+locality = "internal"
+context_window = 131072
+supports_tools = false
+prices = { input = 0, cached_input = 0, output = 0 }
+
+[endpoints.local-qwen]          # a laptop model via Ollama
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5-coder:7b"
+locality = "internal"
+context_window = 16384
+supports_tools = true
+prices = { input = 0, cached_input = 0, output = 0 }
+
+[endpoints.gateway-external]    # a third-party service through a gateway (untagged configs only)
+base_url = "https://llm-gateway.example.com/v1"
+model = "gpt-oss-120b"
+api_key_env = "AMIGO_E2E_GATEWAY_KEY"
+locality = "external"
+context_window = 131072
+supports_tools = false
+supports_prompt_caching = true
+prices = { input = 0.6, cached_input = 0.15, output = 2.4 }
+
+[endpoints.stub]                # the stub model server started by e2e_server.py (runs started from the UI)
+base_url = "http://127.0.0.1:11556/v1"
+model = "amigo-stub-replay"
+locality = "internal"
+context_window = 32768
+supports_tools = false
+prices = { input = 0, cached_input = 0, output = 0 }

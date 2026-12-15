@@ -9,6 +9,9 @@ import { AppShell, useMe } from "@/components/AppShell"
 import { LoginPage } from "@/pages/LoginPage"
 import { RunDetailPage } from "@/pages/RunDetailPage"
 import { RunsPage } from "@/pages/RunsPage"
+import { NewRunPage } from "@/pages/NewRunPage"
+import { AuditPage } from "@/pages/AuditPage"
+import { AdminPage } from "@/pages/AdminPage"
 import { useTheme } from "@/lib/theme"
 import { ApiError } from "@/lib/api"
 
@@ -26,8 +29,8 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return children
 }
 
-function Coming({ what }: { what: string }) {
-  return <p className="mx-auto w-full max-w-[1600px] px-4 py-6 text-muted-foreground">{what} arrives in a later build step.</p>
+function NotFound() {
+  return <p className="mx-auto w-full max-w-[1600px] px-4 py-6 text-muted-foreground">There's nothing here. Go back to the runs list.</p>
 }
 
 function App() {
@@ -38,10 +41,11 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route element={<RequireAuth><AppShell /></RequireAuth>}>
           <Route index element={<RunsPage />} />
+          <Route path="runs/new" element={<NewRunPage />} />
           <Route path="runs/:id" element={<RunDetailPage />} />
-          <Route path="audit" element={<Coming what="The audit log" />} />
-          <Route path="admin/*" element={<Coming what="Admin" />} />
-          <Route path="*" element={<Coming what="This page" />} />
+          <Route path="audit" element={<AuditPage />} />
+          <Route path="admin/*" element={<AdminPage />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
       <Toaster theme={theme} position="bottom-right" richColors closeButton />

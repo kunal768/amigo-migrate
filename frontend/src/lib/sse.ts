@@ -93,7 +93,14 @@ export function useRunEvents(runId: string) {
         buffer.current.push(e) // batch renders: many events can arrive in one frame
         if (!frame) frame = requestAnimationFrame(flush)
       },
-      setStatus,
+      (s) => {
+        // "Up to date" must never show before the last events are on screen.
+        if (s === "ended" && buffer.current.length) {
+          if (frame) cancelAnimationFrame(frame)
+          flush()
+        }
+        setStatus(s)
+      },
     )
     return () => {
       stop()

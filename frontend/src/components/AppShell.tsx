@@ -6,6 +6,7 @@ import type { Me } from "@/lib/types"
 import { setTheme, useTheme } from "@/lib/theme"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { Logo } from "@/components/Logo"
 
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), retry: false, staleTime: 60_000 })
@@ -29,7 +30,7 @@ export function AppShell() {
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
         <div className="mx-auto flex h-12 max-w-[1600px] items-center gap-4 px-4">
           <Link to="/" className="flex items-center gap-2 font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
-            <span className="grid size-6 place-items-center rounded-md bg-primary font-mono text-[12px] text-primary-foreground" aria-hidden>a</span>
+            <Logo size={24} />
             Amigo
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">

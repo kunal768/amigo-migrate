@@ -1,38 +1,53 @@
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs"
 import AxeBuilder from "@axe-core/playwright"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { login, openRun, seeds, setTheme } from "./helpers"
 
 const OUT = new URL("./screenshots/", import.meta.url).pathname
+const AXE = `${OUT}axe.json`
 const VIEWPORTS = { desktop: { width: 1440, height: 900 }, mobile: { width: 390, height: 844 } }
-const results: Record<string, unknown> = {}
+
+type Shot = { user: string | null; open: (page: Page) => Promise<void> }
+const RUN = (key: keyof ReturnType<typeof seeds>) => async (page: Page) => { await openRun(page, seeds()[key]); await page.waitForTimeout(600) }
+const PATH = (path: string, ready: (page: Page) => Promise<void>) => async (page: Page) => { await page.goto(path); await ready(page); await page.waitForLoadState("networkidle") }
+
+const SHOTS: Record<string, Shot> = {
+  login: { user: null, open: PATH("/login", (p) => expect(p.getByRole("button", { name: "Sign in" })).toBeVisible()) },
+  runs: { user: "april", open: PATH("/", (p) => expect(p.getByText(seeds().awaiting).filter({ visible: true }).first()).toBeVisible()) },
+  new_run: { user: "oscar", open: PATH("/runs/new", (p) => expect(p.getByText("What this run will check")).toBeVisible()) },
+  awaiting: { user: "april", open: RUN("awaiting") },
+  awaiting_starter: { user: "solo", open: RUN("awaiting") },
+  failed: { user: "april", open: RUN("failed") },
+  tool_text: { user: "april", open: RUN("tool_text") },
+  dry_run: { user: "april", open: RUN("dry") },
+  rolled_back: { user: "april", open: RUN("rolled_back") },
+  audit: { user: "vera", open: PATH("/audit", (p) => expect(p.getByTestId("audit-table")).toBeVisible()) },
+  admin_users: { user: "ada", open: PATH("/admin/users", (p) => expect(p.getByTestId("users")).toBeVisible()) },
+  admin_endpoints: { user: "ada", open: PATH("/admin/endpoints", (p) => expect(p.getByText("vllm-internal")).toBeVisible()) },
+  admin_tags: { user: "ada", open: PATH("/admin/tags", (p) => expect(p.getByText("Sensitive").first()).toBeVisible()) },
+  admin_settings: { user: "ada", open: PATH("/admin/settings", (p) => expect(p.getByText("Separation of duties")).toBeVisible()) },
+}
 
 for (const theme of ["dark", "light"] as const) {
   for (const [vp, size] of Object.entries(VIEWPORTS)) {
-    for (const page_ of ["login", "awaiting", "awaiting_starter", "failed", "tool_text"] as const) {
-      test(`${page_} · ${theme} · ${vp}`, async ({ page }) => {
+    for (const [name, shot] of Object.entries(SHOTS)) {
+      test(`${name} · ${theme} · ${vp}`, async ({ page }) => {
         mkdirSync(`${OUT}full`, { recursive: true })
         await page.setViewportSize(size)
         await setTheme(page, theme)
-        if (page_ === "login") {
-          await page.goto("/login")
-          await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible()
-        } else {
-          // awaiting_starter: the same run seen by solo, who started it (separation of duties)
-          await login(page, page_ === "awaiting_starter" ? "solo" : "april")
-          await openRun(page, seeds()[page_ === "awaiting_starter" ? "awaiting" : page_])
-          await page.waitForTimeout(600) // Shiki highlighting and grid paint
-        }
-        const name = `${page_}-${theme}-${vp}`
-        await page.screenshot({ path: `${OUT}${name}.png` }) // what a person sees at this size
-        await page.screenshot({ path: `${OUT}full/${name}.png`, fullPage: true })
-        // No horizontal scrolling at any width.
+        if (shot.user) await login(page, shot.user)
+        await shot.open(page)
+        const file = `${name}-${theme}-${vp}`
+        await page.screenshot({ path: `${OUT}${file}.png` }) // what a person sees at this size
+        await page.screenshot({ path: `${OUT}full/${file}.png`, fullPage: true })
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
         expect(overflow, "horizontal overflow (px)").toBeLessThanOrEqual(0)
         const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()
-        results[name] = axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help,
+        const results = existsSync(AXE) ? JSON.parse(readFileSync(AXE, "utf8")) : {}
+        results[file] = axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help,
                                                      targets: v.nodes.slice(0, 3).map((n) => n.target.join(" ")) }))
-        writeFileSync(`${OUT}axe.json`, JSON.stringify(results, null, 2))
+        writeFileSync(AXE, JSON.stringify(results, null, 2))
+        expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 2).join(", ")}`)).toEqual([])
       })
     }
   }

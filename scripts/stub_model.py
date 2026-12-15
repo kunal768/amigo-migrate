@@ -15,6 +15,7 @@ must never point at it (a test checks this).
 import argparse
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,12 +23,18 @@ BUGS = Path(__file__).resolve().parent.parent / "tests" / "planted_bugs"
 TABLES = ("customers", "orders")
 
 
+def _as_model_writes_it(path: Path) -> str:
+    """The transform without the test annotations (comment lines)."""
+    lines = [ln for ln in path.read_text().splitlines() if not ln.lstrip().startswith("--")]
+    return "\n".join(ln.split("  --")[0].rstrip() for ln in lines).strip()
+
+
 def answer_for(step: str) -> str:
     """'correct' or a planted-bug file name: fenced SQL for every table."""
     files = {t: BUGS / f"correct.{t}.sql" for t in TABLES}
     if step != "correct":
         files[step.split(".")[-2]] = BUGS / step
-    return "\n".join(f"```sql\n-- table: {t}\n{files[t].read_text().strip()}\n```" for t in TABLES)
+    return "\n".join(f"```sql\n-- table: {t}\n{_as_model_writes_it(files[t])}\n```" for t in TABLES)
 
 
 def make_server(port: int, script: list[str]) -> ThreadingHTTPServer:
@@ -40,6 +47,7 @@ def make_server(port: int, script: list[str]) -> ThreadingHTTPServer:
                 step = script[min(calls["n"], len(script) - 1)]
                 calls["n"] += 1
             prompt_chars = sum(len(m.get("content") or "") for m in body.get("messages", []))
+            time.sleep(0.8)  # behave like a (fast) model, so durations look plausible
             payload = {"model": body.get("model", "stub"), "choices": [{"finish_reason": "stop", "message": {
                 "role": "assistant", "content": answer_for(step)}}],
                 "usage": {"prompt_tokens": prompt_chars // 4, "completion_tokens": 300}}

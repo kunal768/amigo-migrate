@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Check, Undo2, UserCheck, X } from "lucide-react"
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Gate } from "@/components/Gate"
 import { num } from "@/lib/format"
 import { useQuery } from "@tanstack/react-query"
 
@@ -29,6 +29,22 @@ export function ApprovalPanel({ run, me }: { run: Run; me: Me }) {
   const r = report.data?.report
 
   const blocked = !canDecide ? "Needs the approver role." : startedIt ? "You started this run." : null
+  const bar = useRef<HTMLDivElement>(null)
+
+  // The bar is fixed to the bottom of the viewport; reserve its height under the page
+  // (--approval-bar-h) so the last row of every panel can scroll into view above it.
+  const visible = awaiting || done
+  useEffect(() => {
+    const el = bar.current
+    const root = document.documentElement
+    if (!el || !visible) {
+      root.style.removeProperty("--approval-bar-h")
+      return
+    }
+    const ro = new ResizeObserver(() => root.style.setProperty("--approval-bar-h", `${el.offsetHeight}px`))
+    ro.observe(el)
+    return () => { ro.disconnect(); root.style.removeProperty("--approval-bar-h") }
+  }, [visible])
 
   // Keyboard: A approves, R rejects, while no field has focus.
   useEffect(() => {
@@ -46,7 +62,7 @@ export function ApprovalPanel({ run, me }: { run: Run; me: Me }) {
   if (!awaiting && !done) return null
 
   return (
-    <div className="sticky bottom-0 z-20 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80" data-testid="approval-panel">
+    <div ref={bar} className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-card/95 shadow-[0_-4px_16px_-8px_rgb(0_0_0/0.25)] backdrop-blur supports-[backdrop-filter]:bg-card/85" data-testid="approval-panel">
       <div className="mx-auto flex max-w-[1600px] flex-row flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:py-3">
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-[12px] [&>div:not(:last-child)]:hidden sm:[&>div:not(:last-child)]:block">
           <div><dt className="text-muted-foreground">Tables</dt><dd className="font-mono">{r ? new Set(r.checks.map((c) => c.table).filter(Boolean)).size : "–"}</dd></div>
@@ -73,16 +89,6 @@ export function ApprovalPanel({ run, me }: { run: Run; me: Me }) {
       </div>
       {dialog && <DecisionDialog run={run} action={dialog} onClose={() => setDialog(null)} onDone={() => { qc.invalidateQueries({ queryKey: ["run", run.id] }); qc.invalidateQueries({ queryKey: ["report", run.id] }) }} />}
     </div>
-  )
-}
-
-function Gate({ reason, children }: { reason: string | null; children: React.ReactElement }) {
-  if (!reason) return children
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span tabIndex={0} className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>{children}</TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
-    </Tooltip>
   )
 }
 

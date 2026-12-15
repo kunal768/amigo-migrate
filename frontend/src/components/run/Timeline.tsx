@@ -1,6 +1,6 @@
-import { AlertCircle, ArrowRight, Bot, CheckCircle2, CircleDot, Flag, XCircle } from "lucide-react"
+import { AlertCircle, ArrowRight, Bot, CheckCircle2, ChevronRight, CircleDot, Flag, XCircle } from "lucide-react"
 import { clockTime, duration, exactTime, num, usd } from "@/lib/format"
-import { timelineEvents } from "@/lib/timeline"
+import { groupTimeline } from "@/lib/timeline"
 import type { RunEvent } from "@/lib/types"
 import type { StreamStatus } from "@/lib/sse"
 import { cn } from "@/lib/utils"
@@ -30,10 +30,10 @@ function line(e: RunEvent): { icon: typeof Flag; tone: string; title: string; de
       return { icon: AlertCircle, tone: "text-warn", title: "Unusable answer", detail: `${p.kind ? p.kind.replaceAll("_", " ") + ": " : ""}${p.error}` }
     case "attempt_finished":
       return p.ok
-        ? { icon: CircleDot, tone: "text-info", title: `Attempt ${e.attempt}: transforms submitted`, detail: `${(p.tables ?? []).join(", ")} · ${p.model_calls} call${p.model_calls === 1 ? "" : "s"}` }
-        : { icon: XCircle, tone: "text-bad", title: `Attempt ${e.attempt}: no usable submission`, detail: `${p.failure}${p.detail ? `: ${p.detail}` : ""}` }
+        ? { icon: CircleDot, tone: "text-info", title: "Transforms submitted", detail: `${(p.tables ?? []).join(", ")} · ${p.model_calls} call${p.model_calls === 1 ? "" : "s"}` }
+        : { icon: XCircle, tone: "text-bad", title: "No usable submission", detail: `${p.failure}${p.detail ? `: ${p.detail}` : ""}` }
     case "checks_failed":
-      return { icon: XCircle, tone: "text-bad", title: `Attempt ${e.attempt} failed the checks`, detail: (p.checks ?? []).join(", ") }
+      return { icon: XCircle, tone: "text-bad", title: "Checks failed", detail: (p.checks ?? []).join(", ") }
     case "final_check":
       return p.passed
         ? { icon: CheckCircle2, tone: "text-ok", title: "Final check passed", detail: `${p.checks_passed} of ${p.checks_total} checks` }
@@ -43,31 +43,48 @@ function line(e: RunEvent): { icon: typeof Flag; tone: string; title: string; de
   }
 }
 
+function Item({ e }: { e: RunEvent }) {
+  const l = line(e)
+  const Icon = l.icon
+  return (
+    <li data-id={e.id} data-type={e.type} className="grid grid-cols-[auto_1fr_auto] items-start gap-x-2 rounded-md px-2 py-1.5 hover:bg-muted/60">
+      <Icon className={cn("mt-0.5 size-3.5", l.tone)} aria-hidden />
+      <div className="min-w-0">
+        <p className="leading-5 text-foreground">{l.title}</p>
+        {l.detail && <p className="break-words font-mono text-[11px] leading-4 text-muted-foreground">{l.detail}</p>}
+      </div>
+      <time dateTime={e.ts} title={exactTime(e.ts)} className="font-mono text-[11px] leading-5 text-muted-foreground tabular-nums">{clockTime(e.ts)}</time>
+    </li>
+  )
+}
+
+const TONE = { ok: "text-ok", bad: "text-bad", info: "text-info" }
+
 export function Timeline({ events, status }: { events: RunEvent[]; status: StreamStatus }) {
-  const shown = timelineEvents(events)
+  const g = groupTimeline(events)
+  const last = g.attempts.length
   return (
     <section aria-labelledby="timeline-h" className="flex min-h-0 flex-col">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
-        <h2 id="timeline-h" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Timeline</h2>
+        <h2 id="timeline-h" className="font-semibold">Timeline</h2>
         <StreamIndicator status={status} />
       </div>
-      <ol data-testid="timeline" tabIndex={0} aria-label="Run timeline" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-b-lg">
-        {shown.map((e) => {
-          const l = line(e)
-          const Icon = l.icon
-          return (
-            <li key={e.id} data-id={e.id} data-type={e.type} className="grid grid-cols-[auto_1fr_auto] items-start gap-x-2 rounded-md px-2 py-1.5 hover:bg-muted/60">
-              <Icon className={cn("mt-0.5 size-3.5", l.tone)} aria-hidden />
-              <div className="min-w-0">
-                <p className="leading-5 text-foreground">{l.title}</p>
-                {l.detail && <p className="break-words font-mono text-[11px] leading-4 text-muted-foreground">{l.detail}</p>}
-              </div>
-              <time dateTime={e.ts} title={exactTime(e.ts)} className="font-mono text-[11px] leading-5 text-muted-foreground tabular-nums">{clockTime(e.ts)}</time>
-            </li>
-          )
-        })}
-        {shown.length === 0 && <li className="px-2 py-1 text-muted-foreground">Waiting for the first event…</li>}
-      </ol>
+      <div data-testid="timeline" tabIndex={0} aria-label="Run timeline"
+           className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-b-lg">
+        <ol className="space-y-0.5">{g.before.map((e) => <Item key={e.id} e={e} />)}</ol>
+        {g.attempts.map((a) => (
+          <details key={a.attempt} open={a.attempt === last} data-testid={`attempt-${a.attempt}`} className="group my-1 rounded-md border border-border">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
+              <span className="shrink-0 font-medium whitespace-nowrap text-foreground">Attempt {a.attempt}</span>
+              <span className={cn("min-w-0 truncate", TONE[a.outcome.tone])}>· {a.outcome.text}</span>
+            </summary>
+            <ol className="space-y-0.5 pb-1">{a.events.map((e) => <Item key={e.id} e={e} />)}</ol>
+          </details>
+        ))}
+        <ol className="space-y-0.5">{g.after.map((e) => <Item key={e.id} e={e} />)}</ol>
+        {events.length === 0 && <p className="px-2 py-1 text-muted-foreground">Waiting for the first event…</p>}
+      </div>
     </section>
   )
 }

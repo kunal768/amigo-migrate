@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight } from "lucide-react"
 import { api } from "@/lib/api"
-import type { Run } from "@/lib/types"
+import type { Run, RunEvent } from "@/lib/types"
 import { useRunEvents } from "@/lib/sse"
 import { useMe } from "@/components/AppShell"
 import { ConfigHash, PolicyBadge, StateBadge } from "@/components/run/badges"
@@ -14,8 +14,16 @@ import { ChecksPanel } from "@/components/run/ChecksPanel"
 import { ModelPanel } from "@/components/run/ModelPanel"
 import { TransformView } from "@/components/run/TransformView"
 import { ApprovalPanel } from "@/components/run/ApprovalPanel"
+import { Pipeline } from "@/components/run/Pipeline"
 import { Skeleton } from "@/components/ui/skeleton"
 import { exactTime, relativeTime, num, usd, duration } from "@/lib/format"
+
+/** The table of the most recent failed check, so the transform opens where the problem is. */
+function failedTable(events: RunEvent[]): string | undefined {
+  const last = [...events].reverse().find((e) => e.type === "checks_failed")
+  const name = (last?.payload.checks as string[] | undefined)?.find((c) => c.includes(".") && !c.startsWith("invariant.") && !c.startsWith("constraint."))
+  return name?.split(".")[0]
+}
 
 export function RunDetailPage() {
   const { id = "" } = useParams()
@@ -39,7 +47,7 @@ export function RunDetailPage() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-[1600px] flex-1 space-y-4 px-4 py-4">
+      <div className="mx-auto w-full max-w-[1600px] flex-1 space-y-4 px-4 pt-4 pb-[calc(var(--approval-bar-h,0px)+1rem)]">
         <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-[12px] text-muted-foreground">
           <Link to="/" className="hover:text-foreground">Runs</Link>
           <ChevronRight className="size-3" aria-hidden />
@@ -53,6 +61,7 @@ export function RunDetailPage() {
             {r.dry_run ? <span className="inline-flex h-6 items-center rounded-md border border-border px-2 text-xs text-muted-foreground">Dry run</span> : null}
             <ConfigHash hash={r.config_hash} />
           </div>
+          <Pipeline run={r} events={events} />
           <p className="text-[12px] text-muted-foreground">
             Started by <span className="text-foreground">{r.started_by ?? "–"}</span>{" "}
             <time dateTime={r.created_at} title={exactTime(r.created_at)}>{relativeTime(r.created_at)}</time>
@@ -63,13 +72,13 @@ export function RunDetailPage() {
 
         <FailureBanner run={r} />
 
-        <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)_360px]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[300px_minmax(0,1fr)_360px]">
           <aside className="order-last flex max-h-[calc(100dvh-14rem)] min-h-64 flex-col rounded-lg border border-border bg-card lg:order-first lg:sticky lg:top-16">
             <Timeline events={events} status={status} />
           </aside>
           <div className="min-w-0 space-y-4">
             <ChunkPanel run={r} events={events} />
-            <TransformView events={events} finished={["FAILED", "REJECTED"].includes(r.state)} />
+            <TransformView events={events} finished={["FAILED", "REJECTED"].includes(r.state)} focusTable={failedTable(events)} />
           </div>
           <div className="min-w-0 space-y-4">
             <ChecksPanel run={r} />
