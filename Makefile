@@ -32,8 +32,8 @@ test-ui: frontend/node_modules/.package-lock.json ## UI unit tests (Vitest)
 e2e: deps ui ## Browser tests: run detail, screenshots + axe, the M5 gate (Playwright)
 	cd frontend && npx playwright test
 
-gates: deps ## M0 and M4 gates (scripts/gate_m0.sh, scripts/gate_m4.sh)
-	scripts/gate_m0.sh && scripts/gate_m4.sh
+gates: deps ## Check the seed and the API end to end (scripts/check_seed.sh, scripts/check_api.sh)
+	scripts/check_seed.sh && scripts/check_api.sh
 
 record: deps ui ## Re-record the two demo videos into docs/media/
 	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh

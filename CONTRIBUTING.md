@@ -38,15 +38,15 @@ the frame-time limit applies everywhere.
 
 ## Gates
 
-    make gates      # scripts/gate_m0.sh and scripts/gate_m4.sh
+    make gates      # scripts/check_seed.sh and scripts/check_api.sh
 
-`gate_m0.sh` deletes and rebuilds all three databases (`docker compose down
+`check_seed.sh` deletes and rebuilds all three databases (`docker compose down
 -v`), then checks the database roles (the read role has SELECT only) and the
 seed: sizes, id gaps and the hard cases. It prints the data fingerprints at
 the end; a rebuild must produce the same ones. It expects the full-size seed,
 so run it without `AMIGO_SEED_SCALE`.
 
-`gate_m4.sh` starts its own API server and stub model, then uses curl to
+`check_api.sh` starts its own API server and stub model, then uses curl to
 check permissions, separation of duties, the cutover and rollback, the audit
 log and the config hash recorded on each run. It resets the development
 target before and after.

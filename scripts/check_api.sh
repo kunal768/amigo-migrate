@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M4 gate, with curl against a real server: an operator starts a run, an
+# API check (the M4 gate in PLAN.md), with curl against a real server: an operator starts a run, an
 # approver approves it and the cutover happens; it rolls back. A viewer can't
 # start runs, an operator can't approve, and with separation of duties on the
 # user who started a run can't approve it. Every action is in the audit log.
@@ -93,4 +93,4 @@ PY
 then fails=$((fails + 1)); fi
 
 echo
-if (( fails == 0 )); then echo "M4 GATE: PASS"; else echo "M4 GATE: FAIL ($fails)"; exit 1; fi
+if (( fails == 0 )); then echo "API CHECK: PASS"; else echo "API CHECK: FAIL ($fails)"; exit 1; fi

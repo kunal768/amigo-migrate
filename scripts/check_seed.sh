@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# M0 gate: rebuild all three databases from scratch and verify the seed.
-# Usage: scripts/gate_m0.sh   (exits non-zero if any check fails)
+# Seed check (the M0 gate in PLAN.md): rebuild all three databases from scratch and verify the seed.
+# Usage: scripts/check_seed.sh   (exits non-zero if any check fails)
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -164,4 +164,4 @@ psql "$S" -X -At -c "select 'customers ' || md5(string_agg(md5(c::text), '' orde
 psql "$S" -X -At -c "select 'orders    ' || md5(string_agg(md5(o::text), '' order by id)) from legacy.orders o"
 
 echo
-if (( fails == 0 )); then echo "M0 GATE: PASS"; else echo "M0 GATE: FAIL ($fails checks failed)"; exit 1; fi
+if (( fails == 0 )); then echo "SEED CHECK: PASS"; else echo "SEED CHECK: FAIL ($fails checks failed)"; exit 1; fi
