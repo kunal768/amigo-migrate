@@ -108,6 +108,26 @@ Ollama, vLLM, LM Studio, or a gateway such as LiteLLM in front of hosted
 models. Models that don't produce tool calls reliably can answer in plain
 SQL blocks instead. Details: [docs/models.md](docs/models.md).
 
+## Model results
+
+Dry runs of the demo migration with hosted models: every completed run since the
+schema fix (demo-v2 to demo-v4 so far).
+
+| Model | Provider | Mode | Runs passed | First-attempt passes | Avg attempts | Main failure reasons |
+|---|---|---|---|---|---|---|
+| gpt-oss-120b | Groq | tools | 3/3 | 3 | 1.00 | none |
+| gpt-oss-120b | Groq | fenced | 5/5 | 3 | 1.40 | none (2 runs needed a second attempt) |
+| gpt-oss-20b | Groq | tools | 4/5 | 3 | 1.60 | one SQL error repeated, before error feedback gave the line |
+| gpt-oss-20b | Groq | fenced | 8/9 | 6 | 1.44 | one SQL error repeated, before error feedback gave the line |
+| qwen3.8-27b | Groq | tools | 2/5 | 0 | 2.80 | attempts lost to a retry bug (fixed); wrong name split and amount arithmetic |
+| qwen3.8-27b | Groq | fenced | 3/5 | 1 | 2.60 | orders written only to quarantine; invented syntax; wrong casts |
+
+Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script; see [docs/evaluation.md](docs/evaluation.md).
+
+Runs on 2026-12-15 used free tiers and the synthetic demo data. Harness fixes
+landed between runs; Gemini 4 Hydrogen is pending. Details, the problems the
+evaluation found and their fixes: [docs/evaluation.md](docs/evaluation.md).
+
 ## Security
 
 Read access is enforced by database roles, the checker never uses a model,

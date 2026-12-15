@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Hosted free-tier endpoints** in `configs/models.toml`: three Groq models
   and Gemini 4 Hydrogen, all `external`.
 - `scripts/eval_models.py`: a small, resumable model evaluation of dry runs.
+- **Model evaluation results** in `docs/evaluation.md` and a README "Model
+  results" section.
 
 ### Fixed
 
