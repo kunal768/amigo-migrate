@@ -111,7 +111,7 @@ SQL blocks instead. Details: [docs/models.md](docs/models.md).
 ## Model results
 
 Dry runs of the demo migration with hosted models: every completed run since the
-schema fix (demo-v2 to demo-v4 so far). The full table, with providers, average
+schema fix (demo-v2 to demo-v4). The full table, with providers, average
 attempts and failure reasons, is in [docs/evaluation.md](docs/evaluation.md#results).
 
 | Model | Mode | Runs passed | First-attempt passes | Avg tokens (in / out) | Est. cost per passing run |
@@ -127,7 +127,7 @@ attempts and failure reasons, is in [docs/evaluation.md](docs/evaluation.md#resu
 
 Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script; see [docs/evaluation.md](docs/evaluation.md).
 
-Costs are estimates at paid list prices as of 2026-12-15 ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini results are pending.
+Costs are estimates at paid list prices as of 2026-12-15 ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini wasn't tested yet; it's planned for the v0.5 evaluation suite.
 
 Runs on 2026-12-15 used the synthetic demo data. Harness fixes landed between
 runs; the Claude runs came after all of them (demo-v4 only) and were billed

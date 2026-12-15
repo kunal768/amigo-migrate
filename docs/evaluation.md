@@ -27,7 +27,8 @@ the results, then each problem with its evidence and fix.
 
 ## Results
 
-Dry runs only: every completed run since the schema fix (demo-v2, demo-v3 and the demo-v4 runs done so far).
+Dry runs only: every completed run since the schema fix (demo-v2, demo-v3 and demo-v4, which was stopped before
+it finished; see [Runs never done](#runs-never-done)).
 
 | Model | Provider | Mode | Runs passed | First-attempt passes | Avg attempts | Avg input tokens | Avg output tokens | Est. cost per run | Est. cost per passing run | Main failure reasons |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -42,11 +43,11 @@ Dry runs only: every completed run since the schema fix (demo-v2, demo-v3 and th
 
 Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script (see [Full runs](#full-runs)).
 
-Costs are estimates at paid list prices as of 2026-12-15, worked out under [Cost](#cost) ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini results are pending.
+Costs are estimates at paid list prices as of 2026-12-15, worked out under [Cost](#cost) ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini wasn't tested yet; it's planned for the v0.5 evaluation suite.
 
-"Avg attempts" counts every run, passed or failed; a failed run used all 3. Gemini is pending: both of its rounds so
-far ran out of the daily quota on HTTP 503 ("high demand") responses before any answer arrived (see
-[Providers](#providers)).
+"Avg attempts" counts every run, passed or failed; a failed run used all 3. Gemini has no results: both rounds it
+was tried in ran out of the daily quota on HTTP 503 ("high demand") responses before any answer arrived (see
+[Providers](#providers)). It is planned for the v0.5 evaluation suite.
 
 Fixes landed between the runs (next section), so the rows mix harness versions. gpt-oss-20b's two failed runs came before
 fix 5, and qwen lost 3 attempts in demo-v2 to problem 2 before fix 2.
@@ -87,20 +88,37 @@ repeated (`mig-1f503f0a74c0`), and every check passed. Both records are in the r
 | demo-v2 | + fix 1 | 14 Groq runs | 10/14. Found problems 2–6. qwen was stopped by problem 2 after 2 runs. |
 | demo-v3 | + fixes 2–6 | 13 Groq runs (5 deferred by quota) | 10/13; every failure a model limitation. Found problem 7 (dotted names). |
 | full runs | + fixes 2–6 | 2 (gpt-oss-120b, tools) | both correct through cutover and rollback ([Full runs](#full-runs)); not in the table above |
-| demo-v4 | + fix 7 | 5 Groq runs so far, 6 Claude runs | 11/11; the Groq runs continue as daily quotas allow |
+| demo-v4 | + fix 7 | 5 Groq runs, 6 Claude runs | 11/11; stopped before it finished ([Runs never done](#runs-never-done)) |
 
 Per model:
 
-| Model | Mode | demo-v2 | demo-v3 | demo-v4 so far |
+| Model | Mode | demo-v2 | demo-v3 | demo-v4 |
 |---|---|---|---|---|
-| gpt-oss-120b | tools | 3/3, avg 1.00 | deferred | waiting for quota |
-| gpt-oss-120b | fenced | 3/3, 1.67 | 2/2, 1.00 | waiting for quota |
-| gpt-oss-20b | tools | 2/3, 2.00 | 2/2, 1.00 | waiting for quota |
+| gpt-oss-120b | tools | 3/3, avg 1.00 | deferred | not done |
+| gpt-oss-120b | fenced | 3/3, 1.67 | 2/2, 1.00 | not done |
+| gpt-oss-20b | tools | 2/3, 2.00 | 2/2, 1.00 | not done |
 | gpt-oss-20b | fenced | 2/3, 1.67 | 3/3, 1.33 | 3/3, 1.33 |
-| qwen3.8-27b | tools | 0/2, 3.00 (stopped by problem 2) | 2/3, 2.67 | waiting for quota |
+| qwen3.8-27b | tools | 0/2, 3.00 (stopped by problem 2) | 2/3, 2.67 | not done |
 | qwen3.8-27b | fenced | not run | 1/3, 2.33 | 2/2, 3.00 |
 | Claude Sonnet 5.5 | tools | not run | not run | 3/3, 1.00 |
 | Claude Sonnet 5.5 | fenced | not run | not run | 3/3, 1.00 |
+
+### Runs never done
+
+demo-v4 was stopped on 2026-12-15, after the results were published. The runner was waiting for the Groq models'
+24-hour token windows to clear and for Gemini's daily quota to reset. These planned runs were never done:
+
+| Model | Not done | Why |
+|---|---|---|
+| gpt-oss-120b | tools 1–3, fenced 1–3 | Groq daily token limit: the model's earlier runs that day were still in the 24-hour window |
+| gpt-oss-20b | tools 1–3 | Groq daily token limit |
+| qwen3.8-27b | tools 1–3, fenced 3 | Groq daily token limit |
+| gemini-4-hydrogen | tools 1–3, fenced 1–3 | fenced 1 was tried twice and got no answer: HTTP 503 on every request, then the daily quota ran out (neither try counts as a run). Planned for the v0.5 evaluation suite. |
+
+Claude Sonnet 5.5 finished all 6 of its runs. Earlier rounds also left runs undone: demo-v3 deferred 5 Groq runs
+(gpt-oss-120b tools 1–3 and fenced 3, gpt-oss-20b tools 3) for quota. In demo-v2, qwen3.8-27b's runs were stopped by
+problem 2, and its tools run 3 (`mig-1176fc3960f1`) was interrupted in PLANNING. That run is marked as failed with
+reason `interrupted` in the local state database, and it is not counted anywhere.
 
 ## Problems found and fixed
 
@@ -191,7 +209,7 @@ within 3 attempts. For example:
 - **Gemini** (`gemini-4-hydrogen`):
   - The free tier allows 20 requests per day, and HTTP 503 responses count toward it.
   - In both rounds it was tried, every request got a 503 ("high demand") until the daily quota ran out. No Gemini run
-    has completed yet, so it is pending.
+    has completed yet; Gemini is planned for the v0.5 evaluation suite.
 - **Anthropic** (`claude-sonnet-5-5`): paid. The six runs took about 11 s each, with no retries, and cost $0.12 in
   all, as recorded by Amigo. Each run had a $0.50 cost budget, which Amigo checks before every call against that
   call's worst case: its prompt plus the endpoint's full output limit. The runner would have stopped before any run
@@ -211,7 +229,7 @@ Paid list prices on 2026-12-15, in USD per million tokens:
 | gpt-oss-120b | 0.33 | 0.71 | [Groq models](https://console.groq.com/docs/models) |
 | gpt-oss-20b | 0.17 | 0.36 | [Groq models](https://console.groq.com/docs/models) |
 | qwen3.8-27b (preview) | 0.80 | 4.00 | [Groq models](https://console.groq.com/docs/models) |
-| gemini-4-hydrogen | 1.50 | 7.50 | [Gemini API pricing](https://aistudio.google.com/docs/pricing) (no runs yet) |
+| gemini-4-hydrogen | 1.50 | 7.50 | [Gemini API pricing](https://aistudio.google.com/docs/pricing) (not tested yet) |
 | claude-sonnet-5-5 | 2.00 | 10.00 | [Anthropic pricing](https://www.anthropic.com/pricing#api); verified against Anthropic's model docs |
 
 | Model | Mode | Runs | Passed | Input tokens (all runs) | Output tokens (all runs) | Est. total | Per run | Per passing run |
@@ -233,7 +251,8 @@ recorded from the billed tokens ($0.1239 for the six runs).
 
 ```sh
 export GROQ_API_KEY=... GEMINI_API_KEY=... AMIGO_CLAUDE_KEY=...   # never in a file
-uv run python scripts/eval_models.py --plan demo-v4 --per-endpoint --fenced-first --wait-for-quota
+uv run python scripts/eval_models.py --plan demo-v4 --per-endpoint --fenced-first --wait-for-quota \
+    --endpoint groq-gpt-oss-120b --endpoint groq-gpt-oss-20b --endpoint groq-qwen3-8-27b
 uv run python scripts/eval_models.py --plan demo-v4 --endpoint claude-sonnet-5-5 --fenced-first \
     --max-cost-per-run 0.50 --max-cost-total 3.00
 uv run python scripts/eval_models.py --status --plan demo-v4
