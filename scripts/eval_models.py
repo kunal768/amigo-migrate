@@ -25,8 +25,8 @@ Usage:
 """
 
 import argparse
-import fcntl
 import datetime as dt
+import fcntl
 import json
 import os
 import sys
@@ -36,16 +36,16 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from amigo import settings  # noqa: E402  (loads .env)
+from amigo import settings
 
 os.environ.pop("ANTHROPIC_API_KEY", None)  # never used: the Claude endpoint reads AMIGO_CLAUDE_KEY
-from amigo.agent import loop  # noqa: E402
-from amigo.engine import runner as engine  # noqa: E402
-from amigo.models import load_endpoints  # noqa: E402
-from amigo.models.ratelimit import provider_of  # noqa: E402
-from amigo.orchestrator import runner as orchestrator_runner  # noqa: E402
-from amigo.orchestrator.runner import Orchestrator, RunOptions  # noqa: E402
-from amigo.orchestrator.store import Store  # noqa: E402
+from amigo.agent import loop
+from amigo.engine import runner as engine
+from amigo.models import load_endpoints
+from amigo.models.ratelimit import provider_of
+from amigo.orchestrator import runner as orchestrator_runner
+from amigo.orchestrator.runner import Orchestrator, RunOptions
+from amigo.orchestrator.store import Store
 
 RESULTS = settings.REPO_ROOT / "eval" / "results"
 CONFIG = "configs/demo_untagged.toml"  # these endpoints are external: no tagged columns
@@ -70,7 +70,7 @@ UNAVAILABLE_LIMIT_S = 1800  # then defer the endpoint: 30 minutes of 503s in all
 
 
 def now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    return dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
 
 
 def read_records() -> list[dict]:
@@ -90,7 +90,7 @@ _append_lock = threading.Lock()
 
 def append(record: dict) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
-    path = RESULTS / f"{dt.date.today().isoformat()}.jsonl"
+    path = RESULTS / f"{dt.datetime.now().astimezone().date().isoformat()}.jsonl"
     with _append_lock, path.open("a") as f:
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         f.flush()
@@ -101,7 +101,7 @@ def counted(r: dict) -> bool:
 
 
 def window_start(day: str) -> dt.datetime:
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     if day == "pacific":
         from zoneinfo import ZoneInfo
         local = now.astimezone(ZoneInfo("America/Los_Angeles"))
@@ -188,12 +188,12 @@ def run_one(orch: Orchestrator, store: Store, endpoint, mode: str, index: int, p
 
 
 def log(msg: str) -> None:
-    print(f"{dt.datetime.now().strftime('%H:%M:%S')} {msg}", flush=True)
+    print(f"{dt.datetime.now().astimezone().strftime('%H:%M:%S')} {msg}", flush=True)
 
 
 def summarize(store: Store, run: dict, endpoint, mode, index, plan, feedback_texts, wall) -> dict:
     events = store.events(run["id"])
-    by_type = lambda t: [e for e in events if e["type"] == t]  # noqa: E731
+    by_type = lambda t: [e for e in events if e["type"] == t]
     attempts = []
     for e in by_type("attempt_finished"):
         n, p = e["attempt"], e["payload"]
@@ -368,7 +368,7 @@ def main() -> int:
     names = args.endpoint or DEFAULT_ENDPOINTS
     keys = [k for k in plan_keys(models, names, args.runs, args.fenced_first) if args.mode in (None, k[1])]
     if args.start_at and not args.status:
-        wait = (dt.datetime.fromisoformat(args.start_at) - dt.datetime.now(dt.timezone.utc)).total_seconds()
+        wait = (dt.datetime.fromisoformat(args.start_at) - dt.datetime.now(dt.UTC)).total_seconds()
         if wait > 0:
             log(f"waiting {wait / 3600:.1f} h until {args.start_at}")
             time.sleep(wait)

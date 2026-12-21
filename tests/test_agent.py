@@ -247,7 +247,7 @@ TWO_STATEMENTS = ("WITH v AS (SELECT * FROM amigo_landing.orders WHERE id >= :lo
 def test_a_transform_with_two_statements_is_rejected_with_the_rule():
     with pytest.raises(Rejected, match="2 SQL statements; submit exactly one statement per table"):
         parse_call(call("submit_transform", {"table": "orders", "sql": TWO_STATEMENTS}), TABLES)
-    agent, fake, events = make([reply(call("submit_transform", {"table": "orders", "sql": TWO_STATEMENTS})),
+    agent, fake, _events = make([reply(call("submit_transform", {"table": "orders", "sql": TWO_STATEMENTS})),
                                 submit_all()])
     result = agent.attempt(1, "go")
     assert result.failure is None and result.malformed == 0  # rejected, then fixed in the same attempt

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Contributing and CI.** A lint job (Ruff, oxlint, the TypeScript check and
+  the shell scripts), the API gate on every push, a nightly run of the whole
+  suite and both gates on the full-size seed, pull request and issue
+  templates, CODEOWNERS and Dependabot. `scripts/check_api.sh` now takes its
+  expected sizes from the source, so it passes at any seed scale.
+
 - **`tool_call_format = "text_json"`** (per endpoint, default `native`). For
   models that write tool calls as JSON in the reply text, such as
   `qwen2.5-coder:7b` through Ollama, the adapter parses

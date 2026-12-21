@@ -1,5 +1,27 @@
 # Contributing
 
+## How a change gets in
+
+1. Open an issue first for anything bigger than a small fix, so the approach
+   can be agreed before code is written. The issue forms ask for what's needed.
+2. Work on a branch and open a pull request against `main`. The pull request
+   template has the checklist a reviewer goes through.
+3. CI must pass. On every push and pull request it runs:
+   - **Lint**: Ruff, oxlint, the TypeScript type check, and a parse check of
+     the shell scripts.
+   - **Python, Vitest and Playwright**: the Python suite on a 0.1-size seed,
+     the API gate (`scripts/check_api.sh`: a real server, the stub model and
+     curl, from login to cutover and rollback), the UI unit tests, the UI
+     build and the browser tests.
+4. The maintainer reviews (see `.github/CODEOWNERS`) and merges. `main` is
+   protected: changes reach it only through a pull request with green checks.
+
+A nightly workflow (`.github/workflows/nightly.yml`) runs the seed gate, the
+whole Python suite and the API gate on the full ~1.1M-row seed in Docker. Run
+it by hand from the Actions tab before a release. Dependabot opens weekly
+updates for Python, npm and GitHub Actions dependencies; they go through the
+same checks.
+
 ## Setup
 
 You need Docker, [uv](https://docs.astral.sh/uv/) and Node 22 or later.
@@ -51,7 +73,8 @@ check permissions, separation of duties, the cutover and rollback, the audit
 log and the config hash recorded on each run. It resets the development
 target before and after.
 
-Both must pass before a change is merged.
+Both must pass before a change is merged. CI runs the API gate on every push,
+and the nightly workflow runs both at full size.
 
 ## Screenshots and recordings
 

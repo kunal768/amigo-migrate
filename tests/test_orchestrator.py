@@ -301,7 +301,7 @@ def test_sql_error_feedback_names_the_line_and_never_carries_a_failing_row(tmp_p
     unknown_column = "\n".join(lines[:21] + ["    placed_at AT TIME ZONE 'America/New_York' + no_such_col"]
                                + lines[22:])
     null_amount = correct.replace("round(trim(amount)::numeric * 100)::bigint", "NULL::bigint")
-    orch, store, fake, run_id = orchestrate(tmp_path, [submit_sql(unknown_column), submit_sql(null_amount),
+    orch, _store, fake, run_id = orchestrate(tmp_path, [submit_sql(unknown_column), submit_sql(null_amount),
                                                        submit()], dry_run=True)
     run = orch.run(run_id)
     assert run["state"] == "SAMPLE_PASSED" and len(fake.requests) == 3
@@ -317,7 +317,7 @@ def test_sql_error_feedback_names_the_line_and_never_carries_a_failing_row(tmp_p
 
 
 def test_a_run_masks_errors_with_its_own_catalog(tmp_path):
-    orch, store, fake, run_id = orchestrate(tmp_path, [], dry_run=True)
+    orch, _store, _fake, run_id = orchestrate(tmp_path, [], dry_run=True)
     ex = orch._context(run_id).exposure
     assert {"amigo_landing.customers", "app_next.orders.status", "legacy.orders"} <= ex.identifiers
     assert ex.sql_error('relation "amigo_landing.customers" does not exist') == \
