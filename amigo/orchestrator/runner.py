@@ -321,8 +321,9 @@ class Orchestrator:
             return "tool_calls_as_text", (
                 f"every malformed call in this run ({len(malformed)}) was a tool call written as plain text: "
                 f"the model behind endpoint {endpoint!r} does not emit OpenAI-format tool calls. "
-                f"Set supports_tools = false for {endpoint!r} in configs/models.toml (fenced-SQL mode), "
-                f"or run with --no-tools. (Originally: {reason}: {detail})")
+                f"Set tool_call_format = \"text_json\" for {endpoint!r} in configs/models.toml to parse those "
+                f"calls, or set supports_tools = false (fenced-SQL mode), or run with --no-tools. "
+                f"(Originally: {reason}: {detail})")
         return reason, detail
 
     def _go(self, ctx: "_Ctx", new: str, payload: dict | None = None) -> str:

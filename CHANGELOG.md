@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`tool_call_format = "text_json"`** (per endpoint, default `native`). For
+  models that write tool calls as JSON in the reply text, such as
+  `qwen2.5-coder:7b` through Ollama, the adapter parses
+  `{"name": ..., "arguments": ...}` out of the text, and the calls are
+  validated the same way as native ones. `model_call` events record
+  `tool_calls_from_text`, the admin page can set it, and the
+  `tool_calls_as_text` failure reason now names it (#7).
 - **Rate-limit handling.** HTTP 429 and 503 responses are retried with
   exponential backoff and jitter, honouring `Retry-After`, a retry delay in the
   error body, and `x-ratelimit-reset-*` headers. Retries are not malformed

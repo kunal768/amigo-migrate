@@ -15,7 +15,7 @@ from amigo.models.endpoints import load_endpoints
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 ENDPOINT_FIELDS = {"base_url", "model", "api_key_env", "locality", "context_window", "max_output_tokens",
-                   "timeout_seconds", "supports_tools", "supports_strict_schema", "supports_prompt_caching",
+                   "timeout_seconds", "supports_tools", "tool_call_format", "supports_strict_schema", "supports_prompt_caching",
                    "max_malformed_calls_per_attempt", "prices"}
 
 

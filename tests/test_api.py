@@ -631,3 +631,12 @@ def test_run_view_has_tagged_columns_and_events_carry_each_attempts_sql(env, tar
     assert chunk_events and all(e["event"] == "chunks" for e in chunk_events)  # batched only
     payload = json.loads(chunk_events[0]["data"])["payload"]
     assert {"engine_run_id", "db", "mode", "updates"} <= set(payload)
+
+
+def test_tool_call_format_can_be_set_and_a_bad_value_is_rejected(env):
+    r = env.client.put("/api/admin/endpoints/local-ollama", json={"tool_call_format": "text_json"},
+                       headers=env.as_("ada"))
+    assert r.status_code == 200 and '+tool_call_format = "text_json"' in r.json()["diff"]
+    r = env.client.put("/api/admin/endpoints/local-ollama", json={"tool_call_format": "xml"}, headers=env.as_("ada"))
+    assert r.status_code == 400
+

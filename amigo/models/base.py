@@ -38,6 +38,7 @@ class Completion:
     output_tokens: int = 0
     latency_s: float = 0.0
     model: str = ""
+    tool_calls_from_text: bool = False  # parsed from the reply text (tool_call_format = "text_json")
     # What the endpoint said about its rate limits on this response (x-ratelimit-* headers), if anything:
     # remaining_tokens, reset_tokens_s, remaining_requests, reset_requests_s.
     rate_limit: dict[str, float] = field(default_factory=dict)

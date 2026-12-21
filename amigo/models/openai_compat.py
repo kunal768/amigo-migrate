@@ -25,6 +25,7 @@ from amigo.models.base import (
 )
 from amigo.models.endpoints import Endpoint
 from amigo.models.ratelimit import classify_error, limits_from_headers
+from amigo.models.text_tools import parse_text_tool_calls
 
 
 class OpenAICompatibleClient:
@@ -61,6 +62,10 @@ class OpenAICompatibleClient:
             raise ModelError(f"HTTP {resp.status_code} unexpected_response (not JSON)", status=resp.status_code,
                              category="unexpected_response") from exc
         completion = _parse(data, latency)
+        if tools and not completion.tool_calls and self.endpoint.tool_call_format == "text_json":
+            calls, rest = parse_text_tool_calls(completion.text)
+            if calls:
+                completion.tool_calls, completion.text, completion.tool_calls_from_text = calls, rest, True
         completion.rate_limit = limits_from_headers(resp.headers)
         return completion
 

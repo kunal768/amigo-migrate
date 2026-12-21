@@ -197,7 +197,7 @@ function NewTokenDialog({ username, onClose, onDone }: { username: string; onClo
 // ---------------------------------------------------------------- endpoints
 
 interface Endpoint { base_url: string; model: string; api_key_env: string; locality: "internal" | "external"; context_window: number;
-  max_output_tokens: number; timeout_seconds: number; supports_tools: boolean; supports_strict_schema: boolean;
+  max_output_tokens: number; timeout_seconds: number; supports_tools: boolean; tool_call_format: "native" | "text_json"; supports_strict_schema: boolean;
   supports_prompt_caching: boolean; max_malformed_calls_per_attempt: number; prices: { input: number; cached_input: number; output: number } }
 
 function EndpointsTab() {
@@ -221,7 +221,7 @@ function EndpointsTab() {
               <dt className="text-muted-foreground">URL</dt><dd className="truncate font-mono">{e.base_url}</dd>
               <dt className="text-muted-foreground">Key</dt><dd className="font-mono">{e.api_key_env ? `$${e.api_key_env}` : "none"}</dd>
               <dt className="text-muted-foreground">Context</dt><dd className="font-mono">{e.context_window.toLocaleString("en-US")} tokens</dd>
-              <dt className="text-muted-foreground">Mode</dt><dd>{e.supports_tools ? "tool calls" : "fenced SQL"}{e.supports_strict_schema ? " · strict" : ""}{e.supports_prompt_caching ? " · caching" : ""}</dd>
+              <dt className="text-muted-foreground">Mode</dt><dd>{e.supports_tools ? (e.tool_call_format === "text_json" ? "tool calls (read from text)" : "tool calls") : "fenced SQL"}{e.supports_strict_schema ? " · strict" : ""}{e.supports_prompt_caching ? " · caching" : ""}</dd>
               <dt className="text-muted-foreground">Price / M</dt><dd className="font-mono">${e.prices.input} in · ${e.prices.cached_input} cached · ${e.prices.output} out</dd>
             </dl>
             <Button size="sm" variant="outline" onClick={() => setEditing(name)}>Edit</Button>
@@ -263,6 +263,8 @@ function EndpointDialog({ name, e, onClose }: { name: string; e: Endpoint; onClo
           {number("max_output_tokens", "Max output tokens")}
           {number("timeout_seconds", "Timeout (s)")}
           {number("max_malformed_calls_per_attempt", "Malformed calls per attempt")}
+          <div className="space-y-1"><Label htmlFor="ep-tcf">Tool call format</Label>
+            <Select id="ep-tcf" value={f.tool_call_format} onChange={(ev) => set("tool_call_format", ev.target.value as Endpoint["tool_call_format"])}><option value="native">native</option><option value="text_json">text_json</option></Select></div>
           <div className="space-y-2 sm:col-span-2">{flag("supports_tools", "Tool calls")}{flag("supports_strict_schema", "Strict schemas")}{flag("supports_prompt_caching", "Prompt caching")}</div>
           {error && <p role="alert" className="rounded-md border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-2 text-[12px] sm:col-span-2">{error}</p>}
           <DialogFooter className="sm:col-span-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={m.isPending}>Save</Button></DialogFooter>

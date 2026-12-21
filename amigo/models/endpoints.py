@@ -36,6 +36,10 @@ class Endpoint(BaseModel):
     max_output_tokens: int = 4096
     timeout_seconds: float = 300.0
     supports_tools: bool = True
+    # How the model writes tool calls. "native": OpenAI-format `tool_calls` in the response.
+    # "text_json": the model writes {"name": ..., "arguments": ...} as plain text, and the adapter
+    # parses it out of the reply; the calls are then validated the same way as native ones.
+    tool_call_format: Literal["native", "text_json"] = "native"
     supports_strict_schema: bool = False
     supports_prompt_caching: bool = False
     max_malformed_calls_per_attempt: int = 3
