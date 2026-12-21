@@ -1,6 +1,7 @@
 """`amigo` command line.
 
 `amigo run` starts an orchestrated run (the agent writes the transforms).
+`amigo verify` runs only the checker, against a migration another tool loaded.
 The engine commands (load, finalize, abandon, cutover, discard-prev) drive the
 chunk engine directly with hand-written transforms. `resume`, `rollback` and
 `status` accept either kind of id: `mig-...` is an orchestrator run, `run-...`
@@ -75,6 +76,22 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=help_)
         p.add_argument("run_id")
         _add_db(p)
+
+    p = sub.add_parser("verify", help="check a migration that another tool loaded (no agent, no engine)",
+                       description="Run the checker against a target schema loaded by another tool. Both roles "
+                                   "must be SELECT-only. Prints the JSON report; exit 0 if every check passed, "
+                                   "1 if one failed, 2 if verify mode refused to run.")
+    p.add_argument("--config", required=True, help="checker config: tables, column mapping, invariants")
+    p.add_argument("--schema", required=True, help="target schema that holds the loaded tables")
+    p.add_argument("--source-env", default="SOURCE_DSN",
+                   help="environment variable that holds the source DSN (default SOURCE_DSN)")
+    p.add_argument("--target-env", default="TARGET_READ_DSN",
+                   help="environment variable that holds the target DSN (default TARGET_READ_DSN)")
+    p.add_argument("--quarantine-table", metavar="SCHEMA.TABLE",
+                   help="where the other tool put rows it set aside (columns table_name, source_key); "
+                        "without it, nothing counts as quarantined")
+    p.add_argument("--run-id", help="only quarantined rows with this run_id (the table then needs a run_id column)")
+    p.add_argument("--output", type=Path, help="also write the JSON report to this file")
 
     p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)")
     p.add_argument("run_id")
@@ -267,6 +284,42 @@ def cmd_discard_prev(args) -> int:
     return 0
 
 
+def cmd_verify(args) -> int:
+    import os
+    import uuid
+
+    import psycopg
+
+    import amigo.settings  # noqa: F401  (loads .env, like the other commands)
+    from amigo.checker.config import load_config
+    from amigo.checker.verify import Quarantine, VerifyRefused, verify
+
+    dsns = {}
+    for side, var in (("source", args.source_env), ("target", args.target_env)):
+        if not os.environ.get(var):
+            print(f"amigo verify: {var} is not set (the {side} DSN is read from it)", file=sys.stderr)
+            return 2
+        dsns[side] = os.environ[var]
+    try:
+        report = verify(load_config(args.config), dsns["source"], dsns["target"], args.schema,
+                        Quarantine(args.quarantine_table, args.run_id), report_id=f"verify-{uuid.uuid4().hex[:8]}")
+    except VerifyRefused as exc:
+        print(f"amigo verify: refused: {exc}", file=sys.stderr)
+        return 2
+    except psycopg.Error as exc:  # first line only: the rest can quote row values
+        print(f"amigo verify: database error: {str(exc).strip().splitlines()[0]}", file=sys.stderr)
+        return 2
+    text = report.model_dump_json(indent=2)
+    print(text)
+    if args.output:
+        args.output.write_text(text + "\n")
+    failed = [f"{c.name} ({c.chunks_failed} of {c.chunks_checked} chunks)" if c.chunks_checked else c.name
+              for c in report.failed()]
+    print(f"amigo verify: {report.checks_passed}/{report.checks_total} checks passed"
+          + (f"; failed: {', '.join(failed)}" if failed else ""), file=sys.stderr)
+    return 0 if report.passed else 1
+
+
 def cmd_status(args) -> int:
     if args.run_id.startswith("mig-"):
         orch = _orchestrator()
@@ -291,7 +344,7 @@ def _engine_status(args) -> int:
 
 COMMANDS = {
     "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
-    "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
+    "verify": cmd_verify, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 
 if __name__ == "__main__":
