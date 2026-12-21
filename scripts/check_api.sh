@@ -73,6 +73,9 @@ SOURCE_ORDERS=$(psql "$SOURCE_DSN" -XAtc "select count(*) from legacy.orders")
 ORDERS=$(live_orders); if (( ORDERS > SOURCE_ORDERS * 9 / 10 && ORDERS <= SOURCE_ORDERS )); then
   ok "live app.orders after cutover ($ORDERS of $SOURCE_ORDERS source rows)"
 else bad "live app.orders after cutover ($ORDERS of $SOURCE_ORDERS source rows)"; fi
+uv run amigo verify --config configs/demo.toml --schema app --quarantine-table amigo_meta.rejected_rows \
+  >"$WORK/verify.json" 2>"$WORK/verify.err"
+check "amigo verify passes on the live schema after cutover: $(tail -1 "$WORK/verify.err")" "$?" 0
 check "final report passed" "$(as vera "$API/runs/$RUN/report" | json 'd["report"]["passed"]')" True
 check "approver rolls back" "$(as april -d "{\"confirm\":\"$RUN\"}" "$API/runs/$RUN/rollback" | json 'd["state"]')" ROLLED_BACK
 check "live app.orders after rollback" "$(live_orders)" 0
