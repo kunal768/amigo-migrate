@@ -46,7 +46,7 @@ source, so the suite passes at any scale. CI uses 0.1.
     make test       # Python: checker, engine, agent, orchestrator, API (about 10 minutes at full size)
     make test-ui    # Vitest
     make e2e        # Playwright: run pages, screenshots with axe checks, the grid benchmark, the UI gate
-    uv run ruff check .
+    uv run ruff check .   # Ruff is pinned in the dev group, so local and CI agree
 
 The Playwright tests start their own server (`scripts/e2e_server.py`), which
 seeds runs through the real orchestrator, engine and checker with a scripted
