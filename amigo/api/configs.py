@@ -14,9 +14,12 @@ from amigo.checker.config import load_config
 from amigo.models.endpoints import load_endpoints
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# Fields an admin may edit. `stub` is left out on purpose: a stub endpoint never belongs in configs/models.toml.
 ENDPOINT_FIELDS = {"base_url", "model", "api_key_env", "locality", "context_window", "max_output_tokens",
-                   "timeout_seconds", "supports_tools", "tool_call_format", "supports_strict_schema", "supports_prompt_caching",
-                   "max_malformed_calls_per_attempt", "prices"}
+                   "timeout_seconds", "supports_tools", "tool_call_format", "supports_strict_schema",
+                   "supports_prompt_caching", "max_malformed_calls_per_attempt", "prices", "tokens_per_minute",
+                   "min_request_interval_s", "max_rate_limit_retries", "max_unavailable_retries",
+                   "unavailable_backoff_s"}
 
 
 class ConfigEditError(ValueError):
@@ -57,7 +60,10 @@ def update_endpoint(path: Path, name: str, changes: dict) -> str:
             raise ConfigEditError(f"invalid endpoint name {name!r}")
         endpoints[name] = tomlkit.table()
     for key, value in changes.items():
-        endpoints[name][key] = value
+        if value is None:  # TOML has no null: drop the key, so the field goes back to its default
+            endpoints[name].pop(key, None)
+        else:
+            endpoints[name][key] = value
     return _write_validated(path, tomlkit.dumps(doc), load_endpoints)
 
 

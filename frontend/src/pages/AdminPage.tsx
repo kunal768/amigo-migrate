@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { exactTime, relativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { ScrollRegion } from "@/components/ScrollRegion"
+import { changedFields } from "@/lib/changes"
 
 const ROLES = ["viewer", "operator", "approver", "admin"] as const
 const ROLE_HELP: Record<string, string> = {
@@ -239,7 +240,8 @@ function EndpointDialog({ name, e, onClose }: { name: string; e: Endpoint; onClo
   const [error, setError] = useState<string | null>(null)
   const set = <K extends keyof Endpoint>(k: K, v: Endpoint[K]) => setF({ ...f, [k]: v })
   const m = useMutation({
-    mutationFn: () => api.put<{ diff: string }>(`/admin/endpoints/${name}`, f),
+    // Send only what changed, so fields the dialog doesn't show (rate limits) are left as they are in the file.
+    mutationFn: () => api.put<{ diff: string }>(`/admin/endpoints/${name}`, changedFields(e, f)),
     onSuccess: (r) => { toast.success(r.diff ? "Endpoint saved" : "No changes"); qc.invalidateQueries({ queryKey: ["admin-endpoints"] }); onClose() },
     onError: (err) => setError(err instanceof ApiError ? err.message : "Couldn't save"),
   })
