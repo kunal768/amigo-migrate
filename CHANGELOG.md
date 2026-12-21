@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Saving an endpoint on the Admin page always failed** with "unknown
+  endpoint field(s)". The page sends back every field it reads, and the rate-limit
+  fields added with the hosted endpoints weren't on the API's list of editable
+  fields. They are now editable, the page sends only the fields that changed,
+  a field set to null goes back to its default, and `stub` is neither shown
+  nor accepted.
 - **The agent was shown the wrong target schema.** The prompt showed the live
   schema `app` with the bare type `order_status`, but transforms write into
   `app_next`, where neither `order_status` nor `app.order_status` resolves.

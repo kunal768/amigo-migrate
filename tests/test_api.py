@@ -640,3 +640,27 @@ def test_tool_call_format_can_be_set_and_a_bad_value_is_rejected(env):
     r = env.client.put("/api/admin/endpoints/local-ollama", json={"tool_call_format": "xml"}, headers=env.as_("ada"))
     assert r.status_code == 400
 
+
+def test_an_endpoint_read_from_the_api_can_be_saved_back_unchanged(env):
+    """The admin page sends back what it read; every field it reads must be one it may write."""
+    from amigo.models.endpoints import load_endpoints
+
+    models = env.configs / "models.toml"
+    before = load_endpoints(models)
+    for name, e in env.client.get("/api/admin/endpoints", headers=env.as_("ada")).json()["endpoints"].items():
+        assert "stub" not in e
+        e = {k: v for k, v in e.items() if v is not None}  # TOML has no null; the page sends only edited fields
+        r = env.client.put(f"/api/admin/endpoints/{name}", json=e, headers=env.as_("ada"))
+        assert r.status_code == 200, (name, r.text)
+    assert load_endpoints(models) == before
+
+
+def test_rate_limit_fields_can_be_set_and_cleared_but_stub_cannot_be_set(env):
+    models = env.configs / "models.toml"
+    r = env.client.put("/api/admin/endpoints/local-ollama", json={"tokens_per_minute": 8000}, headers=env.as_("ada"))
+    assert r.status_code == 200 and "+tokens_per_minute = 8000" in r.json()["diff"]
+    r = env.client.put("/api/admin/endpoints/local-ollama", json={"tokens_per_minute": None}, headers=env.as_("ada"))
+    assert r.status_code == 200 and "-tokens_per_minute = 8000" in r.json()["diff"]
+    before = models.read_text()
+    r = env.client.put("/api/admin/endpoints/local-ollama", json={"stub": True}, headers=env.as_("ada"))
+    assert r.status_code == 400 and models.read_text() == before

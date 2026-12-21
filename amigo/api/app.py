@@ -523,7 +523,7 @@ def create_app(
     def list_endpoints(_=Depends(require("admin"))):
         cfg = load_endpoints(models_path)
         return {"default_endpoint": cfg.default_endpoint,
-                "endpoints": {n: e.model_dump(exclude={"name"}) for n, e in cfg.endpoints.items()}}
+                "endpoints": {n: e.model_dump(include=config_edit.ENDPOINT_FIELDS) for n, e in cfg.endpoints.items()}}
 
     @app.put("/api/admin/endpoints/{name}")
     def put_endpoint(name: str, changes: dict, ctx=Depends(require("admin"))):
