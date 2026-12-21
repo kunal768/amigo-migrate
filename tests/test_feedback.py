@@ -158,7 +158,7 @@ def test_masked_time_zone_bug_still_shows_the_hour_shift(cfg, engine_findings):
     assert pairs
     from datetime import datetime
     for s, t in pairs:
-        delta = datetime.strptime(s, feedback.TS_FORMAT) - datetime.strptime(t, feedback.TS_FORMAT)
+        delta = datetime.strptime(s, feedback.TS_FORMAT) - datetime.strptime(t, feedback.TS_FORMAT)  # noqa: DTZ007
         assert delta.total_seconds() in (4 * 3600, 5 * 3600)  # New York offset survives the masking
     raw = render(engine_findings["bug3_created_at_as_utc.customers.sql"], "raw", cfg)
     assert pairs[0][0] not in raw  # ...but the dates themselves are shifted

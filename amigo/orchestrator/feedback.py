@@ -159,7 +159,7 @@ class Masker:
 
     def timestamp(self, value: str) -> str:
         try:
-            ts = datetime.strptime(value, TS_FORMAT)
+            ts = datetime.strptime(value, TS_FORMAT)  # noqa: DTZ007  (legacy local time, no zone stored)
         except ValueError:
             return self.text(value)
         return (ts + timedelta(days=self.day_offset)).strftime(TS_FORMAT)

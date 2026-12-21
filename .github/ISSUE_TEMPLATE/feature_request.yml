@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest something Amigo should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+      description: How it could work. Check PLAN.md first; it may already be planned.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Effect on the safety rules
+      description: Does it touch what reaches a model, what the checker reads, or who can approve? (See CLAUDE.md.)

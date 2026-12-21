@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in Amigo doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please don't paste real data, connection strings or API keys. For a security problem, follow SECURITY.md instead of opening an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. make demo
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [CLI, Web UI, API, Checker, Engine, Agent or models, Demo or setup, Docs]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: amigo --version, or a commit SHA
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or report
+      description: The failure reason, a run's report or the server log. Masked values only.
+      render: text

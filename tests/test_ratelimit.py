@@ -17,8 +17,8 @@ from amigo.models import (
     ModelRateLimited,
     ModelRequestTooLarge,
     ToolCall,
+    ratelimit,
 )
-from amigo.models import ratelimit
 from amigo.models.endpoints import Endpoint
 from amigo.models.fake import FakeModelClient
 from amigo.models.openai_compat import OpenAICompatibleClient
@@ -88,7 +88,7 @@ def test_429_with_retry_after_waits_that_long_and_is_not_a_failure():
 
 
 def test_429_without_retry_after_backs_off_exponentially_with_jitter():
-    agent, fake, events, ft = make([ModelRateLimited(429), ModelRateLimited(429), ModelRateLimited(429),
+    agent, _fake, events, ft = make([ModelRateLimited(429), ModelRateLimited(429), ModelRateLimited(429),
                                     submit_all()])
     assert agent.attempt(1, "go").failure is None
     assert [r["source"] for r in of(events, "model_retry")] == ["backoff"] * 3
@@ -100,21 +100,21 @@ def test_429_without_retry_after_backs_off_exponentially_with_jitter():
 
 def test_503_has_its_own_retry_cap_and_backoff():
     """Some free tiers count a 503 against the daily request quota: few retries, long waits."""
-    agent, fake, events, ft = make([ModelRateLimited(503, "unavailable")] * 3 + [submit_all()],
+    agent, fake, _events, ft = make([ModelRateLimited(503, "unavailable")] * 3 + [submit_all()],
                                    max_unavailable_retries=2, unavailable_backoff_s=60.0)
     result = agent.attempt(1, "go")
     assert result.failure == "model_error" and result.detail == "HTTP 503 unavailable after 2 retries"
     assert len(fake.requests) == 3 and len(ft.slept) == 2
     assert 30.0 <= ft.slept[0] <= 60.0 and 60.0 <= ft.slept[1] <= 120.0
     # 429s keep their own count: two 503s don't use up the 429 retries.
-    agent, fake, events, ft = make([ModelRateLimited(503), ModelRateLimited(429), ModelRateLimited(503),
+    agent, fake, _events, ft = make([ModelRateLimited(503), ModelRateLimited(429), ModelRateLimited(503),
                                     ModelRateLimited(429), submit_all()], max_unavailable_retries=2,
                                    max_rate_limit_retries=2)
     assert agent.attempt(1, "go").failure is None and len(fake.requests) == 5
 
 
 def test_retry_waits_count_toward_the_wall_clock_budget():
-    agent, fake, events, ft = make([ModelRateLimited(429, "x", {"retry_after": 30.0})] * 10 + [submit_all()],
+    agent, _fake, events, ft = make([ModelRateLimited(429, "x", {"retry_after": 30.0})] * 10 + [submit_all()],
                                    max_wall=100.0)
     result = agent.attempt(1, "go")
     assert result.failure == "budget_wall_clock" and "wall-clock" in result.detail
@@ -123,7 +123,7 @@ def test_retry_waits_count_toward_the_wall_clock_budget():
 
 
 def test_a_wait_longer_than_the_remaining_budget_fails_without_sleeping():
-    agent, fake, events, ft = make([ModelRateLimited(429, "x", {"retry_after": 3600.0}), submit_all()],
+    agent, fake, _events, ft = make([ModelRateLimited(429, "x", {"retry_after": 3600.0}), submit_all()],
                                    max_wall=600.0)
     assert agent.attempt(1, "go").failure == "budget_wall_clock"
     assert ft.slept == [] and len(fake.requests) == 1
@@ -146,7 +146,7 @@ def test_an_oversized_request_fails_before_sending_and_is_never_retried():
 
 
 def test_an_endpoint_saying_too_large_fails_the_attempt_without_retries():
-    agent, fake, events, ft = make([ModelRequestTooLarge("HTTP 413: too large"), submit_all()])
+    agent, fake, _events, ft = make([ModelRequestTooLarge("HTTP 413: too large"), submit_all()])
     assert agent.attempt(1, "go").failure == "request_too_large"
     assert len(fake.requests) == 1 and ft.slept == []
 
@@ -169,7 +169,7 @@ def test_prompt_budget_stays_under_the_per_minute_limit():
 
 
 def test_min_request_interval_spaces_requests():
-    agent, fake, events, ft = make([Completion(text="no call"), submit_all()], min_request_interval_s=15.0)
+    agent, _fake, events, ft = make([Completion(text="no call"), submit_all()], min_request_interval_s=15.0)
     agent.attempt(1, "go")
     assert ft.slept == [15.0]
     [paced] = of(events, "model_paced")
@@ -178,7 +178,7 @@ def test_min_request_interval_spaces_requests():
 
 def test_waits_for_the_token_window_when_the_next_prompt_would_not_fit():
     low = {"remaining_tokens": 10, "reset_tokens_s": 20.0}
-    agent, fake, events, ft = make([Completion(text="no call", rate_limit=low), submit_all()])
+    agent, _fake, events, ft = make([Completion(text="no call", rate_limit=low), submit_all()])
     agent.attempt(1, "go")
     assert ft.slept == [20.0] and of(events, "model_paced")[0]["reason"] == "tokens_per_minute"
 
@@ -222,8 +222,8 @@ def test_adapter_reads_a_retry_delay_from_the_error_body():
 
 @pytest.mark.parametrize("status,message", [
     (413, "Request too large for model on tokens per minute (TPM): Limit 8000, Requested 9133"),
-    (429, "Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 9133, "
-          "please reduce your message size and try again."),
+    (429, ("Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 9133, "
+           "please reduce your message size and try again.")),
 ])
 def test_adapter_reports_requests_larger_than_the_whole_limit(status, message):
     with pytest.raises(ModelRequestTooLarge):
@@ -232,12 +232,12 @@ def test_adapter_reports_requests_larger_than_the_whole_limit(status, message):
 
 @pytest.mark.parametrize("message", [
     # demo-v2, qwen3.8-27b: the same max_tokens succeeded on later calls. Output tokens are an estimate.
-    "Request too large for model `qwen/qwen3.8-27b` in organization `org_0000000000000000000000000x` service "
-    "tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Requested 1606. The request's expected "
-    "output tokens exceed the enforced limit; reduce max_tokens (or the request's expected output) and try again.",
+    ("Request too large for model `qwen/qwen3.8-27b` in organization `org_0000000000000000000000000x` service "
+     "tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Requested 1606. The request's expected "
+     "output tokens exceed the enforced limit; reduce max_tokens (or the request's expected output) and try again."),
     # a per-minute limit the request fits under, just not right now
-    "Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 7900, "
-    "please reduce your message size and try again.",
+    ("Request too large for model `m` on tokens per minute (TPM): Limit 8000, Requested 7900, "
+     "please reduce your message size and try again."),
 ])
 def test_per_minute_429s_are_retryable_even_when_worded_as_too_large(message):
     with pytest.raises(ModelRateLimited) as exc:

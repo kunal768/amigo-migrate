@@ -68,7 +68,11 @@ check "operator can't approve" "$(as oscar -o /dev/null -w '%{http_code}' -d "{\
 check "the user who started it can't approve (separation of duties)" \
   "$(as solo -o /dev/null -w '%{http_code}' -d "{\"confirm\":\"$RUN\"}" "$API/runs/$RUN/approve")" 403
 check "approver approves: cutover" "$(as april -d "{\"confirm\":\"$RUN\"}" "$API/runs/$RUN/approve" | json 'd["state"]')" DONE
-ORDERS=$(live_orders); if (( ORDERS > 900000 )); then ok "live app.orders after cutover ($ORDERS)"; else bad "live app.orders after cutover ($ORDERS)"; fi
+# The expected size comes from the source, so the gate passes at any seed scale (CI uses 0.1).
+SOURCE_ORDERS=$(psql "$SOURCE_DSN" -XAtc "select count(*) from legacy.orders")
+ORDERS=$(live_orders); if (( ORDERS > SOURCE_ORDERS * 9 / 10 && ORDERS <= SOURCE_ORDERS )); then
+  ok "live app.orders after cutover ($ORDERS of $SOURCE_ORDERS source rows)"
+else bad "live app.orders after cutover ($ORDERS of $SOURCE_ORDERS source rows)"; fi
 check "final report passed" "$(as vera "$API/runs/$RUN/report" | json 'd["report"]["passed"]')" True
 check "approver rolls back" "$(as april -d "{\"confirm\":\"$RUN\"}" "$API/runs/$RUN/rollback" | json 'd["state"]')" ROLLED_BACK
 check "live app.orders after rollback" "$(live_orders)" 0

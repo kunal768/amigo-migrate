@@ -1,0 +1,48 @@
+name: Nightly (full-size seed)
+
+# CI on every push uses a 0.1 seed so it stays fast. This runs the same suite on
+# the full ~1.1M-row seed in Docker, plus the two gates that CONTRIBUTING.md asks
+# for before a merge: the seed check and the API check. Run it by hand from the
+# Actions tab before a release.
+on:
+  schedule:
+    - cron: "17 10 * * *"   # daily, 10:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  full:
+    name: Seed gate, Python tests and API gate (full size)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Seed gate (rebuilds the three databases in Docker and checks roles and seed)
+        run: |
+          cp .env.example .env
+          scripts/check_seed.sh
+
+      - name: Python tests (full size)
+        run: uv run pytest -q
+
+      - name: API gate
+        run: scripts/check_api.sh
+
+      - name: Stop the databases
+        if: always()
+        run: docker compose down -v --remove-orphans

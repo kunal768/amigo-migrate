@@ -19,13 +19,14 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from amigo import settings  # noqa: E402
-from amigo.checker.config import load_config  # noqa: E402
-from amigo.engine.dev import reset_target  # noqa: E402
-from amigo.models import load_endpoints  # noqa: E402
-from amigo.orchestrator.runner import Orchestrator, RunOptions  # noqa: E402
-from amigo.orchestrator.store import Store  # noqa: E402
-from eval_models import CONFIG, append, now_iso, summarize  # noqa: E402
+from eval_models import CONFIG, append, now_iso, summarize
+
+from amigo import settings
+from amigo.checker.config import load_config
+from amigo.engine.dev import reset_target
+from amigo.models import load_endpoints
+from amigo.orchestrator.runner import Orchestrator, RunOptions
+from amigo.orchestrator.store import Store
 
 COMMENT = "live schema before the full run"
 
@@ -75,7 +76,7 @@ def main() -> int:
         step("every final check passed", final[-1]["passed"],
              f"{final[-1]['checks_passed']}/{final[-1]['checks_total']}")
     after_load = live()
-    same = lambda a: (a["app_oid"], a["app_counts"]) == (before["app_oid"], before["app_counts"])  # noqa: E731
+    same = lambda a: (a["app_oid"], a["app_counts"]) == (before["app_oid"], before["app_counts"])
     step("live app untouched by the load (same schema object, same rows, same comment)",
          same(after_load) and after_load["app_comment"] == COMMENT,
          {"app_oid": after_load["app_oid"], "app_counts": after_load["app_counts"]})
