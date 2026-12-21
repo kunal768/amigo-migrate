@@ -29,11 +29,21 @@ never written to a file.
 
 With `supports_tools = true` the model uses two tools, `read_schema` and
 `submit_transform`. Some models, including `qwen2.5-coder:7b` through Ollama,
-write tool calls as plain text instead of emitting them. For those, set
-`supports_tools = false`: the model then answers with one fenced SQL block per
-table, headed `-- table: <name>`. A run whose failures were all tool calls
-written as text stops with the reason `tool_calls_as_text`, which says to
-switch modes.
+write tool calls as plain text instead of emitting them. There are two ways to
+use such a model.
+
+- Set `tool_call_format = "text_json"`. Amigo then reads calls written as
+  `{"name": ..., "arguments": ...}` out of the reply text (bare, in a code
+  fence, or between `<tool_call>` tags), and validates them exactly like
+  native calls: an unknown tool or bad arguments still count as malformed
+  calls. `arguments` may be an object or a string that holds JSON. Native
+  calls in the same reply take precedence, and nothing is parsed from text
+  when the request offered no tools. The default is `native`.
+- Set `supports_tools = false`: the model then answers with one fenced SQL
+  block per table, headed `-- table: <name>`.
+
+A run whose failures were all tool calls written as text stops with the
+reason `tool_calls_as_text`, which names both settings.
 
 ## Budgets
 

@@ -218,6 +218,7 @@ class Agent:
             "cached_tokens": completion.cached_tokens, "output_tokens": completion.output_tokens,
             "cache_hit_rate": hit_rate, "cost_usd": round(cost, 6), "finish_reason": completion.finish_reason,
             "tool_calls": [c.name for c in completion.tool_calls],
+            "tool_calls_from_text": completion.tool_calls_from_text,
         })
         return completion
 

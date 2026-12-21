@@ -9,7 +9,7 @@ const REASONS: Record<string, ReasonText> = {
   tool_calls_as_text: {
     title: "The model wrote its tool calls as plain text",
     action:
-      "This endpoint doesn't return OpenAI-format tool calls. Set supports_tools = false for it (fenced-SQL mode), or start the run with tools turned off.",
+      "This endpoint doesn't return OpenAI-format tool calls. Set its tool call format to text_json so Amigo reads them from the reply, or turn tool calls off for it (fenced-SQL mode), or start the run with tools turned off.",
   },
   attempts_exhausted: {
     title: "Every attempt failed the checks",
