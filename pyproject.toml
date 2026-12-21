@@ -23,7 +23,7 @@ amigo = "amigo.cli:main"
 [dependency-groups]
 dev = [
     "pytest",
-    "ruff==0.16.9",
+    "ruff==0.17.8",
 ]
 
 [build-system]
