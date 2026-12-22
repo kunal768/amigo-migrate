@@ -132,126 +132,203 @@ interface Conn {
   configured: boolean; host?: string; port?: number; database?: string; user?: string; secret_set?: boolean; invalid?: boolean
 }
 
+/** One database, and the logins Amigo uses on it. Staging and target have two: one that writes and one that can only read. */
+interface Db {
+  id: string; title: string; engine: string; what: string; why?: string
+  logins: { slot: string; label: string; help: string; read_only: boolean }[]
+}
+
+function databases(sourceKind: string): Db[] {
+  const mongo = sourceKind === "mongodb"
+  return [
+    { id: "source", title: "Source", engine: mongo ? "MongoDB" : "PostgreSQL",
+      what: "The database you're migrating from. Amigo only reads it and never writes to it.",
+      logins: [{ slot: mongo ? "source_mongodb" : "source", label: "Read-only login", read_only: true,
+                 help: mongo ? "A MongoDB user with only the read role." : "A role that can only SELECT." }] },
+    { id: "staging", title: "Staging", engine: "PostgreSQL",
+      what: "A scratch database for dry runs: Amigo loads a sample here and checks it. Nothing in it is kept.",
+      why: "Two logins on one database: Amigo loads with the first, and the checker reads with the second, which can't write. So a mistake in a transform can't change what the checker sees.",
+      logins: [
+        { slot: "staging", label: "Loader login (read-write)", read_only: false, help: "Can create schemas and tables." },
+        { slot: "staging_read", label: "Checker login (read-only)", read_only: true, help: "Can only SELECT." },
+      ] },
+    { id: "target", title: "Target", engine: "PostgreSQL",
+      what: "Where the data ends up. Amigo builds a shadow copy next to your live tables and swaps it in only after someone approves.",
+      why: "Two logins for the same reason as staging. Only the loader login can ever change the target.",
+      logins: [
+        { slot: "target_write", label: "Loader login (read-write)", read_only: false, help: "Can create schemas and swap them in at cutover." },
+        { slot: "target_read", label: "Checker login (read-only)", read_only: true, help: "Can only SELECT." },
+      ] },
+  ]
+}
+
+/** What Amigo reads from and writes to, said once at the top of the databases step and on the front page. */
+function Supported({ sourceKind, config }: { sourceKind: string; config: string }) {
+  return (
+    <section aria-labelledby="supported-h" className="mb-5 rounded-xl border border-border bg-card p-4" data-testid="supported-sources">
+      <h3 id="supported-h" className="text-[15px] font-semibold">What Amigo connects to</h3>
+      <dl className="mt-2 grid gap-x-6 gap-y-1 text-[14px] sm:grid-cols-[auto_1fr]">
+        <dt className="text-muted-foreground">Reads from</dt><dd>PostgreSQL or MongoDB</dd>
+        <dt className="text-muted-foreground">Writes to</dt><dd>PostgreSQL (staging and target)</dd>
+      </dl>
+      <p className="mt-2 text-[13px] text-muted-foreground">
+        This project reads from <strong className="text-foreground">{sourceKind === "mongodb" ? "MongoDB" : "PostgreSQL"}</strong>, as{" "}
+        <code className="font-mono text-[12px]">configs/{config}.toml</code> says. To switch, set{" "}
+        <code className="font-mono text-[12px]">[source] kind = "{sourceKind === "mongodb" ? "postgres" : "mongodb"}"</code> there.{" "}
+        <a className="text-primary underline underline-offset-2" href={`${DOCS}/mongodb.md`} target="_blank" rel="noreferrer">MongoDB sources</a>
+      </p>
+    </section>
+  )
+}
+
 function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
   const step = data.steps.find((s) => s.id === "connections")!
-  const wanted = Object.keys(step.detail)
+  const tables = data.steps.find((s) => s.id === "tables")!.detail as { config?: string; source_kind?: string }
+  const kind = tables.source_kind ?? "postgres"
   const conns = useQuery({ queryKey: ["admin-conns"], queryFn: () => api.get<Conn[]>("/admin/connections"), enabled: admin })
+  const dbs = databases(kind)
   return (
     <div data-tour="setup-databases">
       <StepIntro title="Connect your databases" done={step.done} hint={stepHint(step)}>
-        <p>Amigo reads the source, loads into staging for dry runs, and writes a shadow copy into the target that only goes live when someone approves.</p>
-        <p>Read-only connections are checked: Amigo refuses a "read-only" role that can write. <a className="text-primary underline underline-offset-2" href={`${DOCS}/getting-started.md#5-connect-your-databases-and-a-model`} target="_blank" rel="noreferrer">Which roles to create</a></p>
+        <p>Three databases: the source you migrate from, staging for dry runs, and the target where the data goes. They can live on one server or on several.</p>
       </StepIntro>
-      {!admin && <SlotList wanted={wanted} detail={step.detail} />}
+      <Supported sourceKind={kind} config={tables.config ?? "migration"} />
+      {!admin && (
+        <ul className="space-y-2">
+          {dbs.map((db) => {
+            const ok = db.logins.every((l) => step.detail[l.slot])
+            return (
+              <li key={db.id} className="flex items-center gap-2 rounded-lg border border-border bg-card p-3 text-[14px]">
+                {ok ? <CircleCheck className="size-4 text-ok" aria-label="connected" /> : <Circle className="size-4 text-muted-foreground" aria-label="not connected" />}
+                {db.title} ({db.engine})
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {admin && conns.isLoading && <Skeleton className="h-64" />}
       {admin && conns.data && (
         <div className="space-y-3">
-          {conns.data.filter((c) => wanted.includes(c.name)).map((c) => <ConnectionCard key={c.name} conn={c} />)}
+          {dbs.map((db) => <DatabaseCard key={db.id} db={db} conns={conns.data} />)}
         </div>
       )}
     </div>
   )
 }
 
-function SlotList({ wanted, detail }: { wanted: string[]; detail: Record<string, unknown> }) {
-  return (
-    <ul className="space-y-2">
-      {wanted.map((n) => (
-        <li key={n} className="flex items-center gap-2 rounded-lg border border-border bg-card p-3 text-[14px]">
-          {detail[n] ? <CircleCheck className="size-4 text-ok" aria-label="connected" /> : <Circle className="size-4 text-muted-foreground" aria-label="not connected" />}
-          {n.replaceAll("_", " ")}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function ConnectionCard({ conn }: { conn: Conn }) {
+function DatabaseCard({ db, conns }: { db: Db; conns: Conn[] }) {
   const qc = useQueryClient()
-  const [open, setOpen] = useState(!conn.configured)
-  const [useUrl, setUseUrl] = useState(conn.kind === "mongodb")
-  const [form, setForm] = useState({
-    url: "", host: conn.host ?? "localhost", port: String(conn.port ?? (conn.kind === "mongodb" ? 27017 : 5432)),
-    database: conn.database ?? "", user: conn.user ?? "", password: "",
-  })
-  const [result, setResult] = useState<Result | null>(null)
-  const body = () => useUrl ? { url: form.url } : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password || undefined }
-  const test = useMutation({
-    mutationFn: (values?: object) => api.post<Result>(`/admin/connections/${conn.name}/test`, values),
-    onSuccess: setResult, onError: fail,
+  const slots = db.logins.map((l) => conns.find((c) => c.name === l.slot)).filter((c): c is Conn => !!c)
+  const configured = slots.length === db.logins.length && slots.every((c) => c.configured && !c.invalid)
+  const first = slots.find((c) => c.configured && !c.invalid)
+  const mongo = db.engine === "MongoDB"
+  const [open, setOpen] = useState(!configured)
+  const [useUrl, setUseUrl] = useState(mongo)
+  const [server, setServer] = useState({ host: first?.host ?? "localhost", port: String(first?.port ?? (mongo ? 27017 : 5432)), database: first?.database ?? "" })
+  const [logins, setLogins] = useState(() => Object.fromEntries(db.logins.map((l) => {
+    const c = conns.find((x) => x.name === l.slot)
+    return [l.slot, { user: c?.user ?? "", password: "", url: "" }]
+  })))
+  const [results, setResults] = useState<Record<string, Result>>({})
+  const body = (slot: string) => useUrl ? { url: logins[slot].url }
+    : { ...server, user: logins[slot].user, password: logins[slot].password || undefined }
+  const testAll = useMutation({
+    mutationFn: async (fromForm: boolean) => Object.fromEntries(await Promise.all(db.logins.map(async (l) =>
+      [l.slot, await api.post<Result>(`/admin/connections/${l.slot}/test`, fromForm ? body(l.slot) : undefined)] as const))),
+    onSuccess: setResults, onError: fail,
   })
   const save = useMutation({
-    mutationFn: () => api.put<Conn>(`/admin/connections/${conn.name}`, body()),
-    onSuccess: async () => {
+    mutationFn: async () => { for (const l of db.logins) await api.put(`/admin/connections/${l.slot}`, body(l.slot)) },
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-conns"] }); qc.invalidateQueries({ queryKey: ["onboarding"] })
-      setOpen(false)
-      setResult(await api.post<Result>(`/admin/connections/${conn.name}/test`))
+      setOpen(false); testAll.mutate(false)
     },
     onError: fail,
   })
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value })
-  const id = (k: string) => `${conn.name}-${k}`
+  const id = (k: string) => `${db.id}-${k}`
+  const setLogin = (slot: string, k: "user" | "password" | "url") => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setLogins({ ...logins, [slot]: { ...logins[slot], [k]: e.target.value } })
+  const shown = Object.entries(results)
   return (
-    <article className="rounded-xl border border-border bg-card" data-testid={`conn-${conn.name}`}>
+    <article className="rounded-xl border border-border bg-card" data-testid={`db-${db.id}`}>
       <div className="flex flex-wrap items-start gap-3 p-4">
-        <span className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", conn.configured ? "bg-ok/10 text-ok" : "bg-muted text-muted-foreground")}>
-          {conn.read_only ? <Lock className="size-4" aria-hidden /> : <Database className="size-4" aria-hidden />}
+        <span className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", configured ? "bg-ok/10 text-ok" : "bg-muted text-muted-foreground")}>
+          <Database className="size-4" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="text-[15px] font-semibold">{conn.title}</h3>
-          <p className="text-[13px] text-muted-foreground">{conn.purpose}</p>
-          <p className="mt-1 font-mono text-[12px]">
-            {conn.configured ? (conn.invalid ? <span className="text-bad">The saved value can't be read. Enter it again.</span>
-              : <>{conn.user}@{conn.host}:{conn.port}/{conn.database}</>)
-              : <span className="text-muted-foreground">Not connected yet</span>}
-          </p>
+          <h3 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
+            {db.title}
+            <span className="rounded-full border border-border px-2 py-0.5 text-[12px] font-normal text-muted-foreground">{db.engine}</span>
+          </h3>
+          <p className="text-[13px] text-muted-foreground">{db.what}</p>
+          {first ? (
+            <p className="mt-1 font-mono text-[12px]">{first.host}:{first.port}/{first.database}
+              <span className="font-sans text-muted-foreground"> · {slots.filter((c) => c.configured).map((c) => c.user).join(" and ")}</span>
+            </p>
+          ) : <p className="mt-1 text-[12px] text-muted-foreground">Not connected yet</p>}
         </div>
         <div className="flex gap-2">
-          {conn.configured && <Button variant="outline" onClick={() => test.mutate(undefined)} disabled={test.isPending}>
-            {test.isPending && !open ? <Loader2 className="animate-spin" /> : null} Test
+          {configured && <Button variant="outline" onClick={() => testAll.mutate(false)} disabled={testAll.isPending}>
+            {testAll.isPending && !open ? <Loader2 className="animate-spin" /> : null} Test
           </Button>}
-          <Button variant={conn.configured ? "ghost" : "default"} onClick={() => setOpen(!open)} aria-expanded={open}>
-            {open ? "Close" : conn.configured ? "Change" : "Connect"}
+          <Button variant={configured ? "ghost" : "default"} onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? "Close" : configured ? "Change" : "Connect"}
           </Button>
         </div>
       </div>
-      {result && !open && <div className="px-4 pb-4"><TestResult result={result} /></div>}
+      {shown.length > 0 && !open && <div className="space-y-2 px-4 pb-4">{shown.map(([slot, r]) => <LoginResult key={slot} label={db.logins.find((l) => l.slot === slot)!.label} result={r} />)}</div>}
       {open && (
         <form className="space-y-4 border-t border-border p-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+          {db.why && <p className="rounded-lg bg-muted/60 p-3 text-[13px]">{db.why}</p>}
           <div className="flex items-center gap-3 text-[13px]">
-            <Switch id={id("url-mode")} label="Paste a connection URL instead" checked={useUrl} onChange={setUseUrl} />
-            <Label htmlFor={id("url-mode")} className="font-normal">Paste a connection URL instead</Label>
+            <Switch id={id("url-mode")} label="Paste connection URLs instead" checked={useUrl} onChange={setUseUrl} />
+            <Label htmlFor={id("url-mode")} className="font-normal">Paste connection URLs instead</Label>
           </div>
-          {useUrl ? (
-            <div className="space-y-1.5">
-              <Label htmlFor={id("url")}>Connection URL</Label>
-              <Input id={id("url")} value={form.url} onChange={set("url")} className="h-10 font-mono" autoComplete="off" spellCheck={false}
-                placeholder={conn.kind === "mongodb" ? "mongodb://user:password@host:27017/db" : "postgresql://user:password@host:5432/db"} />
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-6">
-              <Field label="Host" id={id("host")} className="sm:col-span-4"><Input id={id("host")} value={form.host} onChange={set("host")} className="h-10" /></Field>
-              <Field label="Port" id={id("port")} className="sm:col-span-2"><Input id={id("port")} value={form.port} onChange={set("port")} inputMode="numeric" className="h-10 font-mono" /></Field>
-              <Field label="Database" id={id("database")} className="sm:col-span-2"><Input id={id("database")} value={form.database} onChange={set("database")} className="h-10" /></Field>
-              <Field label="User" id={id("user")} className="sm:col-span-2"><Input id={id("user")} value={form.user} onChange={set("user")} className="h-10" autoComplete="off" /></Field>
-              <Field label="Password" id={id("password")} className="sm:col-span-2">
-                <Input id={id("password")} type="password" value={form.password} onChange={set("password")} className="h-10" autoComplete="new-password"
-                  placeholder={conn.secret_set ? "Leave blank to keep it" : ""} />
-              </Field>
-            </div>
+          {!useUrl && (
+            <fieldset className="grid gap-3 sm:grid-cols-6">
+              <legend className="mb-2 text-[13px] font-medium">Server</legend>
+              <Field label="Host" id={id("host")} className="sm:col-span-3"><Input id={id("host")} value={server.host} onChange={(e) => setServer({ ...server, host: e.target.value })} className="h-10" /></Field>
+              <Field label="Port" id={id("port")} className="sm:col-span-1"><Input id={id("port")} value={server.port} onChange={(e) => setServer({ ...server, port: e.target.value })} inputMode="numeric" className="h-10 font-mono" /></Field>
+              <Field label="Database" id={id("database")} className="sm:col-span-2"><Input id={id("database")} value={server.database} onChange={(e) => setServer({ ...server, database: e.target.value })} className="h-10" /></Field>
+            </fieldset>
           )}
-          {conn.read_only && <p className="text-[12px] text-muted-foreground">Use a role that can only read. Amigo checks this when you test.</p>}
-          <TestResult result={result} />
+          {db.logins.map((l) => {
+            const c = conns.find((x) => x.name === l.slot)
+            return (
+              <fieldset key={l.slot} className="grid gap-3 sm:grid-cols-2" data-testid={`login-${l.slot}`}>
+                <legend className="mb-1 text-[13px] font-medium">{l.label} <span className="font-normal text-muted-foreground">· {l.help}</span></legend>
+                {useUrl ? (
+                  <Field label="Connection URL" id={id(`${l.slot}-url`)} className="sm:col-span-2">
+                    <Input id={id(`${l.slot}-url`)} value={logins[l.slot].url} onChange={setLogin(l.slot, "url")} className="h-10 font-mono" autoComplete="off" spellCheck={false}
+                      placeholder={mongo ? "mongodb://user:password@host:27017/db" : "postgresql://user:password@host:5432/db"} />
+                  </Field>
+                ) : (
+                  <>
+                    <Field label="User" id={id(`${l.slot}-user`)}><Input id={id(`${l.slot}-user`)} value={logins[l.slot].user} onChange={setLogin(l.slot, "user")} className="h-10" autoComplete="off" /></Field>
+                    <Field label="Password" id={id(`${l.slot}-password`)}>
+                      <Input id={id(`${l.slot}-password`)} type="password" value={logins[l.slot].password} onChange={setLogin(l.slot, "password")} className="h-10" autoComplete="new-password"
+                        placeholder={c?.secret_set ? "Leave blank to keep it" : ""} />
+                    </Field>
+                  </>
+                )}
+                {results[l.slot] && <div className="sm:col-span-2"><LoginResult label={l.label} result={results[l.slot]} /></div>}
+              </fieldset>
+            )
+          })}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" size="lg" disabled={save.isPending}>{save.isPending && <Loader2 className="animate-spin" />} Save and test</Button>
-            <Button type="button" variant="outline" size="lg" disabled={test.isPending} onClick={() => test.mutate(body())}>
-              {test.isPending && <Loader2 className="animate-spin" />} Test without saving
+            <Button type="button" variant="outline" size="lg" disabled={testAll.isPending} onClick={() => testAll.mutate(true)}>
+              {testAll.isPending && <Loader2 className="animate-spin" />} Test without saving
             </Button>
           </div>
         </form>
       )}
     </article>
   )
+}
+
+function LoginResult({ label, result }: { label: string; result: Result }) {
+  return <TestResult result={{ ok: result.ok, message: `${label}: ${result.message}` }} />
 }
 
 function Field({ label, id, className, children }: { label: string; id: string; className?: string; children: React.ReactNode }) {

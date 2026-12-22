@@ -4,16 +4,18 @@ import { login } from "./helpers"
 // The Setup page and the guided tour (issue #54), against the real API: the e2e server's connections are set,
 // its source and staging roles are real, and the stub model server answers model tests.
 
-test("an admin sees every connection on the Setup page, and Test checks that a read-only role can't write", async ({ page }) => {
+test("the Setup page shows three databases, says what Amigo connects to, and Test checks read-only logins", async ({ page }) => {
   await login(page, "ada")
   await page.goto("/setup?step=connections")
   await expect(page.getByRole("heading", { name: "Connect your databases" })).toBeVisible()
-  for (const name of ["source", "staging", "staging_read", "target_read", "target_write"]) {
-    await expect(page.getByTestId(`conn-${name}`)).toBeVisible()
-  }
-  const source = page.getByTestId("conn-source")
-  await source.getByRole("button", { name: "Test", exact: true }).click()
-  await expect(source.getByRole("status")).toContainText("The role is read-only")
+  await expect(page.getByTestId("supported-sources")).toContainText("PostgreSQL or MongoDB")
+  for (const db of ["source", "staging", "target"]) await expect(page.getByTestId(`db-${db}`)).toBeVisible()
+  const staging = page.getByTestId("db-staging")
+  await staging.getByRole("button", { name: "Test", exact: true }).click()
+  await expect(staging.getByRole("status").filter({ hasText: "Checker login (read-only)" })).toContainText("The role is read-only")
+  await expect(staging.getByRole("status").filter({ hasText: "Loader login (read-write)" })).toContainText("can create schemas")
+  await staging.getByRole("button", { name: "Change" }).click()
+  await expect(staging.getByText("the checker reads with the second, which can't write")).toBeVisible()
 })
 
 test("the model step tests an endpoint and offers presets for adding one", async ({ page }) => {
@@ -47,7 +49,7 @@ test("until setup is done, Runs shows the checklist and New run stays off", asyn
   await login(page, "ada")
   await page.goto("/")
   const checklist = page.getByTestId("setup-checklist")
-  await expect(checklist).toContainText("Still to connect: source.")
+  await expect(checklist).toContainText("Still to connect: the source.")
   await expect(page.getByRole("button", { name: "New run" })).toBeDisabled()
   await checklist.getByRole("link", { name: "Continue setup" }).click()
   await expect(page).toHaveURL(/\/setup/)

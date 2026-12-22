@@ -40,6 +40,6 @@ export function stepHint(step: Onboarding["steps"][number]): string {
 }
 
 export const SLOT_NAMES: Record<string, string> = {
-  source: "source", source_mongodb: "MongoDB source", staging: "staging", staging_read: "staging (read-only)",
-  target_read: "target (read-only)", target_write: "target (read-write)",
+  source: "the source", source_mongodb: "the MongoDB source", staging: "staging (loader login)",
+  staging_read: "staging (checker login)", target_read: "target (checker login)", target_write: "target (loader login)",
 }

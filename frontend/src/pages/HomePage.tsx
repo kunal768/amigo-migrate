@@ -45,7 +45,12 @@ const TRUST = [
   { icon: Users, title: "Separation of duties", text: "By default the person who starts a run can't approve it. Every action is in the audit log." },
 ]
 
-const WORKS_WITH = ["PostgreSQL", "MongoDB (source)", "Ollama and vLLM", "Any OpenAI-compatible API", "Claude and hosted models", "Docker", "pip"]
+const WORKS_WITH = [
+  { label: "Reads from", items: ["PostgreSQL", "MongoDB"] },
+  { label: "Writes to", items: ["PostgreSQL"] },
+  { label: "Models", items: ["Ollama", "vLLM", "Claude", "Any OpenAI-compatible API"] },
+  { label: "Runs with", items: ["pip", "Docker"] },
+]
 
 /** What a signed-out visitor sees first: the website. What Amigo is, why it exists, how it works. */
 export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
@@ -89,8 +94,9 @@ export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
             Let AI write the migration.<br />Make it prove every row.
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
-            Amigo is a harness for data migrations. A language model writes the transform, plain code checks every
-            chunk against the source, and nothing reaches production until the checks pass and a person approves it.
+            Amigo is a harness for data migrations from PostgreSQL or MongoDB into PostgreSQL. A language model writes
+            the transform, plain code checks every chunk against the source, and nothing reaches production until the
+            checks pass and a person approves it.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             {!setup.isPending && <Link to={startTo} className={primary}>{start} <ArrowRight className="size-5" /></Link>}
@@ -181,11 +187,14 @@ export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
         <section className="mx-auto grid max-w-6xl gap-10 px-5 py-20 lg:grid-cols-2">
           <div className="min-w-0">
             <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Works with what you have</h2>
-            <ul className="mt-6 flex flex-wrap gap-2">
-              {WORKS_WITH.map((w) => (
-                <li key={w} className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[15px]">{w}</li>
+            <dl className="mt-6 space-y-3" data-testid="works-with">
+              {WORKS_WITH.map((g) => (
+                <div key={g.label} className="flex flex-wrap items-center gap-2">
+                  <dt className="w-28 shrink-0 text-[15px] text-muted-foreground">{g.label}</dt>
+                  {g.items.map((w) => <dd key={w} className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[15px]">{w}</dd>)}
+                </div>
               ))}
-            </ul>
+            </dl>
             <p className="mt-6 text-[15px] leading-relaxed text-muted-foreground">
               Use a local model and nothing leaves your network. Tables with sensitive columns can only run on an
               endpoint you mark as internal.
