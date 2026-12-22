@@ -71,13 +71,14 @@ runs as a container image (both from v0.2.0):
     amigo init my-migration && cd my-migration
     amigo serve
 
-Open http://127.0.0.1:8000. A new install shows a setup screen instead of the
-sign-in page: enter the one-time setup code that `amigo serve` printed, and
-choose the first admin's username and password. That admin gets every role
-and adds everyone else on the Admin page. There is no sign-up, and the code
-is how only the person who started the server can create the first admin.
-(On a machine with no browser, `amigo admin create-user --username you
---role admin --role operator --role approver --role viewer` does the same.)
+Open http://127.0.0.1:8000 and choose **Set up Amigo**: enter the one-time
+setup code that `amigo serve` printed, and choose the first admin's username
+and password. That admin gets every role and adds everyone else on the Admin
+page. There is no sign-up; the code means only the person who started the
+server can create the first admin. You do this once per install, not per run.
+On a machine with no browser, `amigo admin create-user --username you --role
+admin --role operator --role approver --role viewer` does the same.
+[Getting started](docs/getting-started.md) walks through it step by step.
 
 Or with Docker, from the folder that holds `my-migration`:
 

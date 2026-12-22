@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useNavigate, useLocation } from "react-router"
+import { Link, useNavigate, useLocation } from "react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { api, ApiError } from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -20,10 +20,10 @@ export function LoginPage() {
     <main className="grid min-h-dvh place-items-center px-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          <Link to="/" className="flex w-fit items-center gap-2 rounded text-lg font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <Logo size={28} />
             Amigo
-          </div>
+          </Link>
           <p className="text-muted-foreground">
             {needed
               ? "Welcome. Create the first admin to finish setting up."

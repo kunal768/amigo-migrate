@@ -12,6 +12,7 @@ const RUN = (key: keyof ReturnType<typeof seeds>) => async (page: Page) => { awa
 const PATH = (path: string, ready: (page: Page) => Promise<void>) => async (page: Page) => { await page.goto(path); await ready(page); await page.waitForLoadState("networkidle") }
 
 const SHOTS: Record<string, Shot> = {
+  home: { user: null, open: PATH("/", (p) => expect(p.getByRole("link", { name: "Sign in" })).toBeVisible()) },
   login: { user: null, open: PATH("/login", (p) => expect(p.getByRole("button", { name: "Sign in" })).toBeVisible()) },
   // A new install, before its first admin: the server's answer is stubbed, since the e2e server has users.
   setup: { user: null, open: async (p) => {

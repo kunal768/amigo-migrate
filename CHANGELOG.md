@@ -69,6 +69,10 @@ Postgres, run Python transforms in a sandbox, measure models with
   from a one-time code that `amigo serve` prints (`GET`/`POST /api/setup`).
   The code is hashed, works once, changes on every restart and is throttled
   like a sign-in. `amigo admin create-user` still works without a browser.
+  Signed out, the app opens on a front page with the logo, what Amigo does,
+  and buttons to sign in (or set up) and to read the new
+  [getting-started guide](docs/getting-started.md), which also explains that
+  accounts are made once per install and where they are kept.
 - **Reference docs generated from the code.** `docs/reference/` lists every
   CLI command and option, every API route with the permission it needs, and
   each role's permissions. CI fails when they are out of date (#2).
