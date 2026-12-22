@@ -10,16 +10,18 @@ into a shadow copy in chunks, every chunk is compared with the source,
 and nothing goes live until the checks pass and a person approves.
 If anything is wrong, the live data is never touched.
 
-**Status:** v0.1. Postgres to Postgres today. Verify mode checks a
-migration that another tool loaded, from the CLI or the web UI
-([docs/verify.md](docs/verify.md)).
-MongoDB sources and Python transforms are next ([roadmap](#roadmap)).
+**Status:** v0.2. Postgres or MongoDB to Postgres, with SQL or sandboxed
+Python transforms. Verify mode checks a migration that another tool
+loaded, from the CLI or the web UI ([docs/verify.md](docs/verify.md)),
+and a second checker written in Go checks the first.
 
 - Works with any OpenAI-compatible model, including local models
   through Ollama. Data stays in your network unless you choose an
   external endpoint.
 - Verification never uses a model: row counts, row hashes and
-  invariants, computed in SQL.
+  invariants, computed in SQL (or from the documents, for MongoDB).
+- Transforms in SQL, or in Python inside a locked-down container.
+- `amigo eval` measures how well each model endpoint writes transforms.
 - Chunked, resumable loads with an atomic cutover and one-step
   rollback.
 - Roles, separation of duties, masking of sensitive columns and a
@@ -179,21 +181,19 @@ checker enforces: [docs/design.md](docs/design.md).
 
 ### Current limits
 
-- Postgres to Postgres only, with one source table per target table.
+- One source table (or collection) per target table, though a collection
+  can fan out into several tables. MongoDB collections need an integer `_id`
+  ([docs/mongodb.md](docs/mongodb.md#limits-for-now)).
 - The source must not change during a run. Rows written after their chunk
   was copied are missed, and the final check reports them as mismatches.
   Live sources need change data capture, which is planned.
 
 ### Next
 
-- **v0.2: product foundation.** `amigo init`, a project config for your own
-  databases, reference docs, a pip package and a Docker image.
-- **v0.3: MongoDB to Postgres.** A connector interface, and a MongoDB source
-  whose documents can fan out into several target tables.
-- **v0.4: Python transforms.** Transforms written in Python and run in a
-  locked-down container, for changes that are awkward in SQL.
-- **v0.5: model evaluation.** `amigo eval` is in; next, more scenarios than
-  the demo migration.
+- **More evaluation scenarios** for `amigo eval` than the demo migration,
+  and published results for local models.
+- **MongoDB, further:** ObjectId keys, quarantine rules and verify mode for
+  document sources.
 
 ### Later
 
