@@ -47,4 +47,10 @@ gates: deps ## Check the seed and the API end to end (scripts/check_seed.sh, scr
 record: deps ui ## Re-record the two demo videos into docs/media/
 	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh
 
-.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image go-checker
+docs: ## Preview the docs site at http://127.0.0.1:8001 (mkdocs.yml)
+	uv run --group docs mkdocs serve -a 127.0.0.1:8001
+
+docs-build: ## Build the docs site into site/, failing on broken links
+	uv run --group docs mkdocs build --strict
+
+.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image go-checker docs docs-build

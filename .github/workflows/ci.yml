@@ -36,6 +36,11 @@ jobs:
       - name: Reference docs match the code
         run: uv run --locked python scripts/gen_reference.py --check
 
+      - name: Docs site builds with no broken links
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: uv run --locked --group docs mkdocs build --strict
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: checker-go/go.mod
