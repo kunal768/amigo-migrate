@@ -47,6 +47,22 @@ CREATE TABLE IF NOT EXISTS events (
     payload  TEXT NOT NULL                 -- JSON
 );
 CREATE INDEX IF NOT EXISTS events_run ON events (run_id, id);
+CREATE TABLE IF NOT EXISTS verifications (   -- verify mode runs started from the API
+    id                TEXT PRIMARY KEY,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    state             TEXT NOT NULL,          -- QUEUED, RUNNING, PASSED, FAILED, ERROR
+    config_path       TEXT NOT NULL,
+    db                TEXT NOT NULL,          -- which configured read connection: target or staging
+    target_schema     TEXT NOT NULL,
+    quarantine_table  TEXT,
+    quarantine_run_id TEXT,
+    started_by        TEXT,
+    snapshot          TEXT,                   -- JSON: the checker config used
+    config_hash       TEXT,
+    report            TEXT,                   -- JSON: the checker report
+    error             TEXT                    -- why it couldn't run (first line only)
+);
 CREATE TABLE IF NOT EXISTS audit (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts      TEXT NOT NULL,
@@ -58,7 +74,7 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 """
 
-JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot"}
+JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot", "report"}
 # Columns added after the first release, for state databases created earlier.
 MIGRATIONS = {"runs": {"dry_run": "INTEGER NOT NULL DEFAULT 0", "snapshot": "TEXT", "config_hash": "TEXT",
                       "sabotage": "INTEGER NOT NULL DEFAULT 0"}}
@@ -101,6 +117,32 @@ class Store:
         if row is None:
             raise LookupError(f"no run {run_id}")
         return {k: (json.loads(row[k]) if k in JSON_FIELDS and row[k] else row[k]) for k in row.keys()}  # noqa: SIM118 (sqlite3.Row)
+
+    def create_verification(self, **fields: Any) -> None:
+        fields = {**fields, "created_at": now(), "updated_at": now()}
+        with self._lock:
+            self._conn.execute(f"INSERT INTO verifications ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                               [_dump(k, v) for k, v in fields.items()])
+
+    def update_verification(self, ver_id: str, **fields: Any) -> None:
+        fields["updated_at"] = now()
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self._lock:
+            self._conn.execute(f"UPDATE verifications SET {sets} WHERE id = ?",
+                               [*(_dump(k, v) for k, v in fields.items()), ver_id])
+
+    def get_verification(self, ver_id: str) -> dict:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM verifications WHERE id = ?", (ver_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"no verification {ver_id}")
+        return {k: (json.loads(row[k]) if k in JSON_FIELDS and row[k] else row[k]) for k in row.keys()}  # noqa: SIM118
+
+    def list_verifications(self, limit: int = 200) -> list[dict]:
+        with self._lock:
+            ids = [r[0] for r in self._conn.execute(
+                "SELECT id FROM verifications ORDER BY created_at DESC LIMIT ?", (limit,))]
+        return [self.get_verification(i) for i in ids]
 
     def add_event(self, run_id: str, state: str, attempt: int, type_: str, payload: dict) -> None:
         with self._lock:

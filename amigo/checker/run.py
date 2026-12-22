@@ -1,5 +1,6 @@
 """Run every check in a config and assemble the report."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import psycopg
@@ -19,6 +20,9 @@ from amigo.checker.checks import (
 )
 from amigo.checker.config import Config, Invariant, Table
 from amigo.checker.report import MAX_KEY, MIN_KEY, CheckKind, CheckResult, Failure, KeyRange, Report
+
+# Called after each chunk is checked: (table, index of the range, outcome). Progress only.
+ChunkCallback = Callable[[str, int, ChunkOutcome], None]
 
 MAX_FAILURES_LISTED = 20
 MAX_FAILURES_EXPLAINED = 3  # chunks per check that get sample rows / key lists
@@ -41,6 +45,7 @@ def run_checks(
     run_id: str,
     target_schema: str | None = None,
     ranges: dict[str, list[KeyRange]] | None = None,
+    on_chunk: ChunkCallback | None = None,
 ) -> Report:
     """Check `target_schema` (default: the config's, usually app_next) against the source.
 
@@ -52,7 +57,7 @@ def run_checks(
     checks: list[CheckResult] = []
     for table in cfg.tables:
         table_ranges = (ranges or {}).get(table.name) or plan_ranges(src, table)
-        checks += check_table(src, tgt, cfg, table, schema, run_id, table_ranges)
+        checks += check_table(src, tgt, cfg, table, schema, run_id, table_ranges, on_chunk)
     checks += [invariant_result(src, tgt, cfg, inv, schema) for inv in cfg.invariants]
     passed = sum(c.passed for c in checks)
     return Report(
@@ -76,9 +81,14 @@ def check_table(
     schema: str,
     run_id: str,
     ranges: list[KeyRange],
+    on_chunk: ChunkCallback | None = None,
 ) -> list[CheckResult]:
     """Per-chunk checks for every range, plus whole-table counts and quarantine set."""
-    outcomes = [check_chunk(src, tgt, cfg, table, schema, run_id, rng) for rng in ranges]
+    outcomes = []
+    for i, rng in enumerate(ranges):
+        outcomes.append(check_chunk(src, tgt, cfg, table, schema, run_id, rng))
+        if on_chunk:
+            on_chunk(table.name, i, outcomes[-1])
     whole_src = source_digest(src, cfg, table, WHOLE_TABLE, with_rows=False)
     whole_tgt = target_digest(tgt, cfg, table, schema, run_id, WHOLE_TABLE, with_rows=False)
 

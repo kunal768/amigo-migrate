@@ -23,18 +23,19 @@ export function AppShell() {
     nav("/login")
   }
   const link = ({ isActive }: { isActive: boolean }) =>
-    cn("rounded-md px-2 py-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring", isActive ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")
+    cn("shrink-0 rounded-md px-1.5 py-1 text-[13px] sm:px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring", isActive ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")
   return (
     <div className="flex min-h-dvh flex-col">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded focus:bg-card focus:px-3 focus:py-2">Skip to content</a>
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
-        <div className="mx-auto flex h-12 max-w-[1600px] items-center gap-4 px-4">
-          <Link to="/" className="flex items-center gap-2 font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
+        <div className="mx-auto flex h-12 max-w-[1600px] items-center gap-2 px-4 sm:gap-4">
+          <Link to="/" aria-label="Amigo home" className="flex items-center gap-2 font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
             <Logo size={24} />
-            Amigo
+            <span className="hidden sm:inline">Amigo</span>
           </Link>
-          <nav aria-label="Main" className="flex items-center gap-1">
+          <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
             <NavLink to="/" end className={link}>Runs</NavLink>
+            <NavLink to="/verify" className={link}>Verify</NavLink>
             <NavLink to="/audit" className={link}>Audit log</NavLink>
             {me?.roles.includes("admin") && <NavLink to="/admin" className={link}>Admin</NavLink>}
           </nav>
