@@ -38,6 +38,8 @@ function line(e: RunEvent): { icon: typeof Flag; tone: string; title: string; de
       return p.passed
         ? { icon: CheckCircle2, tone: "text-ok", title: "Final check passed", detail: `${p.checks_passed} of ${p.checks_total} checks` }
         : { icon: XCircle, tone: "text-bad", title: "Final check failed", detail: (p.failed ?? []).join(", ") }
+    case "history_restored":
+      return { icon: ArrowRight, tone: "text-muted-foreground", title: "Resumed with earlier attempts", detail: `the model sees what attempts ${(p.attempts ?? []).map((a: { attempt: number }) => a.attempt).join(", ")} tried and what failed` }
     default:
       return { icon: CircleDot, tone: "text-muted-foreground", title: e.type }
   }

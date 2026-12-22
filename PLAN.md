@@ -335,7 +335,6 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - Connectors for CSV and Parquet (pyarrow), DuckDB, a cloud warehouse, and REST APIs.
 - A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
 - Sample parents by reference: instead of loading a parent table in full during a sample run, load only the parent rows that the sampled child chunks reference.
-- Rebuild the planning conversation from the event log after a crash. Today, resuming a run that died during `PLANNING` restarts the conversation from the stable prefix plus the last feedback; earlier attempts are lost from the model's context (they remain in the event log).
 - Native model adapters (Anthropic, Bedrock, Vertex, Azure OpenAI) behind the same interface, for features the OpenAI-compatible API doesn't expose (explicit prompt-cache control, server-side fallbacks).
 - Revealing tagged values to people: an admin-granted permission that lets a specific role see raw values of tagged columns in the API and UI, with every reveal audited.
 - Single sign-on with OIDC, mapping identity-provider groups to Amigo roles.

@@ -325,3 +325,36 @@ def test_a_run_masks_errors_with_its_own_catalog(tmp_path):
     assert "john.smith" not in ex.sql_error('invalid input syntax for type bigint: "john.smith"')
     assert '"jose"' not in ex.sql_error('invalid input syntax for type bigint: "jose"')
     assert "orders_amount_cents_check" in ex.identifiers  # constraint names come from the target's catalog
+
+
+# ============================================================ resume rebuilds the conversation (#9)
+
+
+def test_a_run_that_dies_while_planning_resumes_with_its_earlier_attempts(tmp_path, target):
+    """Attempt 1 fails the sample check; the process dies during attempt 2. On resume, the model's
+    first prompt carries attempt 1's SQL and its failed checks, as a live run's summary would."""
+    orch, store, fake, run_id = orchestrate(tmp_path, [submit("bug1_null_email_dropped.customers.sql"),
+                                                       RuntimeError("process died while planning")])
+    with pytest.raises(RuntimeError):
+        orch.run(run_id)
+    assert store.get_run(run_id)["state"] == "PLANNING"
+
+    resumed = FakeModelClient([submit()])
+    run = Orchestrator(store, client_factory=lambda ep: resumed).run(run_id)
+    assert run["state"] == "AWAITING_APPROVAL" and run["attempt"] == 3
+    first = [m.content for m in resumed.requests[0].messages if m.role == "user"]
+    summary = next(t for t in first if t.startswith("Summary of attempt 1:"))
+    failed = next(e["payload"]["checks"] for e in store.events(run_id, "checks_failed") if e["attempt"] == 1)
+    assert all(check in summary for check in failed) and "customers.row_count" in failed
+    bug1 = (BUGS / "bug1_null_email_dropped.customers.sql").read_text().strip()
+    assert bug1 in summary
+    restored = store.events(run_id, "history_restored")
+    assert [a["attempt"] for a in restored[0]["payload"]["attempts"]] == [1]
+    # The prefix (system prompt, task and schemas) is the same as before the restart.
+    assert [m.content for m in resumed.requests[0].messages[:2]] == [m.content for m in fake.requests[0].messages[:2]]
+
+
+def test_a_fresh_run_restores_nothing(tmp_path, target):
+    orch, store, _fake, run_id = orchestrate(tmp_path, [submit()])
+    orch.run(run_id)
+    assert store.events(run_id, "history_restored") == []
