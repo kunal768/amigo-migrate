@@ -46,6 +46,16 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   on a public address without secure cookies.
 - **Runs use a snapshot.** A run keeps the checker config, endpoint and task
   it started with, including when it resumes.
+- **Quarantined rows are kept until you prune them.** Rows a run set aside
+  (`amigo_meta.rejected_rows`) and its chunk ledger stay in the destination
+  database as an audit record, also for runs that failed. They can hold
+  source data, tagged columns included. `amigo prune --older-than 30d`
+  deletes them for runs that failed, were abandoned, rejected, rolled back or
+  cut over longer ago than that; `--dry-run` shows what it would delete and
+  `--db staging` prunes the staging database. A run that is loading, loaded
+  or waiting for approval is never touched, the run's own row and report are
+  kept, and each prune is recorded in the audit log with the runs and row
+  counts it deleted. A pruned run's page no longer shows its chunk grid.
 
 Screenshots use synthetic demo data.
 
