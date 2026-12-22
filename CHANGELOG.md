@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Package and container image.** `pip install amigo-migrate` installs
+  the CLI and server with the web UI inside the wheel, and a release
+  publishes the package to PyPI and an image to
+  `ghcr.io/kunal768/amigo-migrate` that runs as a non-root user with the
+  project at `/project` and state in `/data`. CI builds the wheel and the
+  image on every pull request and checks that the installed package serves
+  the UI and creates a project (#2).
+- **Reference docs generated from the code.** `docs/reference/` lists every
+  CLI command and option, every API route with the permission it needs, and
+  each role's permissions. CI fails when they are out of date (#2).
 - **Projects and `amigo init`.** Amigo now works from a project folder
   (`AMIGO_PROJECT`, or the nearest folder with an `amigo.toml`) instead of
   this checkout: `.env`, `configs/`, `tasks/` and the state database come

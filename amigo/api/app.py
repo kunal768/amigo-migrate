@@ -219,6 +219,7 @@ def create_app(
 
     @app.post("/api/auth/login")
     def login(body: LoginBody, request: Request, response: Response):
+        """Sign in with a username and password; sets the session cookie."""
         client = client_address(request)
         try:
             who, token = auth.login(body.username, body.password, client)
@@ -237,6 +238,7 @@ def create_app(
 
     @app.post("/api/auth/logout")
     def logout(response: Response, who: Principal = Depends(principal)):
+        """End the current session."""
         if who.via == "session":
             auth.revoke_token(who.token_id)
         response.delete_cookie(SESSION_COOKIE, path="/api")
@@ -245,6 +247,7 @@ def create_app(
 
     @app.get("/api/me")
     def me(who: Principal = Depends(principal)):
+        """The signed-in user and their roles."""
         return {"username": who.username, "roles": sorted(who.roles), "via": who.via,
                 "settings": {"separation_of_duties": auth.get_settings()["separation_of_duties"]}}
 
@@ -265,6 +268,7 @@ def create_app(
 
     @app.post("/api/runs", status_code=202)
     def start_run(body: StartRunBody, ctx=Depends(require("operate"))):
+        """Start a migration run (the agent writes the transforms)."""
         who, role = ctx
         if not NAME.match(body.config) or not NAME.match(body.task):
             raise HTTPException(400, "invalid config or task name")
@@ -341,14 +345,17 @@ def create_app(
 
     @app.get("/api/runs")
     def list_runs(_=Depends(require("read"))):
+        """Every run, newest first, with rows moved, chunks and checks."""
         return with_stats([run_view(r) for r in store.list_runs()])
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str, _=Depends(require("read"))):
+        """One run."""
         return with_stats([run_view(get_run_or_404(run_id))])[0]
 
     @app.post("/api/runs/{run_id}/resume", status_code=202)
     def resume_run(run_id: str, ctx=Depends(require("operate"))):
+        """Resume a run that stopped before it finished."""
         who, role = ctx
         run = get_run_or_404(run_id)
         if run["state"] in STOPS or run_id in worker.active:
@@ -359,6 +366,7 @@ def create_app(
 
     @app.get("/api/runs/{run_id}/events")
     def run_events(run_id: str, request: Request, after: int = 0, _=Depends(require("read"))):
+        """The run's events as a server-sent event stream, from `after` or Last-Event-ID."""
         get_run_or_404(run_id)
         last = int(request.headers.get("last-event-id") or after or 0)
 
@@ -387,6 +395,7 @@ def create_app(
 
     @app.get("/api/runs/{run_id}/chunks")
     def run_chunks(run_id: str, _=Depends(require("read"))):
+        """Each engine run's chunks with their status and failures."""
         run = get_run_or_404(run_id)
         cfg = run_config(run)
         engine_runs = [("staging", "sample", r) for r in run["sample_run_ids"]]
@@ -401,6 +410,7 @@ def create_app(
 
     @app.get("/api/runs/{run_id}/report")
     def run_report(run_id: str, _=Depends(require("read"))):
+        """The final check's report."""
         run = get_run_or_404(run_id)
         rep = _ledger_report(run["load_run_id"]) if run["load_run_id"] else None
         return {"run_id": run_id, "load_run_id": run["load_run_id"], "report": visibility.report(run_config(run), rep)}
@@ -445,10 +455,12 @@ def create_app(
 
     @app.get("/api/verifications")
     def list_verifications(_=Depends(require("read"))):
+        """Every verification, newest first."""
         return [verification_view(v) for v in store.list_verifications()]
 
     @app.get("/api/verifications/{ver_id}")
     def get_verification(ver_id: str, _=Depends(require("read"))):
+        """One verification: state, each table's chunks, and the report."""
         return verification_view(get_verification_or_404(ver_id), detail=True)
 
     # ------------------------------------------------------------ decisions
@@ -460,6 +472,7 @@ def create_app(
 
     @app.post("/api/runs/{run_id}/approve")
     def approve(run_id: str, body: ConfirmBody, ctx=Depends(require("decide"))):
+        """Approve: cut over (send the run id as `confirm`)."""
         who, role = ctx
         run = get_run_or_404(run_id)
         if body.confirm != run_id:
@@ -475,6 +488,7 @@ def create_app(
 
     @app.post("/api/runs/{run_id}/reject")
     def reject(run_id: str, body: RejectBody, ctx=Depends(require("decide"))):
+        """Reject a run waiting for approval, with a reason."""
         who, role = ctx
         run = get_run_or_404(run_id)
         check_duties(who, role, "reject", run)
@@ -487,6 +501,7 @@ def create_app(
 
     @app.post("/api/runs/{run_id}/rollback")
     def rollback(run_id: str, body: ConfirmBody, ctx=Depends(require("decide"))):
+        """Roll back a cut-over run (send the run id as `confirm`)."""
         who, role = ctx
         run = get_run_or_404(run_id)
         if body.confirm != run_id:
@@ -500,16 +515,19 @@ def create_app(
 
     @app.get("/api/audit")
     def get_audit(run_id: str | None = None, _=Depends(require("read"))):
+        """The audit log, optionally for one run."""
         return store.audit(run_id)
 
     # ------------------------------------------------------------ admin
 
     @app.get("/api/admin/users")
     def list_users(_=Depends(require("admin"))):
+        """Users and their roles."""
         return auth.list_users()
 
     @app.post("/api/admin/users", status_code=201)
     def create_user(body: NewUserBody, ctx=Depends(require("admin"))):
+        """Create a user."""
         who, role = ctx
         try:
             auth.create_user(body.username, body.password, body.roles)
@@ -520,6 +538,7 @@ def create_app(
 
     @app.patch("/api/admin/users/{username}")
     def update_user(username: str, body: UpdateUserBody, ctx=Depends(require("admin"))):
+        """Change a user's roles, password or disabled flag."""
         who, role = ctx
         try:
             auth.update_user(username, roles=body.roles, disabled=body.disabled, password=body.password)
@@ -531,6 +550,7 @@ def create_app(
 
     @app.post("/api/admin/users/{username}/tokens", status_code=201)
     def create_token(username: str, body: NewTokenBody, ctx=Depends(require("admin"))):
+        """Create an API token for a user (shown once)."""
         who, role = ctx
         if not auth.get_user(username):
             raise HTTPException(404, f"no user {username}")
@@ -541,10 +561,12 @@ def create_app(
 
     @app.get("/api/admin/tokens")
     def list_tokens(_=Depends(require("admin"))):
+        """API tokens (never the secrets)."""
         return auth.list_tokens()
 
     @app.delete("/api/admin/tokens/{token_id}")
     def revoke_token(token_id: str, ctx=Depends(require("admin"))):
+        """Revoke an API token."""
         who, role = ctx
         if not auth.revoke_token(token_id):
             raise HTTPException(404, "no such active token")
@@ -553,10 +575,12 @@ def create_app(
 
     @app.get("/api/admin/settings")
     def get_settings(_=Depends(require("admin"))):
+        """Install settings (separation of duties)."""
         return auth.get_settings()
 
     @app.put("/api/admin/settings")
     def put_settings(body: SettingsBody, ctx=Depends(require("admin"))):
+        """Change an install setting."""
         who, role = ctx
         before = auth.get_settings()["separation_of_duties"]
         auth.set_setting("separation_of_duties", body.separation_of_duties)
@@ -565,6 +589,7 @@ def create_app(
 
     @app.get("/api/admin/connections")
     def connections(_=Depends(require("admin"))):
+        """The configured database connections, without passwords."""
         dsns = {"source": settings.source_dsn, "staging": settings.staging_read_dsn,
                 "target": settings.target_read_dsn}
         out = []
@@ -576,12 +601,14 @@ def create_app(
 
     @app.get("/api/admin/endpoints")
     def list_endpoints(_=Depends(require("admin"))):
+        """Model endpoints from the models file (never keys)."""
         cfg = load_endpoints(models_path)
         return {"default_endpoint": cfg.default_endpoint,
                 "endpoints": {n: e.model_dump(include=config_edit.ENDPOINT_FIELDS) for n, e in cfg.endpoints.items()}}
 
     @app.put("/api/admin/endpoints/{name}")
     def put_endpoint(name: str, changes: dict, ctx=Depends(require("admin"))):
+        """Change or add a model endpoint (validated, audited with a diff)."""
         who, role = ctx
         try:
             diff = config_edit.update_endpoint(models_path, name, changes)
@@ -593,6 +620,7 @@ def create_app(
 
     @app.get("/api/admin/column-tags")
     def column_tags(config: str = "demo", _=Depends(require("admin"))):
+        """Which columns of a checker config are tagged sensitive."""
         from amigo.checker.config import load_config
 
         try:
@@ -604,6 +632,7 @@ def create_app(
 
     @app.put("/api/admin/column-tags")
     def put_column_tag(body: ColumnTagBody, ctx=Depends(require("admin"))):
+        """Tag or untag a column as sensitive."""
         who, role = ctx
         try:
             diff = config_edit.set_column_tag(config_edit.config_path(configs_dir, body.config),

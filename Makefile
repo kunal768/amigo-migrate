@@ -32,10 +32,16 @@ test-ui: frontend/node_modules/.package-lock.json ## UI unit tests (Vitest)
 e2e: deps ui ## Browser tests: run detail, screenshots + axe, the M5 gate (Playwright)
 	cd frontend && npx playwright test
 
+package: ui ## Build the wheel (with the UI inside) into dist/ and check it installs and serves
+	scripts/check_package.sh && AMIGO_REQUIRE_UI=1 uv build --wheel
+
+image: ## Build the Docker image and check it (needs Docker)
+	scripts/check_package.sh --docker
+
 gates: deps ## Check the seed and the API end to end (scripts/check_seed.sh, scripts/check_api.sh)
 	scripts/check_seed.sh && scripts/check_api.sh
 
 record: deps ui ## Re-record the two demo videos into docs/media/
 	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh
 
-.PHONY: help ui deps demo demo-reset test test-ui e2e gates record
+.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image
