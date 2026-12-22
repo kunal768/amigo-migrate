@@ -111,6 +111,8 @@ def verify(cfg: Config, source_dsn: str, target_dsn: str, schema: str,
     `on_plan` gets each table's chunk ranges before checking starts, and `on_chunk` each chunk's
     outcome as it is checked; both are for showing progress."""
     quarantine = quarantine or Quarantine()
+    if cfg.source.kind != "postgres":
+        raise VerifyRefused(f"verify mode reads Postgres sources only, for now; this config's source is {cfg.source.kind}")
     with connect_readonly(source_dsn) as src, connect_readonly(target_dsn) as tgt:
         assert_select_only(src, "source")
         assert_select_only(tgt, "target")

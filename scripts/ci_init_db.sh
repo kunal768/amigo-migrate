@@ -16,7 +16,9 @@ export PGHOST=${PGHOST:-127.0.0.1} PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWOR
 export POSTGRES_USER=postgres POSTGRES_DB=amigo
 SCALE=${AMIGO_SEED_SCALE:-1}
 APP_SQL=$(mktemp)
+SHOP_SQL=$(mktemp)
 sed "s#/amigo/#$PWD/seed/#g" seed/target/01_app.sql > "$APP_SQL"
+sed "s#/amigo/#$PWD/seed/#g" seed/target/02_shop.sql > "$SHOP_SQL"
 
 wait_ready() { for _ in $(seq 1 60); do pg_isready -q -p "$1" && return; sleep 1; done; echo "port $1 not ready"; exit 1; }
 
@@ -35,6 +37,7 @@ for db in staging target; do
   echo "== $db"
   init "$port" 1
   PGPORT=$port psql -q -v ON_ERROR_STOP=1 -f "$APP_SQL"
+  PGPORT=$port psql -q -v ON_ERROR_STOP=1 -f "$SHOP_SQL"
 done
-rm -f "$APP_SQL"
+rm -f "$APP_SQL" "$SHOP_SQL"
 PGPORT=${SOURCE_PORT:-5433} psql -At -c "SELECT 'source: ' || (SELECT count(*) FROM legacy.customers) || ' customers, ' || (SELECT count(*) FROM legacy.orders) || ' orders'"

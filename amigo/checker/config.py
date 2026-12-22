@@ -43,10 +43,23 @@ class Reference(BaseModel):
     column: str  # the column in the child's source table
 
 
+class Source(BaseModel):
+    """Where the source data lives. Postgres (the default) is read with SQL; a MongoDB source is read
+    through amigo/connectors/mongodb.py, and its tables' column `source`s are document paths."""
+
+    kind: Literal["postgres", "mongodb"] = "postgres"
+    database: str | None = None  # mongodb: the database that holds the collections
+
+
 class Table(BaseModel):
     name: str  # target table name; also `table_name` in the quarantine table
-    source_table: str  # schema-qualified, e.g. legacy.customers
-    key: str = "id"  # bigint primary key, same name on both sides
+    source_table: str  # schema-qualified, e.g. legacy.customers; for MongoDB, the collection name
+    key: str = "id"  # bigint primary key, same name on both sides (MongoDB: "_id", an integer)
+    # MongoDB: an array field whose elements each become one target row (orders -> order items).
+    # Column paths that start with this field read the element; "<rows>.#" is its 0-based index.
+    rows: str | None = None
+    # The target column that holds the source key, when it isn't `key` (a fanned-out table's parent id).
+    target_key: str | None = None
     expected_ratio: float = 1.0  # target rows (loaded + quarantined) per source row
     chunk_rows: int = 10_000
     # Sample runs: "full" loads every chunk (parent tables other tables look
@@ -88,6 +101,10 @@ class Table(BaseModel):
     def sensitive_columns(self) -> set[str]:
         return {c.name for c in self.columns if c.sensitive}
 
+    @property
+    def target_key_column(self) -> str:
+        return self.target_key or self.key
+
 
 class Invariant(BaseModel):
     """A whole-table fact. The target query must equal the source query or `expected`."""
@@ -116,6 +133,7 @@ class TargetDDL(BaseModel):
 class Config(BaseModel):
     name: str
     source_timezone: str
+    source: Source = Source()
     target_schema: str = "app_next"  # the shadow schema a run loads into
     live_schema: str = "app"  # the schema applications read; cutover swaps the shadow in as this name
     quarantine_table: str = "amigo_meta.rejected_rows"
@@ -145,8 +163,29 @@ class Config(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _documents_need_document_rules(self) -> "Config":
+        if self.source.kind == "postgres":
+            if any(t.rows or t.target_key for t in self.tables):
+                raise ValueError("rows and target_key are for MongoDB sources ([source] kind = \"mongodb\")")
+            return self
+        if not self.source.database:
+            raise ValueError("a MongoDB source needs [source] database")
+        for t in self.tables:
+            if t.quarantine is not None:
+                raise ValueError(f"{t.name}: quarantine isn't supported for MongoDB sources yet")
+            if t.sample == "referenced":
+                raise ValueError(f'{t.name}: sample = "referenced" isn\'t supported for MongoDB sources yet')
+            if t.key != "_id":
+                raise ValueError(f"{t.name}: a MongoDB table is keyed on _id (an integer)")
+            if not t.target_key:
+                raise ValueError(f"{t.name}: a MongoDB table needs target_key, the target column that holds the _id")
+        if any(inv.source is not None for inv in self.invariants):
+            raise ValueError("invariants with a source query need a Postgres source; use `expected` instead")
+        return self
+
+    @model_validator(mode="after")
     def _one_source_schema(self) -> "Config":
-        if len({t.source_table.split(".")[0] for t in self.tables}) > 1:
+        if self.source.kind == "postgres" and len({t.source_table.split(".")[0] for t in self.tables}) > 1:
             raise ValueError("every source_table must be in the same source schema (one per config, for now)")
         return self
 
@@ -157,6 +196,8 @@ class Config(BaseModel):
 
     @property
     def source_schemas(self) -> list[str]:
+        if self.source.kind == "mongodb":
+            return [self.source.database]
         return sorted({t.source_table.split(".")[0] for t in self.tables})
 
     def render(self, sql: str, target_schema: str | None = None) -> str:

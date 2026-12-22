@@ -619,7 +619,7 @@ def test_catalog_lists_configs_endpoints_and_tasks_for_every_role(env, monkeypat
     assert body["endpoints"] == [{"name": "local-ollama", "locality": "internal", "model": "qwen2.5-coder:7b",
                                   "supports_tools": False, "stub": False}] + [
         {"name": n, "locality": "external", "model": m, "supports_tools": True, "stub": False} for n, m in hosted]
-    assert body["tasks"] == ["demo"] and "models" not in {c["name"] for c in body["configs"]}
+    assert body["tasks"] == ["demo", "shop_mongo"] and "models" not in {c["name"] for c in body["configs"]}
     assert "sk-must-not-leak" not in r.text and "api_key" not in r.text
 
 

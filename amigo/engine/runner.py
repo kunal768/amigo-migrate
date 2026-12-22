@@ -11,8 +11,9 @@ leaves none behind.
 
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
@@ -25,10 +26,10 @@ from amigo.checker.checks import ChunkOutcome, check_chunk, quarantine_key_diff,
 from amigo.checker.config import Config, Table, load_config
 from amigo.checker.report import CheckResult, Failure, KeyRange, Report
 from amigo.checker.run import connect_readonly, run_checks
+from amigo.connectors import SourceConnector, open_source
 from amigo.engine import ddl, ledger, sandbox
-from amigo.engine.connections import connect_source, connect_writer, read_dsn
-from amigo.engine.copy import copy_range
-from amigo.engine.plan import Chunk, plan_chunks
+from amigo.engine.connections import connect_writer, read_dsn
+from amigo.engine.plan import Chunk
 from amigo.engine.transform import bind
 
 ADVISORY_LOCK_KEY = 0x616D69676F  # "amigo": one engine process per destination at a time
@@ -82,7 +83,7 @@ def load(
     source_label = "(snapshot)" if isinstance(config_path, Config) else str(Path(config_path).resolve())
     _check_transforms(cfg, transforms)
     run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
-    with connect_writer(db) as dst, connect_source() as src:
+    with connect_writer(db) as dst, open_source(cfg) as src:
         _lock_destination(dst)
         ddl.ensure_meta(dst)
         ledger.ensure_tables(dst)
@@ -140,7 +141,7 @@ def finalize(run_id: str, db: str = "target") -> Report:
         ddl.apply_file_in_schema(dst, cfg.target_ddl.indexes_file, run.target_schema)
         constraints = _add_and_validate_constraints(dst, cfg, run.target_schema)
         dst.commit()
-        with connect_readonly(settings.source_dsn()) as src, connect_readonly(read_dsn(db)) as tgt:
+        with _checker_source(cfg) as src, connect_readonly(read_dsn(db)) as tgt:
             report = run_checks(cfg, src, tgt, run_id, run.target_schema)
         report = _with_checks(report, constraints)
         ledger.set_run_status(dst, run_id, "verified" if report.passed else "failed", report.model_dump(mode="json"))
@@ -153,9 +154,9 @@ def finalize(run_id: str, db: str = "target") -> Report:
 
 def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_event: EventSink | None) -> RunSummary:
     """Process every pending chunk, table by table in config (FK) order."""
-    with connect_source() as src:
+    with open_source(cfg) as src:
         for table in cfg.tables:
-            ddl.create_landing_table(dst, src, table.source_table)
+            src.create_landing(dst, table)
     dst.commit()
 
     stop = FailFast()
@@ -271,7 +272,7 @@ def _run_workers(cfg, run, db, table, statement, stop, batch: ChunkBatcher) -> l
 def _worker_loop(worker, cfg, run, db, table, statement, stop, batch: ChunkBatcher, wait=False) -> list[ChunkResult]:
     """Claim and process chunks of one table until none are left or the run stops."""
     problems = []
-    with connect_writer(db, autocommit=True) as dst, connect_source() as src:
+    with connect_writer(db, autocommit=True) as dst, open_source(cfg) as src:
         while not stop.aborted:
             result = _process_chunk(dst, src, cfg, run, table, statement, worker, wait, below_seq=stop.first_failed,
                                     on_claim=lambda c: batch.update(c.table, c.seq, "running", worker=worker))
@@ -290,7 +291,7 @@ class _ChunkRejected(Exception):
         self.chunk, self.error, self.failure = chunk, error, failure
 
 
-def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, statement: str, worker: str,
+def _process_chunk(dst, src: SourceConnector, cfg: Config, run: ledger.Run, table: Table, statement: str, worker: str,
                    wait: bool, below_seq: int | None = None, on_claim=None) -> ChunkResult | None:
     """One chunk. The outer transaction holds the claim (a row lock) until the
     outcome is recorded; the chunk's own work runs in a savepoint, so a failure
@@ -307,26 +308,25 @@ def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, stateme
             on_claim(chunk)
         try:
             with dst.transaction():  # savepoint: the chunk's data
-                landing = f"amigo_landing.{table.source_table.split('.')[1]}"
+                landing = f"amigo_landing.{table.source_table.split('.')[-1]}"
                 if sandbox.is_python(statement):  # streamed from the source through the sandbox; no landing rows
                     try:
-                        sandbox.run_chunk(src, dst, code=statement, source_table=table.source_table, key=table.key,
-                                          lo=chunk.lo, hi=chunk.hi, where=table.source_filter,
+                        sandbox.run_chunk(dst, code=statement, rows=src.iter_rows(table, chunk.lo, chunk.hi),
+                                          names=frozenset(c.name for c in table.columns),
                                           schema=run.target_schema, table=table.name,
                                           quarantine_table=cfg.quarantine_table, run_id=run.run_id)
                     except sandbox.SandboxError as exc:
                         raise _ChunkRejected(chunk, error=f"python: {exc}") from exc
                 else:
-                    copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi,
-                               where=table.source_filter)
+                    src.copy_to_landing(dst, table, chunk.lo, chunk.hi)
                     try:
                         dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
                     except psycopg.Error as exc:
                         raise _ChunkRejected(chunk, error=_one_line(exc)) from exc
                 rng = KeyRange(lo=chunk.lo, hi=chunk.hi)
-                outcome = check_chunk(src, dst, cfg, table, run.target_schema, run.run_id, rng)
+                outcome = check_chunk(src.checker_handle, dst, cfg, table, run.target_schema, run.run_id, rng)
                 if not outcome.passed:
-                    raise _ChunkRejected(chunk, failure=_explain(src, dst, cfg, table, run, outcome))
+                    raise _ChunkRejected(chunk, failure=_explain(src.checker_handle, dst, cfg, table, run, outcome))
                 _clear_landing(dst, landing, table.key, chunk)
                 ledger.mark_done(dst, run.run_id, chunk, worker, _digests(outcome))
         except _ChunkRejected as rejected:  # rolled back to the savepoint; the claim is still held
@@ -369,7 +369,7 @@ def _vacuum_landing(dst: psycopg.Connection, cfg: Config) -> None:
     dst.autocommit = True
     try:
         for table in cfg.tables:
-            landing = sql.Identifier("amigo_landing", table.source_table.split(".")[1])
+            landing = sql.Identifier("amigo_landing", table.source_table.split(".")[-1])
             dst.execute(sql.SQL("VACUUM {}").format(landing))
     finally:
         dst.autocommit = False
@@ -392,10 +392,10 @@ def _run_config(run: ledger.Run) -> Config:
     return Config.model_validate(run.config_json) if run.config_json else load_config(run.config_path)
 
 
-def _plan(src, cfg: Config, mode: str) -> tuple[list[Chunk], Config]:
+def _plan(src: SourceConnector, cfg: Config, mode: str) -> tuple[list[Chunk], Config]:
     """The run's chunks, and the config the run uses: for a sample run, a table sampled by
     reference gets a source filter (stored with the run, so resume and the checks use it too)."""
-    planned = {t.name: plan_chunks(src, t.name, t.source_table, t.key, t.chunk_rows) for t in cfg.tables}
+    planned = {t.name: src.plan_chunks(t, t.chunk_rows) for t in cfg.tables}
     if mode != "sample":
         return [c for t in cfg.tables for c in planned[t.name]], cfg
     for t in cfg.tables:
@@ -405,9 +405,10 @@ def _plan(src, cfg: Config, mode: str) -> tuple[list[Chunk], Config]:
     tables = []
     for t in cfg.tables:
         if t.sample == "referenced":
-            where = _referenced_filter(src, t, [(by_name[r.table], r.column, planned[r.table]) for r in t.referenced_by])
+            where = _referenced_filter(src.checker_handle, t,
+                                       [(by_name[r.table], r.column, planned[r.table]) for r in t.referenced_by])
             t = t.model_copy(update={"source_filter": where})
-            planned[t.name] = [c for c in planned[t.name] if _has_rows(src, t, c)]
+            planned[t.name] = [c for c in planned[t.name] if src.has_rows(t, c)]
         tables.append(t)
     return [c for t in tables for c in planned[t.name]], cfg.model_copy(update={"tables": tables})
 
@@ -421,12 +422,6 @@ def _referenced_filter(src, parent: Table, refs: list[tuple[Table, str, list[Chu
         parts.append(f"SELECT c.{_ident(src, column)} FROM {_ident(src, *child.source_table.split('.'))} AS c "
                      f"WHERE {ranges}")
     return f"s.{_ident(src, parent.key)} IN ({' UNION '.join(parts)})"
-
-
-def _has_rows(src, table: Table, chunk: Chunk) -> bool:
-    query = (f"SELECT EXISTS (SELECT 1 FROM {_ident(src, *table.source_table.split('.'))} AS s "
-             f"WHERE s.{_ident(src, table.key)} >= %s AND s.{_ident(src, table.key)} < %s AND ({table.source_filter}))")
-    return src.execute(query, (chunk.lo, chunk.hi)).fetchone()[0]
 
 
 def _ident(conn, *names: str) -> str:
@@ -458,6 +453,18 @@ def _check_transforms(cfg: Config, transforms: dict[str, str]) -> None:
             if "sql" not in table.transform_languages:
                 raise EngineError(f"{table.name}: SQL transforms aren't allowed for this table")
             bind(text)  # raises TransformError without :lo / :hi
+
+
+@contextmanager
+def _checker_source(cfg: Config) -> Iterator:
+    """What the final check reads the source through: for Postgres a read-only, repeatable-read
+    connection (one snapshot for the whole check); for a document source, its connector."""
+    if cfg.source.kind == "postgres":
+        with connect_readonly(settings.source_dsn()) as conn:
+            yield conn
+    else:
+        with open_source(cfg) as src:
+            yield src.checker_handle
 
 
 def _lock_destination(dst: psycopg.Connection) -> None:

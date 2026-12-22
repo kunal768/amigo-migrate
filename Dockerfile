@@ -17,12 +17,12 @@ COPY pyproject.toml uv.lock README.md LICENSE hatch_build.py ./
 COPY amigo/ amigo/
 COPY --from=ui /src/frontend/dist frontend/dist
 RUN AMIGO_REQUIRE_UI=1 uv build --wheel --out-dir /dist \
- && uv export --frozen --no-dev --no-hashes --no-emit-project -o /dist/constraints.txt
+ && uv export --frozen --no-dev --all-extras --no-hashes --no-emit-project -o /dist/constraints.txt
 
 FROM python:3.12-slim
 RUN useradd --create-home --uid 10001 amigo && mkdir /project /data && chown amigo /project /data
 COPY --from=wheel /dist /tmp/dist
-RUN pip install --no-cache-dir -c /tmp/dist/constraints.txt /tmp/dist/*.whl && rm -rf /tmp/dist
+RUN pip install --no-cache-dir -c /tmp/dist/constraints.txt "$(ls /tmp/dist/*.whl)[mongodb]" && rm -rf /tmp/dist
 USER amigo
 WORKDIR /project
 ENV AMIGO_PROJECT=/project AMIGO_STATE_DB=/data/amigo.sqlite PYTHONUNBUFFERED=1

@@ -64,6 +64,8 @@ target row. `{target}` is replaced by the schema being checked and
 | `target_schema` | `app_next` | The shadow schema each run loads into. |
 | `live_schema` | `app` | The schema applications read. Cutover renames it to `<live_schema>_prev` and the shadow schema to this name. |
 | `quarantine_table` | `amigo_meta.rejected_rows` | Where transforms put the rows they set aside. |
+| `source.kind` | `postgres` | `postgres`, or `mongodb` for a MongoDB source ([mongodb.md](mongodb.md)). |
+| `source.database` | none | `mongodb`: the database that holds the collections. |
 | `target_ddl.schema_file` | required | `CREATE TABLE` statements, unqualified; paths are relative to the config file. |
 | `target_ddl.indexes_file` | required | Indexes, added after the load. |
 | `target_ddl.constraints_file` | required | Foreign keys, added `NOT VALID` after the load and then validated. |
@@ -78,6 +80,8 @@ Every `source_table` must be in the same source schema.
 | `source_table` | required | The schema-qualified source table. Never `amigo_landing`: the checker reads the real source. |
 | `key` | `id` | A bigint key with the same name on both sides. Chunks are key ranges. |
 | `expected_ratio` | `1.0` | Target rows (loaded plus quarantined) per source row. |
+| `rows` | none | MongoDB: an array field whose elements each become one target row. |
+| `target_key` | `key` | The target column that holds the source key. Required for MongoDB, where the key is `_id`. |
 | `chunk_rows` | `10000` | Rows per chunk. |
 | `sample` | `edges` | What a sample run loads: `full` (every chunk, for a parent table that children look up), `edges` (the first, middle and last chunks) or `referenced` (only the rows that sampled child chunks point at). |
 | `referenced_by` | `[]` | With `sample = "referenced"`: the child tables and the source columns that hold this table's key, as `[{ table = "orders", column = "customer_id" }]`. The children must use `sample = "edges"`. |

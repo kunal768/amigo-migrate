@@ -126,7 +126,12 @@ def compare_quarantine(table: Table, rng: KeyRange | None, src: SourceDigest, tg
 def check_chunk(
     src: psycopg.Connection, tgt: psycopg.Connection, cfg: Config, table: Table, schema: str, run_id: str, rng: KeyRange
 ) -> ChunkOutcome:
-    """Run the three per-chunk checks on one key range."""
+    """Run the three per-chunk checks on one key range. A document source (MongoDB) is read and
+    normalized by amigo/checker/documents.py; `src` is then its connector."""
+    if cfg.source.kind == "mongodb":
+        from amigo.checker import documents
+
+        return documents.check_chunk(src, tgt, cfg, table, schema, run_id, rng)
     s = source_digest(src, cfg, table, rng)
     t = target_digest(tgt, cfg, table, schema, run_id, rng)
     return ChunkOutcome(
@@ -139,12 +144,16 @@ def check_chunk(
     )
 
 
-def plan_ranges(src: psycopg.Connection, table: Table) -> list[KeyRange]:
+def plan_ranges(src: psycopg.Connection, table: Table, cfg: Config | None = None) -> list[KeyRange]:
     """Split the source key space into ranges of about `chunk_rows` rows.
 
     The first range starts at MIN_KEY and the last ends at MAX_KEY, so any key
     on the target side, even one that never existed in the source, is covered.
     """
+    if cfg is not None and cfg.source.kind == "mongodb":
+        from amigo.checker import documents
+
+        return documents.plan_ranges(src, table)
     starts = [r[0] for r in src.execute(queries.chunk_starts_sql(table), {"chunk_rows": table.chunk_rows})]
     if not starts:
         return [KeyRange(lo=MIN_KEY, hi=MAX_KEY)]
@@ -162,6 +171,10 @@ def sample_mismatches(
 
     Reads one chunk (about `chunk_rows` rows) per side, never a whole table.
     """
+    if cfg.source.kind == "mongodb":
+        from amigo.checker import documents
+
+        return documents.sample_mismatches(src, tgt, cfg, table, schema, rng)
     params = {"lo": rng.lo, "hi": rng.hi}
     source_rows = dict(src.execute(queries.source_rows_sql(cfg, table), params).fetchall())
     target_rows = dict(tgt.execute(queries.target_rows_sql(cfg, table, schema), params).fetchall())
@@ -180,6 +193,9 @@ def quarantine_key_diff(
     src: psycopg.Connection, tgt: psycopg.Connection, cfg: Config, table: Table, run_id: str, rng: KeyRange
 ) -> tuple[list[int], list[int]]:
     """(orphans not quarantined, quarantined keys that are not orphans) in one chunk."""
+    if cfg.source.kind == "mongodb":  # no quarantine rules for documents yet: anything quarantined is wrong
+        params = {"lo": rng.lo, "hi": rng.hi, "run_id": run_id, "table": table.name}
+        return [], sorted(r[0] for r in tgt.execute(queries.quarantined_keys_sql(cfg), params))[:MAX_KEYS_LISTED]
     params = {"lo": rng.lo, "hi": rng.hi, "run_id": run_id, "table": table.name}
     orphans = {r[0] for r in src.execute(queries.orphan_keys_sql(cfg, table), params)}
     quarantined = {r[0] for r in tgt.execute(queries.quarantined_keys_sql(cfg), params)}

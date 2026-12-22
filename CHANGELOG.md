@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **MongoDB sources, and a connector interface.** Everything the engine and
+  the checker need from a source now goes through `amigo/connectors/`;
+  Postgres sources behave as before. A MongoDB collection keyed on an
+  integer `_id` lands as `amigo_landing.<collection> (_id, doc jsonb)` for
+  SQL transforms and as dicts for Python ones, and one collection can fan
+  out into several tables (`rows = "items"`). The checker reads the
+  documents from MongoDB through document paths and compares counts and
+  hashes per chunk and per table, with sample rows on failure. Demo:
+  `configs/shop_mongo.toml` with `scripts/seed_mongo.py` (nested arrays,
+  missing fields, mixed types). `pip install "amigo-migrate[mongodb]"`;
+  docs/mongodb.md (#3).
 - **Python transforms in a Docker sandbox.** A table whose checker config
   sets `transform_languages = ["sql", "python"]` can be transformed by a
   Python function, `transform(rows)`, that yields target rows or

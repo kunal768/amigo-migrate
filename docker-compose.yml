@@ -62,6 +62,8 @@ services:
       - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
       - ./seed/target_indexes.sql:/amigo/target_indexes.sql:ro
       - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro
+      - ./seed/target/02_shop.sql:/docker-entrypoint-initdb.d/02_shop.sql:ro
+      - ./seed/shop:/amigo/shop:ro
 
   target:
     <<: *postgres
@@ -76,8 +78,20 @@ services:
       - ./seed/target_schema.sql:/amigo/target_schema.sql:ro
       - ./seed/target_indexes.sql:/amigo/target_indexes.sql:ro
       - ./seed/target_constraints.sql:/amigo/target_constraints.sql:ro
+      - ./seed/target/02_shop.sql:/docker-entrypoint-initdb.d/02_shop.sql:ro
+      - ./seed/shop:/amigo/shop:ro
+
+  # The MongoDB demo's source (docs/mongodb.md): `docker compose --profile mongo up -d mongo`, then
+  # `uv run python scripts/seed_mongo.py`.
+  mongo:
+    image: mongo:7
+    profiles: ["mongo"]
+    ports: ["27017:27017"]
+    volumes:
+      - amigo_mongo_data:/data/db
 
 volumes:
+  amigo_mongo_data:
   amigo_source_data:
   amigo_staging_data:
   amigo_target_data:
