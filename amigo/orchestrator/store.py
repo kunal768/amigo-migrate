@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS verifications (   -- verify mode runs started from th
     report            TEXT,                   -- JSON: the checker report
     error             TEXT                    -- why it couldn't run (first line only)
 );
+CREATE TABLE IF NOT EXISTS evaluations (   -- amigo eval: one endpoint against an evaluation suite
+    id          TEXT PRIMARY KEY,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    state       TEXT NOT NULL,          -- RUNNING, FINISHED, INTERRUPTED
+    suite       TEXT NOT NULL,
+    endpoint    TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    mode        TEXT NOT NULL,          -- tools or fenced
+    started_by  TEXT,
+    result      TEXT                    -- JSON in the amigo-eval/1 format (docs/evaluation.md)
+);
 CREATE TABLE IF NOT EXISTS audit (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts      TEXT NOT NULL,
@@ -74,7 +86,7 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 """
 
-JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot", "report"}
+JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot", "report", "result"}
 # Columns added after the first release, for state databases created earlier.
 MIGRATIONS = {"runs": {"dry_run": "INTEGER NOT NULL DEFAULT 0", "snapshot": "TEXT", "config_hash": "TEXT",
                       "sabotage": "INTEGER NOT NULL DEFAULT 0"}}
@@ -143,6 +155,32 @@ class Store:
             ids = [r[0] for r in self._conn.execute(
                 "SELECT id FROM verifications ORDER BY created_at DESC LIMIT ?", (limit,))]
         return [self.get_verification(i) for i in ids]
+
+    def create_evaluation(self, **fields: Any) -> None:
+        fields = {**fields, "created_at": now(), "updated_at": now()}
+        with self._lock:
+            self._conn.execute(f"INSERT INTO evaluations ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                               [_dump(k, v) for k, v in fields.items()])
+
+    def update_evaluation(self, eval_id: str, **fields: Any) -> None:
+        fields["updated_at"] = now()
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self._lock:
+            self._conn.execute(f"UPDATE evaluations SET {sets} WHERE id = ?",
+                               [*(_dump(k, v) for k, v in fields.items()), eval_id])
+
+    def get_evaluation(self, eval_id: str) -> dict:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM evaluations WHERE id = ?", (eval_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"no evaluation {eval_id}")
+        return {k: (json.loads(row[k]) if k in JSON_FIELDS and row[k] else row[k]) for k in row.keys()}  # noqa: SIM118
+
+    def list_evaluations(self, limit: int = 200) -> list[dict]:
+        with self._lock:
+            ids = [r[0] for r in self._conn.execute(
+                "SELECT id FROM evaluations ORDER BY created_at DESC LIMIT ?", (limit,))]
+        return [self.get_evaluation(i) for i in ids]
 
     def add_event(self, run_id: str, state: str, attempt: int, type_: str, payload: dict) -> None:
         with self._lock:

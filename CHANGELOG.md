@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`amigo eval`: an evaluation suite for model endpoints.** Runs one
+  endpoint against `evals/demo.toml` (the demo migration from scratch, and a
+  repair of each of the seven planted bugs), several times per task, as dry
+  runs on staging. Reports pass rate, first-try passes, attempts, tokens, cost
+  and time per task, in a stable JSON format (`amigo-eval/1`). A paid endpoint
+  shows the expected cost and asks first. Results are kept in the state
+  database and shown on a new Evals page (`GET /api/evaluations`). A run can
+  now start from a given first attempt, which repair tasks use (#5).
 - **Package and container image.** `pip install amigo-migrate` installs
   the CLI and server with the web UI inside the wheel, and a release
   publishes the package to PyPI and an image to

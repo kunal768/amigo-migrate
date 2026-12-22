@@ -463,6 +463,31 @@ def create_app(
         """One verification: state, each table's chunks, and the report."""
         return verification_view(get_verification_or_404(ver_id), detail=True)
 
+    # ------------------------------------------------------------ evaluations (started with `amigo eval`)
+
+    def evaluation_view(e: dict, detail: bool = False) -> dict:
+        result = e["result"] or {}
+        out = {k: e[k] for k in ("id", "state", "suite", "endpoint", "model", "mode", "started_by",
+                                 "created_at", "updated_at")}
+        out |= {"summary": result.get("summary"), "complete": result.get("complete", False),
+                "repeat": result.get("repeat"), "tasks": len(result.get("tasks", []))}
+        if detail:  # check names, counts, tokens and costs only: an evaluation result holds no data values
+            out |= {"tasks": result.get("tasks", []), "result": result}
+        return out
+
+    @app.get("/api/evaluations")
+    def list_evaluations(_=Depends(require("read"))):
+        """Every model evaluation (amigo eval), newest first, with its summary."""
+        return [evaluation_view(e) for e in store.list_evaluations()]
+
+    @app.get("/api/evaluations/{eval_id}")
+    def get_evaluation(eval_id: str, _=Depends(require("read"))):
+        """One evaluation: each task's runs and summary, and the full amigo-eval/1 result."""
+        try:
+            return evaluation_view(store.get_evaluation(eval_id), detail=True)
+        except LookupError:
+            raise HTTPException(404, f"no evaluation {eval_id}") from None
+
     # ------------------------------------------------------------ decisions
 
     def check_duties(who: Principal, role: str, action: str, run: dict) -> None:

@@ -21,6 +21,8 @@ const SHOTS: Record<string, Shot> = {
   tool_text: { user: "april", open: RUN("tool_text") },
   dry_run: { user: "april", open: RUN("dry") },
   rolled_back: { user: "april", open: RUN("rolled_back") },
+  evals: { user: "vera", open: PATH("/evals", (p) => expect(p.getByTestId("evaluations-table")).toBeVisible()) },
+  eval_detail: { user: "vera", open: async (p) => { await p.goto(`/evals/${seeds().evaluation}`); await expect(p.getByTestId("eval-tasks-table")).toBeVisible(); await p.waitForLoadState("networkidle") } },
   audit: { user: "vera", open: PATH("/audit", (p) => expect(p.getByTestId("audit-table")).toBeVisible()) },
   admin_users: { user: "ada", open: PATH("/admin/users", (p) => expect(p.getByTestId("users")).toBeVisible()) },
   admin_endpoints: { user: "ada", open: PATH("/admin/endpoints", (p) => expect(p.getByText("vllm-internal")).toBeVisible()) },

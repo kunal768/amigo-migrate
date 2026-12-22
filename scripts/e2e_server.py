@@ -151,8 +151,25 @@ def seed(state_db: Path, configs: Path, models: Path) -> dict:
     _, awaiting = run([fenced("llama-3.3-70b-instruct", 2.6, (2310, 509), customers="bug1_null_email_dropped.customers.sql"),
                        fenced("llama-3.3-70b-instruct", 2.2, (3070, 516))], "solo", endpoint="vllm-internal")
 
+    # 6. A model evaluation (amigo eval): two tasks, two runs each, on the external endpoint.
+    from amigo.evaluation import load_suite, make_plan
+    from amigo.evaluation.runner import run_plan
+
+    m = ("gpt-oss-120b", 0.2)
+    eval_fake = FakeModelClient([
+        fenced(*m, (2290, 498)),  # write 1: right first time
+        fenced(*m, (2310, 505), orders="bug4_amount_rounded.orders.sql"), fenced(*m, (3050, 512)),  # write 2
+        fenced(*m, (3120, 470)),  # repair-timezone 1: fixed on its first own attempt
+        *[fenced(*m, (3100 + 40 * i, 480), customers="bug3_created_at_as_utc.customers.sql") for i in range(3)],
+    ])
+    plan = make_plan(load_suite(REPO / "evals" / "demo.toml", REPO), str(models), "gateway-external", "fenced",
+                     ["write", "repair-timezone"], 2)
+    evaluation = run_plan(plan, Orchestrator(store, client_factory=lambda ep: eval_fake), store, str(models),
+                          started_by="oscar")["id"]
+    print(f"seeded {evaluation}", flush=True)
+
     return {"rolled_back": rolled, "tool_text": tool_text, "failed": failed, "dry": dry, "awaiting": awaiting,
-            "password": PASSWORD}
+            "evaluation": evaluation, "password": PASSWORD}
 
 
 def main() -> int:

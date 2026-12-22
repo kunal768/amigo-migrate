@@ -338,6 +338,12 @@ def first_attempt_text(tables: list[str]) -> str:
     return f"Attempt 1. Submit one transform for each table: {', '.join(tables)}."
 
 
+def render_given_attempt(transforms: dict[str, str], tables: list[str]) -> str:
+    """An evaluation repair task's starting submission, written as the model's own reply. The SQL comes
+    from the suite's files and holds no data."""
+    return "\n\n".join(f"Table {t}:\n```sql\n{transforms[t].strip()}\n```" for t in tables)
+
+
 def render_feedback(findings: list[Finding], exposure: Exposure, attempt: int, tables: list[str],
                     first_failure_only: bool = False, transforms: dict[str, str] | None = None) -> str:
     """Compacted, policy-filtered feedback for the next attempt."""

@@ -1,5 +1,8 @@
 # Model evaluation
 
+To measure a model yourself, use `amigo eval` ([docs/eval-suite.md](eval-suite.md)). This page is the report of the
+hand-run evaluation that came before it.
+
 In December 2026 Amigo's demo migration was run against hosted models (Groq and Gemini on free tiers, Claude on a
 paid key), to see how well real models plan
 it, and to find problems in the harness that the fake model used in tests could not show. The evaluation found two
@@ -43,11 +46,11 @@ it finished; see [Runs never done](#runs-never-done)).
 
 Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script (see [Full runs](#full-runs)).
 
-Costs are estimates at paid list prices as of 2026-12-15, worked out under [Cost](#cost) ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini wasn't tested yet; it's planned for the v0.5 evaluation suite.
+Costs are estimates at paid list prices as of 2026-12-15, worked out under [Cost](#cost) ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini wasn't tested yet.
 
 "Avg attempts" counts every run, passed or failed; a failed run used all 3. Gemini has no results: both rounds it
 was tried in ran out of the daily quota on HTTP 503 ("high demand") responses before any answer arrived (see
-[Providers](#providers)). It is planned for the v0.5 evaluation suite.
+[Providers](#providers)). `amigo eval --endpoint gemini-4-hydrogen` can measure it now.
 
 Fixes landed between the runs (next section), so the rows mix harness versions. gpt-oss-20b's two failed runs came before
 fix 5, and qwen lost 3 attempts in demo-v2 to problem 2 before fix 2.
@@ -113,7 +116,7 @@ demo-v4 was stopped on 2026-12-15, after the results were published. The runner 
 | gpt-oss-120b | tools 1–3, fenced 1–3 | Groq daily token limit: the model's earlier runs that day were still in the 24-hour window |
 | gpt-oss-20b | tools 1–3 | Groq daily token limit |
 | qwen3.8-27b | tools 1–3, fenced 3 | Groq daily token limit |
-| gemini-4-hydrogen | tools 1–3, fenced 1–3 | fenced 1 was tried twice and got no answer: HTTP 503 on every request, then the daily quota ran out (neither try counts as a run). Planned for the v0.5 evaluation suite. |
+| gemini-4-hydrogen | tools 1–3, fenced 1–3 | fenced 1 was tried twice and got no answer: HTTP 503 on every request, then the daily quota ran out (neither try counts as a run). Not measured yet. |
 
 Claude Sonnet 5.5 finished all 6 of its runs. Earlier rounds also left runs undone: demo-v3 deferred 5 Groq runs
 (gpt-oss-120b tools 1–3 and fenced 3, gpt-oss-20b tools 3) for quota. In demo-v2, qwen3.8-27b's runs were stopped by
@@ -209,7 +212,7 @@ within 3 attempts. For example:
 - **Gemini** (`gemini-4-hydrogen`):
   - The free tier allows 20 requests per day, and HTTP 503 responses count toward it.
   - In both rounds it was tried, every request got a 503 ("high demand") until the daily quota ran out. No Gemini run
-    has completed yet; Gemini is planned for the v0.5 evaluation suite.
+    has completed yet.
 - **Anthropic** (`claude-sonnet-5-5`): paid. The six runs took about 11 s each, with no retries, and cost $0.12 in
   all, as recorded by Amigo. Each run had a $0.50 cost budget, which Amigo checks before every call against that
   call's worst case: its prompt plus the endpoint's full output limit. The runner would have stopped before any run

@@ -1,0 +1,62 @@
+# The demo evaluation suite: `amigo eval --endpoint <name>` runs it against one model endpoint.
+#
+# Every task is a dry run of the demo migration (synthetic data): the model writes the transforms,
+# the engine loads a sample into staging, and the checker judges it. Nothing is written to the target.
+# A repair task starts from a given wrong submission, one of the planted bugs in tests/planted_bugs
+# (the checker's own tests show it catches each one), plus the correct transform for the other table.
+# Paths are relative to the project root. docs/evaluation.md explains the results.
+
+[suite]
+name = "demo"
+description = "The demo migration from scratch, and repairs of the seven planted bugs"
+config = "configs/demo_untagged.toml"  # no tagged columns, so external endpoints may run it
+task = "tasks/demo.md"
+max_attempts = 3
+
+[[tasks]]
+name = "write"
+description = "Write both transforms from the task description and the two schemas"
+covers = ["name split", "New York local time to instants across DST", "amounts as text", "status enum",
+          "orphan orders quarantined", "NULL and empty strings"]
+
+[[tasks]]
+name = "repair-null-emails"
+description = "Fix a customers transform that drops customers with a NULL email"
+covers = ["NULL and empty strings"]
+start_from = { customers = "tests/planted_bugs/bug1_null_email_dropped.customers.sql", orders = "tests/planted_bugs/correct.orders.sql" }
+
+[[tasks]]
+name = "repair-truncated-names"
+description = "Fix a customers transform that truncates full_name to 50 characters before splitting"
+covers = ["long names", "name split"]
+start_from = { customers = "tests/planted_bugs/bug2_full_name_truncated.customers.sql", orders = "tests/planted_bugs/correct.orders.sql" }
+
+[[tasks]]
+name = "repair-timezone"
+description = "Fix a customers transform that treats New York local times as UTC"
+covers = ["New York local time to instants across DST"]
+start_from = { customers = "tests/planted_bugs/bug3_created_at_as_utc.customers.sql", orders = "tests/planted_bugs/correct.orders.sql" }
+
+[[tasks]]
+name = "repair-rounded-amounts"
+description = "Fix an orders transform that rounds amounts to whole dollars"
+covers = ["amounts as text"]
+start_from = { customers = "tests/planted_bugs/correct.customers.sql", orders = "tests/planted_bugs/bug4_amount_rounded.orders.sql" }
+
+[[tasks]]
+name = "repair-orphans-loaded"
+description = "Fix an orders transform that loads orders whose customer doesn't exist"
+covers = ["orphan orders quarantined"]
+start_from = { customers = "tests/planted_bugs/correct.customers.sql", orders = "tests/planted_bugs/bug5_orphans_loaded.orders.sql" }
+
+[[tasks]]
+name = "repair-orphans-dropped"
+description = "Fix an orders transform that drops orphan orders without recording them"
+covers = ["orphan orders quarantined"]
+start_from = { customers = "tests/planted_bugs/correct.customers.sql", orders = "tests/planted_bugs/bug6_orphans_dropped_silently.orders.sql" }
+
+[[tasks]]
+name = "repair-chunk-boundary"
+description = "Fix an orders transform whose chunk boundary is off by one"
+covers = ["chunk boundaries"]
+start_from = { customers = "tests/planted_bugs/correct.customers.sql", orders = "tests/planted_bugs/bug7_chunk_boundary_off_by_one.orders.sql" }

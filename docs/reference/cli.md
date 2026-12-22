@@ -6,13 +6,13 @@ Every command reads the project folder ([config.md](../config.md)).
 
 ```text
 usage: amigo [-h] [--version]
-             {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,cutover}
+             {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,eval,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,cutover}
+  {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,eval,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
@@ -27,6 +27,7 @@ positional arguments:
     status              show a run and its chunk counts
     verify              check a migration that another tool loaded (no agent, no engine)
     prune               delete quarantined rows and chunk ledger rows of finished runs (audited)
+    eval                measure how well a model endpoint writes transforms (dry runs on staging)
     cutover             swap the verified app_next in (needs an approver)
 
 options:
@@ -256,6 +257,30 @@ options:
   --older-than AGE      such as 12h, 30d or 4w
   --dry-run             show what would be deleted, and delete nothing
   --db {staging,target}
+```
+
+## amigo eval
+
+```text
+usage: amigo eval [-h] [--endpoint ENDPOINT] [--suite SUITE] [--models MODELS] [--task NAME]
+                  [--repeat REPEAT] [--mode {tools,fenced}] [--output OUTPUT] [--yes] [--list]
+
+Run an evaluation suite against one model endpoint: each task, several times, as dry runs that
+load a sample into staging and never touch the target. Prints pass rate, attempts, tokens, cost
+and time per task. A priced endpoint asks first and shows the expected cost.
+
+options:
+  -h, --help            show this help message and exit
+  --endpoint ENDPOINT   endpoint name from the models file (default: its default_endpoint)
+  --suite SUITE         suite file (default: evals/<project name>.toml in the project)
+  --models MODELS       model endpoints (default: configs/models.toml in the project)
+  --task NAME           only this task; repeat for several
+  --repeat REPEAT       runs per task (default 3)
+  --mode {tools,fenced}
+                        tool calls or fenced SQL (default: tools when the endpoint supports them)
+  --output OUTPUT       also write the results (amigo-eval/1 JSON) to this file
+  --yes                 don't ask before running against a priced endpoint
+  --list                list the suite's tasks and exit
 ```
 
 ## amigo cutover

@@ -109,6 +109,8 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("GET", "/api/verifications", None, "read"),
     ("GET", "/api/verifications/ver-nope", None, "read"),
     ("POST", "/api/verifications", {"config": "nope", "target_schema": "app"}, "operate"),
+    ("GET", "/api/evaluations", None, "read"),
+    ("GET", "/api/evaluations/eval-nope", None, "read"),
     ("POST", "/api/runs", {"config": "nope"}, "operate"),
     ("POST", f"/api/runs/{RUN}/resume", None, "operate"),
     ("POST", f"/api/runs/{RUN}/approve", {"confirm": RUN}, "decide"),
