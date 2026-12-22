@@ -76,6 +76,14 @@ def main() -> int:
     passwords = {u: secrets.token_urlsafe(12) for u in USERS}
     for user, roles in USERS.items():
         auth.create_user(user, passwords[user], roles)
+    # The demo's contract is written by hand and approved by the demo approver, as `amigo contract approve` does:
+    # runs use only an approved contract.
+    from amigo import contracts
+    from amigo.orchestrator.store import Store
+
+    contracts.record(Store(STATE / "state.sqlite"), REPO / "configs" / "demo.toml", REPO / "tasks" / "demo.md",
+                     "demo-approver", via="cli")
+    step("contract approved: configs/demo.toml and tasks/demo.md, by demo-approver")
 
     from stub_model import make_server
 

@@ -42,3 +42,13 @@ context_window = 32768
 supports_tools = false
 prices = { input = 0, cached_input = 0, output = 0 }
 stub = true
+
+[endpoints.stub-drafter]        # the same stub server, answering drafting prompts (tests/fixtures/draft_demo.json)
+base_url = "http://127.0.0.1:11556/draft/valid/v1"
+model = "amigo-stub-drafter"
+locality = "internal"
+context_window = 32768
+max_output_tokens = 4096
+supports_tools = false
+prices = { input = 0, cached_input = 0, output = 0 }
+stub = true

@@ -514,3 +514,103 @@ the goal, the schemas and the stripped profile only:
 
 The draft, the scratch models file and the comparison script are in the session's scratch folder, not
 the repo.
+
+## Milestone 5: review, approve and lock (branch `pivot/m5-review`)
+
+### What was done
+
+- **Approval records** (`approvals` table in the state DB, `amigo/contracts.py`): SHA-256 of the
+  config's bytes, of the parsed checker config, of the target DDL files it names, and of the task, with
+  who approved, who requested the draft, how (`review`, `cli`, `tags`) and the answers.
+- **Runs check the lock** at start (`RunRefused`, shown on New run and printed by `amigo run` and
+  `amigo load`) and again on every resume against the run's snapshot. A resumed run whose contract no
+  longer matches ends `FAILED` with `contract_not_approved`. The messages name the file, who approved it
+  and when, and how to approve again.
+- **Review screen** (`/contracts/:name`) and **Contracts page**: the draft as a diff against the current
+  contract, grouped by table, each item with its `why`; accept, edit (a form) or remove each item; answer
+  the open questions; edit the task. Save keeps edits, removals, answers and task; approve needs the
+  approver role, a different user from the requester, every item decided, every question answered and a
+  non-empty task, and the name retyped. API: `GET /api/drafts`, `GET/PUT/DELETE /api/drafts/{name}`,
+  `POST /api/drafts/{name}/approve`; every action audited.
+- **CLI**: `amigo contract approve NAME --user ...` (approver role, separation of duties, audited, via
+  `cli`) and `amigo contract status`.
+- **Setup** has five steps: Databases, Model, Describe (the draft form), Approve, First run. The Review
+  screen has its own tour.
+- CLAUDE.md: "(enforced from milestone 5)" removed from the approved-contract rule, as agreed in M4.
+- Tests: `tests/test_contracts.py` (17), a parametrized agent test that no tool path reads or writes
+  `configs/` or a draft (7 cases), permission-matrix rows for the five new routes, a verify test for
+  orchestrated run ids, an `is_example` test; e2e `review.spec.ts` (goal to approved contract to dry run,
+  the New run refusal, operator can't remove a drafted tag, the Review tour) and five new screens.
+- Recording `docs/media/c-goal-to-cutover.{gif,mp4}` (`scripts/e2e_server.py --seed fresh`): a project
+  fresh from `amigo init` with the target DDL in `ddl/`, nothing else. ada connects the three databases
+  by host, port, user and password on Setup and tests the model; oscar writes the goal and drafts with
+  the stub drafter, edits the orders quarantine rule, answers the question and saves; april accepts each
+  item, removes the example table `amigo init` wrote, and approves; oscar runs a dry run and a full run;
+  april approves the cutover; oscar verifies `target.app` with the run's quarantined rows.
+  The recording takes 31 s. Then `amigo verify --run-id mig-...` from the project folder on the same target:
+  8/8 checks passed, 2 s.
+
+### Decisions
+
+- **Evaluation runs skip approval** (`require_approval=False`, set by `amigo eval` and
+  `scripts/eval_models.py` only) and are marked `evaluation` in the snapshot; `approve()` refuses to cut
+  over a run without an approved contract in its snapshot. Model evaluations load into staging against
+  hidden configs; asking a person to approve each would add nothing.
+- **The target DDL is part of the hash.** A change to the DDL changes what a run builds, so it needs a
+  new approval like a config change.
+- **Admin tags**: adding a tag on the Admin page records a new approval (via `tags`), because a tag only
+  hides more from the model; removing one leaves the contract unapproved.
+- **Accept marks are per person and per session.** Edits, removals, answers and the task are saved; the
+  approver accepts each item themselves, so an operator's pass can't stand in for the approver's.
+- **Tags at save time.** An operator's save is refused only if it drops a tag the draft carries. A tag of
+  the current contract that the draft lacks stays protected and is shown; only approving (approver
+  role, audited as `sensitive_tag_removed`, stage `approval`) lets it go. The first version refused the
+  operator's save in that case too, which blocked every draft over a tagged contract; the recording
+  found it (the example config's `accounts.email`).
+- **The diff base is the current contract file**, approved or not, and the header says which: "Changes
+  to the approved contract (approved by X)" or "Changes to the current configs/X.toml, which isn't
+  approved". Before, an unapproved file was called approved.
+- **`amigo init`'s example config doesn't count as described.** Setup's Describe step was Done on a
+  fresh project because the example loads. `amigo.project.is_example` compares with the template.
+- **Verify takes the run id people see.** The quarantine table holds an orchestrated run's rows under its
+  load's engine id (`run-...`), which the UI never shows, so verifying with `mig-...` failed
+  `orders.row_count` and `orders.quarantine`. The API and `amigo verify` now look up the load id; the
+  checker is unchanged. Found by the recording.
+- **Switching the source there and back restores the file.** Setup's MongoDB switch rewrites
+  `[source]`; switching back left `[source] kind = "postgres"`, so the file's hash no longer matched its
+  approval and the e2e gate's New run stayed disabled. A switch to PostgreSQL now drops a `[source]`
+  table that holds only the default. A real switch still needs a new approval: it changes what runs read.
+- CLI drafts record `requested_by = "local-cli"`; separation of duties then compares with that name.
+- Existing tests gained only approval setup (`tests/approved.py`): orchestrator, sabotage, MongoDB, API,
+  engine (the killed `amigo load` subprocess gets a state DB with the demo approved). None was weakened.
+  The API untagging test now expects the later run to be refused until re-approval, then passes.
+- The e2e server uses private copies of `tasks/` too, so approvals hash files no other test changes.
+- The recording's models file is kept outside the project's `configs/` (the stub is reachable only
+  through test-only endpoint configs). The users are seeded rather than created on Setup.
+
+### What broke
+
+- `amigo contract approve --task` collided with the project defaults' `task`: renamed the dest.
+- The Describe step hid the config error when a draft existed; it now always shows it.
+- axe: a dropped item's button read "Keep" but was labelled "Accept X".
+- The recording stalled three times: the operator's save (tags, above), Verify needs the operator role
+  and a quarantine table before the run id field opens, and the verify run id (above).
+
+### Timings (AMIGO_SEED_SCALE=0.1)
+
+- `pytest` before the last fixes: 549 passed in 277 s.
+- Recording c: 31 s. `amigo verify` on the cut-over target: 2 s.
+- Gate: ruff clean; `make test` 552 passed (291 s); `make test-ui` 26 passed; `make e2e` 138 passed
+  (4.5 min); `go test` ok; `mkdocs build --strict` ok; `gen_reference.py --check` ok.
+
+### After review of the screenshots
+
+- The full-page flow shots were taken while scrolled, so the sticky top bar was drawn over Discard, Save
+  and Approve. They are now taken from the top.
+- A new phone-width check (390 x 844) scrolls from the bottom to those buttons and asks what a tap at
+  each one's centre hits. Without a fix it hit the top bar: `scrollIntoView` and keyboard focus put an
+  element right under the sticky bar on a live page too. `html` now has `scroll-padding-top: 3.75rem`;
+  the check passes, and fails again if the line is removed. Shot: `flow/contract-review-phone-buttons.png`.
+- `scripts/convert_recordings.sh` keeps each README GIF under 5 MB (retrying at 6 fps / 80 colours, then
+  5 fps / 64, and failing if still over) and takes recording names to convert only those.
+  `c-goal-to-cutover.gif` is 4.9 MB at 8 fps / 96 colours.

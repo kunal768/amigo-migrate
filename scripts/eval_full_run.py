@@ -1,4 +1,5 @@
 """One full run with a real model: plan, sample, full load, final check, approval, cutover, rollback.
+It cuts over, so it needs an approved contract: run `amigo contract approve demo --user <approver>` first.
 
 Resets the *development* target first (empty live `app`, no app_next / app_prev / ledger),
 then checks at each step that the live schema is exactly what it should be:

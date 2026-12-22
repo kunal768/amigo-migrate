@@ -23,6 +23,7 @@ from amigo.engine.faults import pause_in_copy
 from amigo.engine.runner import EngineError, load
 from amigo.engine.transform import TransformError
 from tests import scale
+from tests.approved import approve
 
 REPO = settings.REPO_ROOT
 CONFIG = REPO / "configs" / "demo.toml"
@@ -130,10 +131,13 @@ def killed(cfg, tmp_path_factory):
     for table, text in t.items():
         files[table] = tmp_path_factory.mktemp(table) / f"{table}.sql"
         files[table].write_text(text)
+    state_db = tmp_path_factory.mktemp("state") / "state.sqlite"
+    approve(state_db, CONFIG)  # `amigo load` uses an approved contract, like every run
     proc = subprocess.Popen(
         [sys.executable, "-m", "amigo.cli", "load", "--db", "target", "--workers", "4", "--run-id", run_id,
          *(arg for table, path in files.items() for arg in ("--transform", f"{table}={path}"))],
-        cwd=REPO, env={**os.environ, "AMIGO_FAULT": f"pause_in_copy:{KILL_AT_COPY}", "AMIGO_FAULT_FILE": str(marker)},
+        cwd=REPO, env={**os.environ, "AMIGO_FAULT": f"pause_in_copy:{KILL_AT_COPY}", "AMIGO_FAULT_FILE": str(marker),
+                       "AMIGO_STATE_DB": str(state_db)},
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     deadline = time.monotonic() + 300

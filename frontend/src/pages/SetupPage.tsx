@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
-  ArrowLeft, ArrowRight, BookOpen, Bot, Circle, CircleCheck, CircleX, Database, KeyRound, Loader2, Lock, Play, Plus, Table2,
+  ArrowLeft, ArrowRight, BookOpen, Bot, Circle, CircleCheck, CircleX, Database, KeyRound, Loader2, Lock, Play, Plus, ShieldCheck, Table2,
 } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
 import { useOnboarding, sourceOf, stepHint, type Onboarding, type SourceInfo, type StepId } from "@/lib/onboarding"
@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label"
 import { Select, Switch } from "@/components/form"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { DraftForm } from "@/components/DraftForm"
 
 const DOCS = "https://github.com/kunal768/amigo-migrate/blob/main/docs"
 const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Something went wrong")
@@ -21,11 +22,13 @@ const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "So
 const STEPS: { id: StepId; label: string; icon: typeof Database }[] = [
   { id: "connections", label: "Databases", icon: Database },
   { id: "model", label: "Model", icon: Bot },
-  { id: "tables", label: "Tables", icon: Table2 },
+  { id: "describe", label: "Describe", icon: Table2 },
+  { id: "contract", label: "Approve", icon: ShieldCheck },
   { id: "first_run", label: "First run", icon: Play },
 ]
 
-/** The guided setup: connect databases, choose and test a model, check the tables, start a dry run. */
+/** The guided setup: connect databases, choose and test a model, describe the migration, approve the contract,
+ *  start a dry run. */
 export function SetupPage() {
   const { data: me } = useMe()
   const onboarding = useOnboarding()
@@ -43,7 +46,7 @@ export function SetupPage() {
       <div className="max-w-3xl">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Set up Amigo</h1>
         <p className="mt-2 text-[15px] text-muted-foreground">
-          Four steps before the first run. Everything you enter is saved in this project's <code className="font-mono text-[13px]">.env</code> and
+          Five steps before the first run. Everything you enter is saved in this project's <code className="font-mono text-[13px]">.env</code> and
           config files on the server, and you can change it here later.
         </p>
       </div>
@@ -78,7 +81,8 @@ export function SetupPage() {
             <>
               {current === "connections" && <DatabasesStep data={onboarding.data} admin={!!admin} />}
               {current === "model" && <ModelStep admin={!!admin} />}
-              {current === "tables" && <TablesStep data={onboarding.data} />}
+              {current === "describe" && <DescribeStep data={onboarding.data} />}
+              {current === "contract" && <ContractStep data={onboarding.data} />}
               {current === "first_run" && <FirstRunStep data={onboarding.data} />}
               <div className="mt-6 flex items-center justify-between gap-3 border-t border-border pt-4">
                 {index > 0 ? <Button variant="outline" size="lg" onClick={() => go(STEPS[index - 1].id)}><ArrowLeft /> Back</Button> : <span />}
@@ -229,7 +233,7 @@ function SourceKind({ source }: { source: SourceInfo }) {
     onSuccess: (r) => {
       for (const key of ["onboarding", "admin-conns", "catalog"]) qc.invalidateQueries({ queryKey: [key] })
       toast.success(r.kind === "mongodb" ? `The source is now MongoDB, database ${database.trim()}.` : "The source is now PostgreSQL.")
-      if (r.config_error) toast.warning("The tables in the checker config are written for the other kind of source. The Tables step says what to change.")
+      if (r.config_error) toast.warning("The tables in the checker config are written for the other kind of source. The Describe step says what to change.")
     },
     onError: fail,
   })
@@ -412,7 +416,7 @@ function ModelStep({ admin }: { admin: boolean }) {
   const step = data!.steps.find((s) => s.id === "model")!
   const eps = useQuery({ queryKey: ["admin-endpoints"], queryFn: () => api.get<{ default_endpoint: string; endpoints: Record<string, Endpoint> }>("/admin/endpoints"), enabled: admin })
   const [adding, setAdding] = useState(false)
-  const tables = data!.steps.find((s) => s.id === "tables")!.detail as { config?: string }
+  const tables = data!.steps.find((s) => s.id === "describe")!.detail as { config?: string }
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api.get<Catalog>("/catalog"), retry: false })
   const sensitive = catalog.data?.configs.find((c) => c.name === tables.config)?.sensitive ? tables.config ?? null : null
   const choose = useMutation({
@@ -560,45 +564,78 @@ function unique(name: string, existing: string[]) {
 
 interface Catalog { configs: { name: string; title?: string; error?: string; sensitive?: boolean; tables?: { name: string; source_table: string; estimated_rows: number | null; columns: { name: string; sensitive: boolean }[] }[] }[] }
 
-function TablesStep({ data }: { data: Onboarding }) {
-  const step = data.steps.find((s) => s.id === "tables")!
-  const d = step.detail as { config: string; tables: number; error: string | null; source_kind: string }
+function DescribeStep({ data }: { data: Onboarding }) {
+  const step = data.steps.find((s) => s.id === "describe")!
+  const d = step.detail as { config: string; tables: number; error: string | null; source_kind: string; draft: boolean; example?: boolean }
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api.get<Catalog>("/catalog"), retry: false })
   const cfg = catalog.data?.configs.find((c) => c.name === d.config)
   return (
-    <div data-tour="setup-tables">
-      <StepIntro title="Describe the tables to migrate" done={step.done} hint={stepHint(step)}>
+    <div data-tour="setup-describe">
+      <StepIntro title="Describe the migration" done={step.done} hint={stepHint(step)}>
         <p>
-          The checker config lists each table, its key, how source columns map to target columns, and the rules that must hold (an invariant,
-          such as "order totals match"). It lives in <code className="font-mono text-[13px]">configs/{d.config}.toml</code> in your project.
+          Say in plain words what should move and what the rules are. A model drafts the contract: the checker config (tables, keys, how source
+          columns map to target columns, quarantine rules, invariants) and the task description the transform model gets.
         </p>
-        <p>It's the checker's contract, not a prompt, so it's written by a person and reviewed like code. <a className="text-primary underline underline-offset-2" href={`${DOCS}/config.md`} target="_blank" rel="noreferrer">How to write one</a></p>
+        <p>The draft is for review, not for running. You check it on the next step. <a className="text-primary underline underline-offset-2" href={`${DOCS}/drafting.md`} target="_blank" rel="noreferrer">How drafting works</a></p>
       </StepIntro>
       {d.error && (
-        <div role="alert" className="rounded-lg border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-3 text-[13px]">
+        <div role="alert" className="mb-4 rounded-lg border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-3 text-[13px]">
           <p className="font-medium">configs/{d.config}.toml has an error</p>
           <pre className="mt-1 font-mono text-[12px] whitespace-pre-wrap">{d.error}</pre>
         </div>
       )}
-      {cfg?.tables && (
-        <ul className="space-y-2">
-          {cfg.tables.map((t) => (
-            <li key={t.name} className="rounded-lg border border-border bg-card p-3">
-              <p className="font-mono text-[13px]">{t.source_table} → {t.name}</p>
-              <p className="mt-1 flex flex-wrap gap-1">
-                {t.columns.map((c) => (
-                  <span key={c.name} className={cn("inline-flex items-center gap-1 rounded border px-1.5 font-mono text-[11px]", c.sensitive ? "border-warn/40" : "border-border text-muted-foreground")}>
-                    {c.sensitive && <Lock className="size-3 text-warn" aria-label="sensitive" />}{c.name}
-                  </span>
-                ))}
-              </p>
-            </li>
-          ))}
-        </ul>
+      {d.draft ? (
+        <div className="rounded-lg border border-border bg-card p-4 text-[14px]">
+          <p>A draft of <span className="font-mono">{d.config}</span> is waiting for review.</p>
+          <Link to={`/contracts/${d.config}`} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>Review the draft</Link>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-border bg-card p-4"><DraftForm defaultName={d.config} /></div>
       )}
-      <p className="mt-4 text-[13px] text-muted-foreground">
-        Mark columns that hold personal data as sensitive in <Link to="/admin/tags" className="text-primary underline underline-offset-2">Admin, Tags</Link>. Their values never reach a model.
-      </p>
+      {cfg?.tables && !d.error && (
+        <>
+          <h3 className="mt-5 mb-2 text-[14px] font-medium">
+            {d.example ? <>The example <span className="font-mono">amigo init</span> wrote in configs/{d.config}.toml (a draft replaces it)</> : <>The contract now: configs/{d.config}.toml</>}
+          </h3>
+          <ul className="space-y-2">
+            {cfg.tables.map((t) => (
+              <li key={t.name} className="rounded-lg border border-border bg-card p-3">
+                <p className="font-mono text-[13px]">{t.source_table} → {t.name}</p>
+                <p className="mt-1 flex flex-wrap gap-1">
+                  {t.columns.map((c) => (
+                    <span key={c.name} className={cn("inline-flex items-center gap-1 rounded border px-1.5 font-mono text-[11px]", c.sensitive ? "border-warn/40" : "border-border text-muted-foreground")}>
+                      {c.sensitive && <Lock className="size-3 text-warn" aria-label="sensitive" />}{c.name}
+                    </span>
+                  ))}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ContractStep({ data }: { data: Onboarding }) {
+  const step = data.steps.find((s) => s.id === "contract")!
+  const d = step.detail as { config: string; task: string; draft: boolean; approved: boolean; approved_by?: string; problem?: string }
+  return (
+    <div data-tour="setup-contract">
+      <StepIntro title="Review and approve the contract" done={step.done} hint={stepHint(step)}>
+        <p>
+          On the Review screen you see the draft item by item, with the model's reason for each, against the contract approved now (if any).
+          Accept, edit or remove each item, answer the open questions and edit the task description.
+        </p>
+        <p>An approver other than the person who asked for the draft approves it. Runs use only an approved contract whose files still match.</p>
+      </StepIntro>
+      <div className="rounded-lg border border-border bg-card p-4 text-[14px]">
+        {d.draft
+          ? <><p>The draft of <span className="font-mono">{d.config}</span> is waiting.</p><Link to={`/contracts/${d.config}`} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>Review the draft</Link></>
+          : d.approved
+            ? <p><span className="font-mono">configs/{d.config}.toml</span> and <span className="font-mono">tasks/{d.task}.md</span> are approved{d.approved_by && <> by {d.approved_by}</>}.</p>
+            : <><p>{d.problem}</p><Link to="/contracts" className={cn(buttonVariants({ size: "sm", variant: "outline" }), "mt-2")}>Contracts</Link></>}
+      </div>
     </div>
   )
 }

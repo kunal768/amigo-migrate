@@ -44,7 +44,7 @@ go-checker: ## Build the Go checker into dist-go/amigo-check (needs Go)
 gates: deps ## Check the seed and the API end to end (scripts/check_seed.sh, scripts/check_api.sh)
 	scripts/check_seed.sh && scripts/check_api.sh
 
-record: deps ui ## Re-record the two demo videos into docs/media/
+record: deps ui ## Re-record the demo videos into docs/media/
 	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh
 
 bench-load: ## Load the four MigrationBench datasets from scratch (downloads Pagila and Chinook, ~4 MB)

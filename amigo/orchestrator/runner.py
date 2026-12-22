@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from amigo import cutover
+from amigo import contracts, cutover
 from amigo.agent.budget import Budget, BudgetExceeded
 from amigo.agent.loop import Agent, AttemptResult
 from amigo.checker.config import Config, load_config
@@ -49,6 +49,9 @@ class RunOptions:
     # Evaluation repair tasks: attempt 1 is this SQL (table -> transform) instead of a model call, so
     # the model's first own attempt starts from that submission's real checker feedback.
     first_attempt: dict[str, str] | None = None
+    # A migration uses only an approved contract (amigo/contracts.py). Model evaluations (amigo eval) run
+    # suites, not contracts: they set this False, and such a run can never be cut over.
+    require_approval: bool = True
 
 
 class Orchestrator:
@@ -62,7 +65,14 @@ class Orchestrator:
         """Create the run (PENDING) after checking it may run at all."""
         models = load_endpoints(opts.models_path)
         endpoint = models.endpoints[opts.endpoint or models.default_endpoint]
-        cfg = load_config(opts.config_path)
+        if opts.require_approval:
+            try:
+                approval, cfg = contracts.require(self.store, opts.config_path, opts.task_path)
+            except contracts.NotApproved as exc:
+                raise RunRefused(str(exc)) from None
+            contract = contracts.snapshot_entry(approval)
+        else:
+            cfg, contract = load_config(opts.config_path), None
         if opts.policy not in feedback.POLICIES:
             raise RunRefused(f"unknown policy {opts.policy!r}")
         tagged = {t.name: sorted(t.sensitive_columns()) for t in cfg.tables if t.sensitive_columns()}
@@ -81,7 +91,10 @@ class Orchestrator:
             "endpoint": endpoint.model_dump(mode="json"),
             "budgets": models.budgets.model_dump(mode="json"),
             "task": Path(opts.task_path).read_text(),
+            "contract": contract,  # the approval this run uses; None: an evaluation run, never cut over
         }
+        if not opts.require_approval:
+            snapshot["evaluation"] = True
         if opts.first_attempt is not None:
             if set(opts.first_attempt) != {t.name for t in cfg.tables}:
                 raise RunRefused(f"first_attempt must give a transform for every table: {sorted(t.name for t in cfg.tables)}")
@@ -107,6 +120,9 @@ class Orchestrator:
     def approve(self, run_id: str, approved_by: str) -> dict:
         """Cut over. If the cutover is refused, nothing changes: still AWAITING_APPROVAL."""
         run = self._require(run_id, "AWAITING_APPROVAL")
+        if not run["snapshot"].get("contract"):
+            raise InvalidTransition(f"{run_id} was started without an approved contract (an evaluation run, or "
+                                    "a run from before contracts were approved); it can't be cut over")
         cutover.cutover(run["load_run_id"], approved_by)  # one transaction; raises before any change
         for new in ("CUTOVER", "DONE"):
             self._transition(run_id, new, {"by": approved_by})
@@ -141,6 +157,16 @@ class Orchestrator:
 
     def run(self, run_id: str) -> dict:
         """Drive the run until it fails or waits for approval. Returns the run row."""
+        run = self.store.get_run(run_id)
+        if not run["snapshot"].get("evaluation"):
+            try:  # on resume too: the snapshot must still be the contract it was approved as
+                contracts.require_snapshot(self.store, run["snapshot"].get("contract"),
+                                           run["snapshot"]["checker_config"], run["snapshot"]["task"])
+            except contracts.NotApproved as exc:
+                if run["state"] not in STOPS:
+                    self._transition(run_id, "FAILED", {"reason": "contract_not_approved", "detail": str(exc)})
+                    self.store.update_run(run_id, failure_reason="contract_not_approved", failure_detail=str(exc))
+                return self.store.get_run(run_id)
         ctx = self._context(run_id)
         self._restore_history(ctx)
         try:

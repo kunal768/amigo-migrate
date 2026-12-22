@@ -85,6 +85,22 @@ def test_the_tools_cannot_reach_configs():
     assert not any("[[tables" in r or "orphan_condition" in r for r in tool_results)
 
 
+@pytest.mark.parametrize("bad", [
+    call("read_schema", {"side": "../configs/shop.draft.toml"}),
+    call("read_schema", {"side": "../../tasks/shop.draft.md"}),
+    call("read_schema", {"side": "tasks"}),
+    call("submit_transform", {"table": "../configs/demo.toml", "sql": SQL["customers"]}),
+    call("submit_transform", {"table": "configs/shop.draft.toml", "sql": SQL["customers"]}),
+    call("read_file", {"path": "tasks/shop.draft.md"}),
+    call("write_file", {"path": "configs/demo.toml", "text": "x"}),
+])
+def test_no_tool_path_reads_or_writes_a_config_or_a_draft(bad):
+    """Every tool takes a side (source or target) or one of the run's tables, never a path: a config, a draft
+    config or a draft task can be neither read nor written through a tool call."""
+    with pytest.raises(Malformed):
+        parse_call(bad, TABLES)
+
+
 # ============================================================ malformed calls per attempt
 
 

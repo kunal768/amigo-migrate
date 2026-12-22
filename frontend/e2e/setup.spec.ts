@@ -39,8 +39,8 @@ test("an admin switches the source to MongoDB and back on the Source card, then 
   await expect(card.getByText("MongoDB", { exact: true }).first()).toBeVisible() // the card is for the new kind
   await expect(page.getByTestId("source-kind").getByLabel("Database")).toHaveValue("shop")
   await flowShot(page, "source-switch-2-now-mongodb")
-  // The demo's tables are written for PostgreSQL, so the Tables step now says what to change.
-  await page.goto("/setup?step=tables")
+  // The demo's tables are written for PostgreSQL, so the Describe step now says what to change.
+  await page.goto("/setup?step=describe")
   await expect(page.getByText("keyed on _id").first()).toBeVisible()
   await flowShot(page, "source-switch-3-tables-step-says-what-to-change")
 
@@ -85,7 +85,8 @@ test("until setup is done, Runs shows the checklist and New run stays off", asyn
   await page.route("**/api/onboarding", (r) => r.fulfill({ json: { ready: false, steps: [
     { id: "connections", title: "Connect your databases", done: false, detail: { source: false, staging: true, staging_read: true, target_read: true, target_write: true } },
     { id: "model", title: "Choose a model", done: true, detail: { default_endpoint: "vllm-internal", model: "m", needs_key: false, tested: true } },
-    { id: "tables", title: "Describe the tables to migrate", done: true, detail: { config: "demo", tables: 2, error: null, source_kind: "postgres" } },
+    { id: "describe", title: "Describe the migration", done: true, detail: { config: "demo", tables: 2, error: null, source_kind: "postgres", draft: false } },
+    { id: "contract", title: "Review and approve the contract", done: true, detail: { config: "demo", task: "demo", draft: false, approved: true, approved_by: "april" } },
     { id: "first_run", title: "Start a dry run", done: false, detail: {} },
   ] } }))
   await login(page, "ada")

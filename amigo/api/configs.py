@@ -68,8 +68,11 @@ def set_source(path: Path, kind: str, database: str | None) -> str:
         source["database"] = database
     else:
         source.pop("database", None)
+        if set(source) == {"kind"}:  # PostgreSQL is the default: drop the table, so a switch there and back
+            del doc["source"]       # restores the file's bytes (and the approval of its hash)
+            return _write_validated(path, tomlkit.dumps(doc).rstrip("\n") + "\n", _valid_source)
     # Only [source] is checked: tables written for the other kind of source stop validating, and the Setup
-    # page's Tables step then says what to change (a MongoDB table is keyed on _id, for example).
+    # page's Describe step then says what to change (a MongoDB table is keyed on _id, for example).
     return _write_validated(path, tomlkit.dumps(doc), _valid_source)
 
 

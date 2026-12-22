@@ -113,10 +113,16 @@ off, with the reason shown.
    a model with a preset (Ollama, vLLM or another server you run, Claude, or
    another hosted API) and paste its API key if it needs one. Tables with
    sensitive columns only run on a model marked internal.
-3. **Tables.** Shows the tables in `configs/migration.toml`, or the error that
-   stops the file from loading. [Checker configs](config.md) says how to
-   write one.
-4. **First run.** Starts a dry run.
+3. **Describe.** Write what the migration should do, in a sentence or two,
+   and pick a model: it drafts the contract (tables, keys, column mappings,
+   quarantine rules, invariants, sensitive tags) and the task description.
+   See [Drafting a contract](drafting.md). If you'd rather write
+   `configs/migration.toml` yourself, this step shows its tables or the error
+   that stops it from loading; [Checker configs](config.md) says how.
+4. **Approve.** Someone reviews the draft on the Review screen, and a second
+   person with the approver role approves it. Runs use only an approved
+   contract. See [Reviewing and approving](review.md).
+5. **First run.** Starts a dry run.
 
 Everything is saved in the project's `.env` (connections and API keys, file
 mode 600) and `configs/models.toml`. Passwords and keys are never shown again,
@@ -128,9 +134,11 @@ is. Replay it any time from **Help** (the ? icon in the top bar).
 
 ## 6. Your first dry run
 
-1. Describe your tables in `configs/migration.toml` and the target's DDL in
-   `ddl/`.
-2. Write every rule the config checks into `tasks/migration.md`.
+1. Put the target's DDL in `ddl/`.
+2. Draft the contract (Setup's Describe step, or `amigo draft --goal "..."`),
+   review it and have an approver approve it. Or write `configs/migration.toml`
+   and `tasks/migration.md` yourself and approve them with
+   `amigo contract approve migration`.
 3. Start a dry run from the **New run** page, or run `amigo run --dry-run`. A
    dry run loads a sample into staging and checks it; the target isn't touched.
 

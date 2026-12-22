@@ -16,8 +16,9 @@ from amigo.api.app import create_app
 from amigo.auth import AuthStore
 from amigo.models import Completion
 from amigo.models.fake import FakeModelClient
-from amigo.orchestrator.runner import RunOptions
+from amigo.orchestrator.runner import RunOptions, RunRefused
 from tests import scale
+from tests.approved import approve
 from tests.test_orchestrator import live_app_fingerprint, reset_target
 
 REPO = settings.REPO_ROOT
@@ -62,6 +63,8 @@ def env(tmp_path):
                      client_factory=lambda ep: fake, configs_dir=configs, tasks_dir=REPO / "tasks",
                      ui_dist=tmp_path / "no-ui", clock=clock)
     auth: AuthStore = app.state.auth
+    for name in ("demo", "demo_untagged"):  # approved by an approver, as `amigo contract approve` records it
+        approve(app.state.store, configs / f"{name}.toml", REPO / "tasks" / "demo.md")
     tokens = {}
     for user, roles in USERS.items():
         auth.create_user(user, PASSWORD, roles)
@@ -115,6 +118,11 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("POST", "/api/profile", {"config": "nope"}, "operate"),
     ("POST", "/api/drafts", {"name": "Bad Name", "goal": "g"}, "operate"),
     ("GET", "/api/profile?name=nope", None, "read"),
+    ("GET", "/api/drafts", None, "read"),
+    ("GET", "/api/drafts/nope", None, "read"),
+    ("PUT", "/api/drafts/nope", {"contract": {}, "task": "", "answers": {}}, "operate_or_decide"),
+    ("DELETE", "/api/drafts/nope", None, "operate_or_decide"),
+    ("POST", "/api/drafts/nope/approve", {"contract": {}, "task": "", "answers": {}, "confirm": "nope"}, "decide"),
     ("POST", f"/api/runs/{RUN}/resume", None, "operate"),
     ("POST", f"/api/runs/{RUN}/approve", {"confirm": RUN}, "decide"),
     ("POST", f"/api/runs/{RUN}/reject", {"reason": "x"}, "decide"),
@@ -135,6 +143,7 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("PUT", "/api/admin/column-tags", {"config": "demo", "table": "x", "column": "y", "sensitive": True}, "admin"),
 ]
 GRANTS = {"read": set(USERS), "operate": {"oscar", "solo"}, "decide": {"april", "solo"}, "admin": {"ada"}}
+GRANTS["operate_or_decide"] = GRANTS["operate"] | GRANTS["decide"]
 
 
 def test_permission_matrix(env):
@@ -428,7 +437,12 @@ def test_untagging_a_column_mid_run_does_not_change_that_runs_masking(env, targe
     assert not re.search(r"\+1-555-\d{4}", feedback_text)
     assert store.get_run(run_id)["config_hash"] == hash_before
     assert env.client.get(f"/api/runs/{run_id}", headers=env.as_("vera")).json()["config_hash"] == hash_before
-    # A run started after the edit gets the new config, and a new hash.
+    # Untagging changed the contract: a new run is refused until an approver approves it again.
+    with pytest.raises(RunRefused, match="changed after april approved it"):
+        orch.start(RunOptions(config_path=str(env.configs / "demo.toml"), models_path=str(env.configs / "models.toml"),
+                              dry_run=True))
+    approve(store, env.configs / "demo.toml", REPO / "tasks" / "demo.md")
+    # A run started after the edit, and its approval, gets the new config, and a new hash.
     later = orch.start(RunOptions(config_path=str(env.configs / "demo.toml"), models_path=str(env.configs / "models.toml"),
                                   dry_run=True))
     assert store.get_run(later)["config_hash"] != hash_before

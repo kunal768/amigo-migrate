@@ -83,3 +83,26 @@ def test_bad_requests_are_refused_before_anything_runs(env):  # noqa: F811
         assert r.status_code in (404, 422), (bad, r.status_code)
     assert env.client.get("/api/verifications/ver-nope", headers=env.as_("vera")).status_code == 404
     assert env.app.state.store.list_verifications() == []
+
+
+def test_an_orchestrated_run_id_means_the_rows_its_load_quarantined(env, cfg, staging_with_landing):  # noqa: F811
+    """The quarantine table holds an orchestrated run's rows under its load's engine run id; Verify takes the
+    run id people see (mig-...) and looks that up."""
+    import psycopg
+
+    assert assert_executed(load_and_check(cfg, transform_files())).passed
+    with psycopg.connect(settings.staging_read_dsn()) as conn:
+        [(load_id,)] = conn.execute(f"SELECT DISTINCT run_id FROM {REJECTED}").fetchall()
+    store = env.app.state.store
+    store.create_run(id="mig-verifyme", state="DONE", config_path="configs/demo.toml", task_path="tasks/demo.md",
+                     endpoint="stub", locality="internal", policy="masked", use_tools=1, max_attempts=1,
+                     budgets={}, load_run_id=load_id)
+    store.create_run(id="mig-noload", state="FAILED", config_path="configs/demo.toml", task_path="tasks/demo.md",
+                     endpoint="stub", locality="internal", policy="masked", use_tools=1, max_attempts=1, budgets={})
+
+    v = wait(env, start(env, run_id="mig-verifyme"))
+    assert v["state"] == "PASSED", v.get("error")
+    assert store.get_verification(v["id"])["quarantine_run_id"] == load_id
+    for bad in ("mig-nope", "mig-noload"):
+        r = env.client.post("/api/verifications", json={**BODY, "run_id": bad}, headers=env.as_("oscar"))
+        assert r.status_code == 422, (bad, r.text)

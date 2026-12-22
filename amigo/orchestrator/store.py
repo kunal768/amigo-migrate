@@ -75,6 +75,31 @@ CREATE TABLE IF NOT EXISTS evaluations (   -- amigo eval: one endpoint against a
     started_by  TEXT,
     result      TEXT                    -- JSON in the amigo-eval/1 format (docs/evaluation.md)
 );
+CREATE TABLE IF NOT EXISTS approvals (     -- an approved contract: the files' hashes when a person approved them
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts                   TEXT NOT NULL,
+    name                 TEXT NOT NULL,
+    config_path          TEXT NOT NULL,     -- resolved path of configs/<name>.toml
+    config_sha256        TEXT NOT NULL,     -- of the file's bytes
+    checker_config_sha256 TEXT NOT NULL,    -- of the parsed config, as a run's snapshot holds it (resume)
+    ddl_sha256           TEXT NOT NULL,     -- of the target DDL files the config names
+    task_path            TEXT NOT NULL,
+    task_sha256          TEXT NOT NULL,
+    approved_by          TEXT NOT NULL,
+    requested_by         TEXT,              -- who asked for the draft (null: a hand-written contract)
+    via                  TEXT NOT NULL,     -- review, cli, tags
+    answers              TEXT NOT NULL DEFAULT '{}'   -- JSON: open question -> the person's answer
+);
+CREATE INDEX IF NOT EXISTS approvals_config ON approvals (config_path, id);
+CREATE TABLE IF NOT EXISTS draft_requests (  -- who asked for each draft, for the two-person rule
+    name          TEXT PRIMARY KEY,
+    ts            TEXT NOT NULL,
+    requested_by  TEXT NOT NULL,
+    goal          TEXT NOT NULL,
+    endpoint      TEXT NOT NULL,
+    usage         TEXT NOT NULL DEFAULT '{}',  -- JSON
+    drafted       TEXT NOT NULL DEFAULT '{}'   -- JSON: the contract as the model drafted it, before any edit
+);
 CREATE TABLE IF NOT EXISTS audit (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts      TEXT NOT NULL,
@@ -86,7 +111,7 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 """
 
-JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot", "report", "result"}
+JSON_FIELDS = {"budgets", "transforms", "sample_run_ids", "snapshot", "report", "result", "answers", "usage", "drafted"}
 # Columns added after the first release, for state databases created earlier.
 MIGRATIONS = {"runs": {"dry_run": "INTEGER NOT NULL DEFAULT 0", "snapshot": "TEXT", "config_hash": "TEXT",
                       "sabotage": "INTEGER NOT NULL DEFAULT 0"}}
@@ -212,10 +237,52 @@ class Store:
             rows = self._conn.execute(sql, (run_id, limit) if run_id else (limit,)).fetchall()
         return [{**dict(r), "detail": json.loads(r["detail"])} for r in rows]
 
+    # ------------------------------------------------------------------ approved contracts (milestone 5)
+
+    def add_approval(self, **fields: Any) -> int:
+        fields = {**fields, "ts": now()}
+        with self._lock:
+            cur = self._conn.execute(f"INSERT INTO approvals ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                                     [_dump(k, v) for k, v in fields.items()])
+            return cur.lastrowid
+
+    def latest_approval(self, config_path: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM approvals WHERE config_path = ? ORDER BY id DESC LIMIT 1",
+                                     (config_path,)).fetchone()
+        return _row(row)
+
+    def get_approval(self, approval_id: int) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+        return _row(row)
+
+    def set_draft_request(self, name: str, requested_by: str, goal: str, endpoint: str, usage: dict,
+                          drafted: dict) -> None:
+        with self._lock:
+            self._conn.execute("INSERT OR REPLACE INTO draft_requests (name, ts, requested_by, goal, endpoint, usage, "
+                               "drafted) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               (name, now(), requested_by, goal, endpoint, json.dumps(usage), json.dumps(drafted)))
+
+    def draft_request(self, name: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM draft_requests WHERE name = ?", (name,)).fetchone()
+        return _row(row)
+
+    def delete_draft_request(self, name: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM draft_requests WHERE name = ?", (name,))
+
     def add_audit(self, user: str, role: str, action: str, run_id: str | None, detail: dict) -> None:
         with self._lock:
             self._conn.execute("INSERT INTO audit (ts, user, role, action, run_id, detail) VALUES (?, ?, ?, ?, ?, ?)",
                                (now(), user, role, action, run_id, json.dumps(detail)))
+
+
+def _row(row) -> dict | None:
+    if row is None:
+        return None
+    return {k: (json.loads(row[k]) if k in JSON_FIELDS and row[k] else row[k]) for k in row.keys()}  # noqa: SIM118
 
 
 def _dump(key: str, value: Any) -> Any:

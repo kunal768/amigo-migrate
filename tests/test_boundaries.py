@@ -104,6 +104,7 @@ FILE_ACCESS_MODULES = {
     "pathlib", "tomllib", "tomli", "glob", "shutil", "subprocess", "io", "fileinput",
     "amigo.settings",  # knows REPO_ROOT
     "amigo.checker",  # holds load_config and the mapping
+    "amigo.contracts", "amigo.review", "amigo.drafts", "amigo.drafter",  # read or write contracts and drafts
 }
 FILE_ACCESS_CALLS = {"open", "read_text", "read_bytes", "listdir", "scandir", "walk", "load_config", "__import__"}
 
@@ -116,7 +117,7 @@ def file_access_in(path: Path) -> list[str]:
             name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
             if name in FILE_ACCESS_CALLS:
                 found.append(f"{name}()")
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "configs" in node.value:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and ("configs" in node.value or ".draft" in node.value):
             found.append(f"string {node.value!r}")
     return found
 
@@ -140,6 +141,9 @@ def test_file_access_detector_sees_every_route(tmp_path, monkeypatch):
         "x = 'configs/demo.toml'",
         "import os\nos.listdir('.')",
         "import subprocess",
+        "from amigo import review",
+        "from amigo.drafts import write",
+        "x = 'tasks/shop.draft.md'",
     ]
     for i, code in enumerate(routes):
         f = pkg / f"r{i}.py"

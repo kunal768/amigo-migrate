@@ -198,7 +198,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quarantine-table", metavar="SCHEMA.TABLE",
                    help="where the other tool put rows it set aside (columns table_name, source_key); "
                         "without it, nothing counts as quarantined")
-    p.add_argument("--run-id", help="only quarantined rows with this run_id (the table then needs a run_id column)")
+    p.add_argument("--run-id", help="only quarantined rows with this run_id (the table then needs a run_id column); "
+                                       "for an Amigo run (mig-...), the rows its load quarantined")
     p.add_argument("--output", type=Path, help="also write the JSON report to this file")
 
     p = sub.add_parser("prune", help="delete quarantined rows and chunk ledger rows of finished runs (audited)",
@@ -225,6 +226,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output", type=Path, help="also write the results (amigo-eval/1 JSON) to this file")
     p.add_argument("--yes", action="store_true", help="don't ask before running against a priced endpoint")
     p.add_argument("--list", action="store_true", help="list the suite's tasks and exit")
+
+    p = sub.add_parser("contract", help="approve a contract (checker config and task), or show which are approved")
+    contract = p.add_subparsers(dest="contract_command", required=True)
+    ca = contract.add_parser(
+        "approve", help="approve configs/<name>.toml with its task, as they are now (needs an approver)",
+        description="Record configs/<name>.toml, its target DDL and tasks/<task>.md as approved, with their SHA-256 "
+                    "hashes, as Approve on the Review screen does. A run refuses a contract whose files changed after "
+                    "its latest approval. For a contract written by hand; a draft is approved on the Review screen.")
+    ca.add_argument("name", help="the contract: configs/<name>.toml")
+    ca.add_argument("--task", dest="contract_task", metavar="TASK", help="the task: tasks/<task>.md (default: the same name)")
+    _add_signin(ca, "approves")
+    cs = contract.add_parser("status", help="which contracts in configs/ are approved and unchanged")
+    cs.add_argument("name", nargs="?", help="one contract (default: every one)")
 
     p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)",
                        description="Approve a run and cut it over, as Approve on its run page does: you sign in as "
@@ -300,12 +314,21 @@ Next, in {folder}:
 
 
 def cmd_load(args) -> int:
+    from amigo import contracts, settings
+    from amigo.checker.config import load_config
     from amigo.engine.runner import load
+    from amigo.orchestrator.store import Store
 
     transforms = {}
     for item in args.transform:
         table, _, path = item.partition("=")
         transforms[table] = Path(path).read_text()
+    load_config(args.config)  # a broken config says so before the approval check
+    try:  # a load uses an approved contract too; it has no task, so the config and its target DDL are checked
+        contracts.require(Store(settings.state_db_path()), args.config, None)
+    except contracts.NotApproved as exc:
+        print(f"amigo load: refused: {exc}", file=sys.stderr)
+        return 2
     return _summary(load(args.config, transforms, db=args.db, mode=args.mode, workers=args.workers,
                          run_id=args.run_id, on_event=_progress))
 
@@ -469,7 +492,37 @@ def cmd_abandon(args) -> int:
     return 0
 
 
-def _decider(args, attempted: str):
+def cmd_contract(args) -> int:
+    from amigo import contracts, settings
+    from amigo.orchestrator.store import Store
+
+    configs, tasks = settings.configs_dir(), settings.tasks_dir()
+    if args.contract_command == "status":
+        store = Store(settings.state_db_path())
+        names = [args.name] if args.name else sorted(
+            p.stem for p in configs.glob("*.toml") if p.stem != "models" and "." not in p.stem)
+        for name in names:
+            st = contracts.status(store, configs / f"{name}.toml")
+            print(f"{name}: approved by {st['approved_by']} on {st['approved_at'][:16].replace('T', ' ')} UTC, "
+                  f"task tasks/{st['task']}.md" if st["approved"] else f"{name}: NOT APPROVED: {st['problem']}")
+        return 0
+    config, task = configs / f"{args.name}.toml", tasks / f"{args.contract_task or args.name}.md"
+    for path in (config, task):
+        if not path.is_file():
+            raise FileNotFoundError(2, "no such file", str(path))
+    args.run_id = None
+    if not (decider := _decider(args, "approve_contract", subject=f"contract:{args.name}")):
+        return 1
+    user, _, audit, _ = decider
+    approval = contracts.record(Store(settings.state_db_path()), config, task, user, via="cli")
+    audit("contract_approved", contract=args.name, task=task.stem, config_sha256=approval["config_sha256"],
+          task_sha256=approval["task_sha256"], ddl_sha256=approval["ddl_sha256"])
+    print(f"approved {args.name} with tasks/{task.name} (config sha256 {approval['config_sha256'][:12]}..., "
+          f"task sha256 {approval['task_sha256'][:12]}...), by {user}")
+    return 0
+
+
+def _decider(args, attempted: str, subject: str | None = None):
     """Sign in as --user with a password and check they may decide on args.run_id, as the API does for the run
     page's Approve and Reject: the approver role ("decide"), and separation of duties for an orchestrated run.
     Every refusal is audited. Returns (user, role, audit, orchestrator run or None), or None after a refusal."""
@@ -499,11 +552,11 @@ def _decider(args, attempted: str):
     role = who.acting_role("decide")
     if role is None:
         store.add_audit(who.username, roles, "denied", args.run_id,
-                        {"permission": "decide", "command": f"amigo {args.command}"})
+                        {"permission": "decide", "command": f"amigo {args.command}", **({"subject": subject} if subject else {})})
         print(f"amigo {args.command}: requires the 'decide' permission (approver); {who.username} has "
               f"{sorted(who.roles)}", file=sys.stderr)
         return None
-    run = _orchestrator().store.get_run(args.run_id) if args.run_id.startswith("mig-") else None
+    run = _orchestrator().store.get_run(args.run_id) if (args.run_id or "").startswith("mig-") else None
     if run and auth.get_settings()["separation_of_duties"] and run["started_by"] == who.username:
         store.add_audit(who.username, role, "denied", args.run_id,
                         {"reason": "separation_of_duties", "attempted": attempted})
@@ -512,7 +565,7 @@ def _decider(args, attempted: str):
         return None
 
     def audit(action: str, **detail) -> None:
-        store.add_audit(who.username, role, action, args.run_id, {**detail, "via": "cli"})
+        store.add_audit(who.username, role, action, args.run_id, {**detail, "via": "cli"})  # run_id None: a contract
 
     return who.username, role, audit, run
 
@@ -616,9 +669,19 @@ def cmd_verify(args) -> int:
             print(f"amigo verify: {var} is not set (the {side} DSN is read from it)", file=sys.stderr)
             return 2
         dsns[side] = os.environ[var]
+    run_id = args.run_id
+    if run_id and run_id.startswith("mig-"):  # an orchestrated run: its rows are under its load's run id
+        from amigo import settings
+        from amigo.orchestrator.store import Store
+        from amigo.orchestrator.verification import load_run_id
+        try:
+            run_id = load_run_id(Store(settings.state_db_path()), run_id)
+        except ValueError as exc:
+            print(f"amigo verify: {exc}", file=sys.stderr)
+            return 2
     try:
         report = verify(load_config(args.config), dsns["source"], dsns["target"], args.schema,
-                        Quarantine(args.quarantine_table, args.run_id), report_id=f"verify-{uuid.uuid4().hex[:8]}")
+                        Quarantine(args.quarantine_table, run_id), report_id=f"verify-{uuid.uuid4().hex[:8]}")
     except VerifyRefused as exc:
         print(f"amigo verify: refused: {exc}", file=sys.stderr)
         return 2
@@ -797,6 +860,10 @@ def cmd_draft(args) -> int:
         raise
     config_path, task_path = drafts.write(result, name, configs_dir, tasks_dir,
                                           drafts.header(args.goal, endpoint, result), force=args.force)
+    from amigo import review
+
+    store.set_draft_request(name, "local-cli", args.goal, endpoint.name, result.usage,
+                            review.drafted_contract(config_path))
     store.add_audit("local-cli", "operator", "drafted", None,
                     {"name": name, "endpoint": endpoint.name, "attempts": result.attempts,
                      "tables": len(result.config.tables), "open_questions": len(result.open_questions),
@@ -808,6 +875,8 @@ def cmd_draft(args) -> int:
           f"  {config_path}\n  {task_path}", file=sys.stderr)
     for q in result.open_questions:
         print(f"  open question: {q}", file=sys.stderr)
+    print("Review and approve it on the Review screen (Contracts, in amigo serve) before a run can use it.",
+          file=sys.stderr)
     return 0
 
 
@@ -836,7 +905,7 @@ def _engine_status(args) -> int:
 COMMANDS = {
     "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon, "reject": cmd_reject,
     "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
-    "profile": cmd_profile, "draft": cmd_draft,
+    "profile": cmd_profile, "draft": cmd_draft, "contract": cmd_contract,
 }
 
 if __name__ == "__main__":

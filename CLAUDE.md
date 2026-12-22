@@ -13,7 +13,7 @@ Rules for the coding agent working on Amigo. The full spec is in `PLAN.md`.
 - The agent must never read `configs/` or the checker's column mapping. It gets only the two schemas (through `read_schema`) and the task description, passed in as text. The agent package does no file I/O. Add a test that fails if the agent's tools can reach `configs/`.
 - A draft has two parts: a checker config (`configs/<name>.draft.toml`, hidden from the transform agent like every file in `configs/`) and a task description (`tasks/<name>.draft.md`, the only part the transform agent sees). A drafted config counts as a config from `configs/` for every rule here, including the test that fails when one of its mapping expressions appears in a prompt.
 - A column the drafter proposes as sensitive is treated as tagged from the moment the draft exists, in every later prompt, before any person approves the draft. Only an approver can remove a drafted sensitive tag, and the removal is audited.
-- A run uses only an approved contract whose hash matches its approval record (enforced from milestone 5), including on resume.
+- A run uses only an approved contract whose hash matches its approval record, including on resume.
 - Nothing under `bench/reference/` reaches any prompt, the drafter's or the transform agent's. Add a test that fails if a mapping expression or invariant from a reference contract appears in a prompt.
 - Model calls go only through `amigo/models/`. No provider SDK is imported anywhere; the one adapter speaks the OpenAI-compatible HTTP API. Nothing outside `amigo/models/` knows which provider is behind an endpoint.
 - API keys are never written to any file. `configs/models.toml` names an environment variable; the key is read from it at call time.

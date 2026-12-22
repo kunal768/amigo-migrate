@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Runs refuse a contract that isn't approved.** `amigo run`, `amigo load`, New run and
+  `POST /api/runs` refuse a config or task whose hash doesn't match its approval, and say why. A run
+  resumed after its contract changed stops as `FAILED` (`contract_not_approved`). **Existing projects:**
+  approve your config once with `amigo contract approve <name> --user <approver>` before the next run.
+  Model evaluations run without an approval and can't be cut over.
+- **Verify takes an Amigo run's id.** Given `mig-...` with `amigo_meta.rejected_rows`, the Verify page,
+  `POST /api/verifications` and `amigo verify --run-id` look up the id the run's load stored its
+  quarantined rows under. Before, only that internal id worked, and the UI never showed it.
+- Switching the source to MongoDB and back on Setup now restores the config file exactly (a `[source]`
+  table with only the default is dropped), so its approval matches again.
 - **A MongoDB source must prove it is read-only.** The Test button on the Source card, and every run
   start, now ask the server (`connectionStatus` with `showPrivileges`) what the login may do, and refuse
   one that can write to the source database (`readWrite`, `dbOwner`, `root`, or any privilege to insert,
@@ -32,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Review, approve and lock a contract.** A **Contracts** page and a **Review** screen show a draft as a
+  diff against the approved contract, grouped by table, with the model's reason for each item. A person
+  accepts, edits or removes each item, answers the open questions and edits the task; a second person
+  with the approver role approves (`GET/PUT/DELETE /api/drafts/{name}`, `POST /api/drafts/{name}/approve`,
+  all audited). Approval writes `configs/<name>.toml` and `tasks/<name>.md` and records the SHA-256 of
+  the config, the parsed checker config, the target DDL and the task. `amigo contract approve` and
+  `amigo contract status` do the same from the command line. See [docs/review.md](docs/review.md).
+- Setup's checklist gains **Describe the migration** and **Review and approve the contract**; the Review
+  screen has its own tour.
 - **`amigo draft --goal "..."`** and **`POST /api/drafts`** (operator and up, audited): a model drafts
   the whole contract from the source schema, the target schema, the source profile and a goal. It
   writes `configs/<name>.draft.toml` (every item with a one-line `why`, plus open questions) and

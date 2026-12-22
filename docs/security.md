@@ -81,6 +81,14 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   on a public address without secure cookies.
 - **Runs use a snapshot.** A run keeps the checker config, endpoint and task
   it started with, including when it resumes.
+- **Runs use only an approved contract.** Approving a contract records the
+  SHA-256 of its config, its parsed checker config, its target DDL and its
+  task, with who approved it and when. A run refuses to start, and a resumed
+  run stops, if any of them differ. The approver must be a different user
+  from the one who requested the draft (when separation of duties is on).
+  A drafted sensitive tag counts from the moment the draft exists; only an
+  approver can remove one, and the removal is audited.
+  See [Reviewing and approving](review.md).
 - **Quarantined rows are kept until you prune them.** Rows a run set aside
   (`amigo_meta.rejected_rows`) and its chunk ledger stay in the destination
   database as an audit record, also for runs that failed. They can hold

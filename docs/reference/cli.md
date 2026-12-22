@@ -6,13 +6,13 @@ Every command reads the project folder ([config.md](../config.md)).
 
 ```text
 usage: amigo [-h] [--version] [--debug]
-             {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
+             {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
+  {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
@@ -32,6 +32,7 @@ positional arguments:
     verify              check a migration that another tool loaded (no agent, no engine)
     prune               delete quarantined rows and chunk ledger rows of finished runs (audited)
     eval                measure how well a model endpoint writes transforms (dry runs on staging)
+    contract            approve a contract (checker config and task), or show which are approved
     cutover             swap the verified app_next in (needs an approver)
 
 options:
@@ -322,7 +323,7 @@ options:
                         where the other tool put rows it set aside (columns table_name,
                         source_key); without it, nothing counts as quarantined
   --run-id RUN_ID       only quarantined rows with this run_id (the table then needs a run_id
-                        column)
+                        column); for an Amigo run (mig-...), the rows its load quarantined
   --output OUTPUT       also write the JSON report to this file
 ```
 
@@ -364,6 +365,57 @@ options:
   --output OUTPUT       also write the results (amigo-eval/1 JSON) to this file
   --yes                 don't ask before running against a priced endpoint
   --list                list the suite's tasks and exit
+```
+
+## amigo contract
+
+```text
+usage: amigo contract [-h] {approve,status} ...
+
+positional arguments:
+  {approve,status}
+    approve         approve configs/<name>.toml with its task, as they are now (needs an approver)
+    status          which contracts in configs/ are approved and unchanged
+
+options:
+  -h, --help        show this help message and exit
+```
+
+### amigo contract approve
+
+```text
+usage: amigo contract approve [-h] [--task TASK] (--user USER | --approved-by USER)
+                              [--password-env PASSWORD_ENV]
+                              name
+
+Record configs/<name>.toml, its target DDL and tasks/<task>.md as approved, with their SHA-256
+hashes, as Approve on the Review screen does. A run refuses a contract whose files changed after
+its latest approval. For a contract written by hand; a draft is approved on the Review screen.
+
+positional arguments:
+  name                  the contract: configs/<name>.toml
+
+options:
+  -h, --help            show this help message and exit
+  --task TASK           the task: tasks/<task>.md (default: the same name)
+  --user USER           your Amigo username; it needs the approver role, and is recorded as who
+                        approves
+  --approved-by USER    the same as --user (kept from earlier versions): the user signs in and is
+                        checked
+  --password-env PASSWORD_ENV
+                        read the password from this environment variable (else prompt)
+```
+
+### amigo contract status
+
+```text
+usage: amigo contract status [-h] [name]
+
+positional arguments:
+  name        one contract (default: every one)
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ## amigo cutover

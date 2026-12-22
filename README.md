@@ -59,6 +59,14 @@ Log in as `demo-approver` to approve the cutover.
 | ![Recording: mistake caught, retry, approval, cutover](docs/media/a-sabotage-caught-retry-approve.gif) | ![Recording: load killed and resumed](docs/media/b-killed-and-resumed.gif) |
 | [MP4](docs/media/a-sabotage-caught-retry-approve.mp4), 26 s | [MP4](docs/media/b-killed-and-resumed.mp4), 20 s |
 
+From a new project to a verified cutover with no TOML editing: the databases are connected on Setup, a
+model drafts the contract from a one-line goal, an operator edits one rule, a second person approves
+it, then a dry run, a full run, the cutover and a check by the checker alone.
+
+![Recording: goal, draft, review, approval, dry run, full run, cutover, verify](docs/media/c-goal-to-cutover.gif)
+
+[MP4](docs/media/c-goal-to-cutover.mp4), 28 s
+
 ## Your own databases
 
     amigo init my-migration

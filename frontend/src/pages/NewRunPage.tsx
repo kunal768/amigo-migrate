@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { AlertTriangle, Globe, Lock, Play } from "lucide-react"
@@ -20,6 +20,7 @@ import { useOnboarding } from "@/lib/onboarding"
 
 interface Catalog {
   configs: { name: string; title: string; sensitive: boolean; error?: string; invariants: string[];
+             approval?: { approved: boolean; task?: string; approved_by?: string; problem?: string }
              tables: { name: string; source_table: string; estimated_rows: number | null; estimated_chunks: number | null; sample: string;
                        quarantine: string | null; columns: { name: string; sensitive: boolean; key: boolean }[] }[] }[]
   endpoints: { name: string; locality: "internal" | "external"; model: string; supports_tools: boolean; stub: boolean }[]
@@ -41,25 +42,30 @@ export function NewRunPage() {
   const [params] = useSearchParams()
   const [picked, setConfig] = useState<string | null>(null)
   const [endpoint, setEndpoint] = useState<string | null>(null)
-  const [task, setTask] = useState("demo")
+  const [pickedTask, setTask] = useState<string | null>(null)
   const [policy, setPolicy] = useState<Policy>("masked")
   // A project's first run is a dry run unless someone turns it off: ?dry=1 or ?dry=0 decides, else whether a run exists yet.
   const [dryChoice, setDryRun] = useState<boolean | null>(params.get("dry") === "1" ? true : params.get("dry") === "0" ? false : null)
   const firstRun = onboarding.data ? !onboarding.data.steps.find((x) => x.id === "first_run")?.done : true
   const dryRun = dryChoice ?? firstRun
   // Start on the project's own checker config (demo projects call theirs "demo").
-  const projectConfig = (onboarding.data?.steps.find((x) => x.id === "tables")?.detail as { config?: string } | undefined)?.config
+  const projectConfig = (onboarding.data?.steps.find((x) => x.id === "describe")?.detail as { config?: string } | undefined)?.config
   const config = picked ?? (projectConfig && catalog.data?.configs.some((x) => x.name === projectConfig) ? projectConfig : "demo")
   const [attempts, setAttempts] = useState(3)
   const [sabotage, setSabotage] = useState(false)
   const c = catalog.data
   const cfg = c?.configs.find((x) => x.name === config)
+  // A contract runs with the task it was approved with.
+  const task = pickedTask ?? cfg?.approval?.task ?? (c?.tasks.includes(config) ? config : "demo")
+  const unapproved = cfg && cfg.approval && !cfg.approval.approved ? cfg.approval.problem ?? "This contract hasn't been approved." : null
+  const wrongTask = cfg?.approval?.approved && cfg.approval.task && cfg.approval.task !== task
+    ? `${cfg.name} was approved with the task ${cfg.approval.task}, not ${task}.` : null
   const def = c?.endpoints.find((x) => x.name === c.default_endpoint)
   // A config with sensitive columns can only run on an internal model: start on one instead of a refusal.
   const fallback = !endpoint && cfg?.sensitive && def?.locality === "external" ? c?.endpoints.find((x) => x.locality === "internal") : undefined
   const ep = c?.endpoints.find((x) => x.name === (endpoint ?? fallback?.name ?? c.default_endpoint))
   const refusal = cfg?.sensitive && ep?.locality === "external"
-    ? `${cfg.name} has sensitive columns, so it can only use internal endpoints; ${ep.name} is external.` : null
+    ? `${cfg.name} has sensitive columns, so it can only use internal endpoints; ${ep.name} is external.` : unapproved ?? wrongTask
   const canStart = me?.roles.includes("operator")
   const notReady = onboarding.data?.ready === false
   const start = useMutation({
@@ -82,7 +88,7 @@ export function NewRunPage() {
           <form className="space-y-4 rounded-lg border border-border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (!refusal && !notReady) start.mutate() }}>
             <Field label="Checker config" id="config">
               <Select id="config" value={config} onChange={(e) => setConfig(e.target.value)}>
-                {c.configs.map((x) => <option key={x.name} value={x.name}>{x.name}{x.sensitive ? " (has sensitive columns)" : ""}</option>)}
+                {c.configs.map((x) => <option key={x.name} value={x.name}>{x.name}{x.approval && !x.approval.approved ? " (not approved)" : ""}{x.sensitive ? " (has sensitive columns)" : ""}</option>)}
               </Select>
             </Field>
             <Field label="Task description" id="task">
@@ -127,7 +133,7 @@ export function NewRunPage() {
             {refusal && (
               <p role="alert" className="flex gap-2 rounded-md border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-2.5 text-[13px]">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-bad" aria-hidden />
-                <span>This run would be refused. {refusal} Choose an internal endpoint, or an untagged config with synthetic data.</span>
+                <span>This run would be refused. {refusal} {unapproved ? <Link to="/contracts" className="text-primary underline underline-offset-2">Review and approve contracts</Link> : wrongTask ? "Pick the approved task." : "Choose an internal endpoint, or an untagged config with synthetic data."}</span>
               </p>
             )}
             <Gate reason={!canStart ? "Starting runs needs the operator role." : notReady ? "Finish setup first: the checklist above shows what's left." : null}>

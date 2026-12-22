@@ -33,6 +33,12 @@ const SHOTS: Record<string, Shot> = {
   } },
   runs: { user: "april", open: PATH("/", (p) => expect(p.getByText(seeds().awaiting).filter({ visible: true }).first()).toBeVisible()) },
   new_run: { user: "oscar", open: PATH("/runs/new", (p) => expect(p.getByText("What this run will check")).toBeVisible()) },
+  contracts: { user: "oscar", open: PATH("/contracts", (p) => expect(p.getByRole("heading", { name: "Waiting for review" })).toBeVisible()) },
+  // The seeded draft of demo against the approved demo contract: changed, new, unchanged and dropped items.
+  review: { user: "april", open: PATH("/contracts/demo", (p) => expect(p.getByTestId("review-progress")).toBeVisible()) },
+  review_operator: { user: "oscar", open: PATH("/contracts/demo", (p) => expect(p.getByTestId("review-progress")).toBeVisible()) },
+  setup_describe: { user: "ada", open: PATH("/setup?step=describe", (p) => expect(p.getByRole("heading", { name: "Describe the migration" })).toBeVisible()) },
+  setup_contract: { user: "ada", open: PATH("/setup?step=contract", (p) => expect(p.getByRole("heading", { name: "Review and approve the contract" })).toBeVisible()) },
   awaiting: { user: "april", open: RUN("awaiting") },
   awaiting_starter: { user: "solo", open: RUN("awaiting") },
   failed: { user: "april", open: RUN("failed") },

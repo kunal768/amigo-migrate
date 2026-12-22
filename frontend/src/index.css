@@ -124,6 +124,7 @@
   html {
     @apply font-sans antialiased;
     /* Keyboard focus and scrollIntoView keep elements clear of the fixed approval bar. */
+    scroll-padding-top: 3.75rem; /* the sticky top bar (h-12) never covers what is scrolled or focused into view */
     scroll-padding-bottom: calc(var(--approval-bar-h, 0px) + 0.5rem);
     font-feature-settings: "cv11", "ss01";
   }

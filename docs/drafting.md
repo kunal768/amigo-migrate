@@ -64,5 +64,7 @@ printed, written in the draft's header and audited.
 
 ## What happens next
 
-A draft is not used by any run. Review, approval and the lock on an approved contract's hash come in
-the review screen.
+A draft is not used by any run. `amigo draft` prints where to review it; through the API, the draft
+form opens the Review screen. A person reviews it there, a second person with the approver role
+approves it, and runs then refuse any contract whose hash doesn't match the approval. See
+[Reviewing and approving a contract](review.md).

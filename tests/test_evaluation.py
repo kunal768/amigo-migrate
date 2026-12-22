@@ -113,7 +113,7 @@ def test_summary_leaves_runs_the_endpoint_never_served_out_of_the_pass_rate():
 def test_a_given_first_attempt_must_cover_every_table(tmp_path):
     orch = Orchestrator(Store(tmp_path / "state.sqlite"), client_factory=lambda ep: FakeModelClient([]))
     with pytest.raises(RunRefused, match="every table"):
-        orch.start(RunOptions(config_path="configs/demo_untagged.toml",
+        orch.start(RunOptions(config_path="configs/demo_untagged.toml", require_approval=False,  # as amigo eval
                               first_attempt={"customers": "SELECT 1"}))
 
 

@@ -38,6 +38,8 @@ def _permission(route) -> str:
         for cell in dep.call.__closure__ or ():
             if isinstance(cell.cell_contents, str) and cell.cell_contents in PERMISSIONS:
                 return cell.cell_contents
+            if isinstance(cell.cell_contents, tuple) and set(cell.cell_contents) <= set(PERMISSIONS):
+                return " or ".join(cell.cell_contents)  # require_any
     if route.path.endswith("/reveal"):
         return "reveal"
     return "none" if route.path in ("/api/auth/login", "/api/setup") else "signed in"

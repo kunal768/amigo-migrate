@@ -94,7 +94,7 @@ def test_everything_set_makes_the_checklist_ready(fresh):
         assert fresh.client.put(f"/api/admin/connections/{slot}", json={"url": fresh.saved_env[key]},
                                 headers=admin(fresh)).status_code == 200
     s = steps(fresh)
-    assert s["connections"]["done"] and s["tables"]["done"]
+    assert s["connections"]["done"] and s["describe"]["done"]
     body = fresh.client.get("/api/onboarding", headers=fresh.as_("vera")).json()
     # Ready needs a usable model; whether it passed a Test only shows on the checklist.
     usable = not s["model"]["detail"].get("needs_key") and "error" not in s["model"]["detail"]
@@ -237,7 +237,7 @@ def test_setup_switches_the_source_between_postgres_and_mongodb(fresh, monkeypat
     r = fresh.client.put("/api/setup/source", headers=admin(fresh), json={"kind": "mongodb", "database": "shop"})
     assert r.status_code == 200, r.text
     assert r.json()["kind"] == "mongodb" and r.json()["cleared_login"] == ["source"]
-    # the demo's tables are written for Postgres: the switch is saved, and the Tables step says what to change
+    # the demo's tables are written for Postgres: the switch is saved, and the Describe step says what to change
     assert "keyed on _id" in r.json()["config_error"]
     after = config.read_text()
     assert '[source]\nkind = "mongodb"\ndatabase = "shop"' in after
@@ -248,8 +248,8 @@ def test_setup_switches_the_source_between_postgres_and_mongodb(fresh, monkeypat
     assert "SOURCE_DSN" not in os.environ and "SOURCE_DSN=" not in env_file.read_text()
     assert fresh.auth.connection_tests() == {}
     s = steps(fresh)
-    assert s["tables"]["detail"]["source_kind"] == "mongodb" and s["tables"]["detail"]["source_database"] == "shop"
-    assert not s["tables"]["done"] and "keyed on _id" in s["tables"]["detail"]["error"]
+    assert s["describe"]["detail"]["source_kind"] == "mongodb" and s["describe"]["detail"]["source_database"] == "shop"
+    assert not s["describe"]["done"] and "keyed on _id" in s["describe"]["detail"]["error"]
     assert "source_mongodb" in s["connections"]["detail"] and "source" not in s["connections"]["detail"]
     changed = [a for a in fresh.app.state.store.audit() if a["action"] == "source_changed"]
     assert changed[0]["user"] == "ada" and changed[0]["detail"]["kind"] == "mongodb"
@@ -262,7 +262,8 @@ def test_setup_switches_the_source_between_postgres_and_mongodb(fresh, monkeypat
     assert r.json() == {**r.json(), "kind": "postgres", "database": None, "cleared_login": ["source_mongodb"],
                         "config_error": None}
     assert "SOURCE_MONGODB_URI" not in os.environ
-    assert config.read_text().count("database =") == 0 and steps(fresh)["tables"]["done"]
+    assert config.read_text().count("database =") == 0 and steps(fresh)["describe"]["done"]
+    assert config.read_text() == before  # back where it started, so the approval of its hash matches again
 
 
 def test_a_source_switch_is_validated_and_needs_the_admin_role(fresh):

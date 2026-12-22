@@ -12,7 +12,7 @@ from amigo.checker.config import load_config
 from amigo.cli import main
 from amigo.engine.runner import load
 from amigo.models.endpoints import load_endpoints
-from amigo.project import InitError, init_project
+from amigo.project import InitError, init_project, is_example
 
 TRANSFORM = ("INSERT INTO app_next.accounts (id, email, created_at) "
              "SELECT id, email, created_at AT TIME ZONE 'UTC' FROM amigo_landing.accounts "
@@ -86,3 +86,13 @@ def test_a_sample_run_of_the_template_migration_passes(tmp_path, accounts):
     assert summary.status == "verified", summary.problems
     with psycopg.connect(settings.staging_read_dsn()) as conn:
         assert conn.execute("SELECT count(*) FROM app_next.accounts").fetchone()[0] == 250
+
+
+def test_the_example_config_is_known_until_someone_changes_it(tmp_path):
+    """Setup's Describe step doesn't count `amigo init`'s example as a described migration."""
+    init_project(tmp_path / "acme", "Acme Ltd")
+    config = tmp_path / "acme" / "configs" / "migration.toml"
+    assert is_example(config)
+    config.write_text(config.read_text().replace("legacy.accounts", "legacy.members"))
+    assert not is_example(config)
+    assert not is_example(tmp_path / "acme" / "configs" / "nope.toml")

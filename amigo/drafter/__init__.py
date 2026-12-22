@@ -250,38 +250,56 @@ def _check_names(tables: list, inputs: DraftInputs) -> list[str]:
 
 def config_toml(result: Draft, header: list[str]) -> str:
     """The draft as a checker config file. Every item keeps its `why` (the checker ignores it); the
-    goal, the endpoint and the open questions go in a [draft] table and comments. `target_ddl` paths are
+    goal, the endpoint and the open questions go in comments and `open_questions`. `target_ddl` paths are
     whatever the caller put in DraftInputs (make them relative to where the file is written)."""
+    data = json.loads(json.dumps(result.config_data, default=str))
+    for t in data.get("tables", []):
+        t["why"] = result.reasons.get(f"tables.{t['name']}", "")
+        if t.get("quarantine"):
+            t["quarantine"]["why"] = result.reasons.get(f"tables.{t['name']}.quarantine", "")
+        for c in t.get("columns", []):
+            c["why"] = result.reasons.get(f"tables.{t['name']}.columns.{c['name']}", "")
+    for inv in data.get("invariants", []):
+        inv["why"] = result.reasons.get(f"invariants.{inv['name']}", "")
+    return contract_toml(data, header, result.open_questions)
+
+
+def contract_toml(data: dict, header: list[str], open_questions: list[str] | None = None,
+                  answers: dict[str, str] | None = None) -> str:
+    """A contract (a checker config whose items carry `why`) as TOML, in a fixed order: top-level fields,
+    open questions and their answers, [source], [target_ddl], [[tables]], [[invariants]]."""
     doc = tomlkit.document()
     for line in header:
         doc.add(tomlkit.comment(line))
-    for q in result.open_questions:
+    for q in open_questions or []:
         doc.add(tomlkit.comment(f"open question: {q}"))
+        if answers and answers.get(q):
+            doc.add(tomlkit.comment(f"  answer: {answers[q]}"))
     doc.add(tomlkit.nl())
-    data = json.loads(json.dumps(result.config_data, default=str))
+    data = json.loads(json.dumps(data, default=str))
     for key in ("name", "source_timezone", "target_schema", "live_schema", "quarantine_table"):
         if key in data:
             doc[key] = data[key]
-    doc["open_questions"] = result.open_questions
-    doc["source"] = data["source"]
+    if open_questions is not None:
+        doc["open_questions"] = open_questions
+    if answers:
+        doc["answers"] = answers
+    doc["source"] = data.get("source", {})
     doc["target_ddl"] = data["target_ddl"]
     tables = tomlkit.aot()
     for t in data.get("tables", []):
         table = tomlkit.table()
         for k, v in t.items():
-            if k not in ("columns", "quarantine"):
+            if k not in ("columns", "quarantine") and v is not None:
                 table[k] = v
-        table["why"] = result.reasons.get(f"tables.{t['name']}", "")
         if t.get("quarantine"):
-            q = dict(t["quarantine"])
-            q["why"] = result.reasons.get(f"tables.{t['name']}.quarantine", "")
-            table["quarantine"] = q
+            table["quarantine"] = {k: v for k, v in t["quarantine"].items() if v is not None}
         cols = tomlkit.aot()
         for c in t.get("columns", []):
             col = tomlkit.table()
             for k, v in c.items():
-                col[k] = v
-            col["why"] = result.reasons.get(f"tables.{t['name']}.columns.{c['name']}", "")
+                if v is not None:
+                    col[k] = v
             cols.append(col)
         table["columns"] = cols
         tables.append(table)
@@ -290,8 +308,8 @@ def config_toml(result: Draft, header: list[str]) -> str:
     for inv in data.get("invariants", []):
         item = tomlkit.table()
         for k, v in inv.items():
-            item[k] = v
-        item["why"] = result.reasons.get(f"invariants.{inv['name']}", "")
+            if v is not None:
+                item[k] = v
         invariants.append(item)
     if invariants:
         doc["invariants"] = invariants

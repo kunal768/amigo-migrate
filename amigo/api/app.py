@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from amigo import connections, settings
+from amigo import connections, contracts, review, settings
 from amigo.api import configs as config_edit
 from amigo.api import visibility
 from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal, SetupCodeError
@@ -37,6 +37,7 @@ from amigo.orchestrator import verification
 from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
 from amigo.orchestrator.states import STOPS, InvalidTransition
 from amigo.orchestrator.store import Store
+from amigo.project import is_example
 
 log = logging.getLogger("amigo.api")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -173,6 +174,18 @@ class ProfileBody(BaseModel):
     mongodb: str | None = None        # a MongoDB source database
 
 
+class ReviewBody(BaseModel):
+    """The Review screen's state: the contract as edited (items carry `why`), the task, the answers."""
+
+    contract: dict
+    task: str
+    answers: dict[str, str] = {}
+
+
+class ApproveContractBody(ReviewBody):
+    confirm: str  # the draft's name, retyped
+
+
 class DraftBody(BaseModel):
     """A drafted contract: the goal in plain English, and where to draft from and for."""
 
@@ -269,6 +282,19 @@ def create_app(
                     audit(who, ",".join(sorted(who.roles)), "denied", run_id, permission=permission,
                           method=request.method, path=request.url.path)
                 raise HTTPException(403, f"requires the {permission!r} permission; you have {sorted(who.roles)}")
+            return who, role
+        return dep
+
+    def require_any(*permissions: str):
+        """Either permission will do (editing a draft: operators and approvers)."""
+        def dep(request: Request, who: Principal = Depends(principal)) -> tuple[Principal, str]:
+            role = next((r for p in permissions if (r := who.acting_role(p))), None)
+            if role is None:
+                if request.method in MUTATING:
+                    audit(who, ",".join(sorted(who.roles)), "denied", None, permission=" or ".join(permissions),
+                          method=request.method, path=request.url.path)
+                raise HTTPException(403, f"requires the {' or '.join(map(repr, permissions))} permission; "
+                                         f"you have {sorted(who.roles)}")
             return who, role
         return dep
 
@@ -478,16 +504,29 @@ def create_app(
         except (ValueError, OSError) as exc:
             model_ok, tested, model_detail = False, False, {"error": str(exc)[:300]}
         steps.append({"id": "model", "title": "Choose a model", "done": model_ok and tested, "detail": model_detail})
-        steps.append({"id": "tables", "title": "Describe the tables to migrate",
-                      "done": config_error is None and tables > 0,
-                      "detail": {"config": config_name, "tables": tables, "error": config_error,
+        draft = (configs_dir / f"{config_name}.draft.toml").is_file()
+        example = is_example(config_file)  # amigo init's example config describes nothing yet
+        steps.append({"id": "describe", "title": "Describe the migration",
+                      "done": (config_error is None and tables > 0 and not example) or draft,
+                      "detail": {"config": config_name, "tables": tables, "error": config_error, "draft": draft,
+                                 "example": example,
                                  "source_kind": source_kind, "source_database": source_database}})
-        # Runs need the databases, a usable model and valid tables. An untested model shows as open on the
-        # checklist but doesn't block a run.
-        ready = steps[0]["done"] and model_ok and steps[2]["done"]
+        task_name = settings.project().get("task", config_name)
+        approval = (contracts.status(store, config_file, tasks_dir / f"{task_name}.md") if config_error is None
+                    else {"approved": False, "problem": config_error})
+        steps.append({"id": "contract", "title": "Review and approve the contract", "done": approval["approved"],
+                      "detail": {"config": config_name, "task": task_name, "draft": draft, **approval}})
+        # Runs need the databases, a usable model and an approved contract. An untested model shows as open on
+        # the checklist but doesn't block a run.
+        ready = steps[0]["done"] and model_ok and steps[3]["done"]
         steps.append({"id": "first_run", "title": "Start a dry run", "done": bool(store.list_runs(limit=1)),
                       "detail": {}})
         return {"ready": ready, "steps": steps}
+
+    def approved_task(config_path: Path) -> Path | None:
+        """The task a config was approved with (None: no approval yet)."""
+        latest = store.latest_approval(str(config_path.resolve()))
+        return Path(latest["task_path"]) if latest else None
 
     @app.get("/api/catalog")
     def catalog(_=Depends(require("read"))):
@@ -517,6 +556,7 @@ def create_app(
                     "quarantine": t.quarantine.reason if t.quarantine else None,
                 } for t in cfg.tables],
                 "invariants": [i.name for i in cfg.invariants],
+                "approval": contracts.status(store, path, approved_task(path)),
             })
         return {
             "configs": configs,
@@ -801,12 +841,88 @@ def create_app(
             raise HTTPException(422, {"message": str(exc), "errors": exc.errors[:20], "usage": exc.usage}) from None
         except (drafts.DraftRefused, profile.ProfileError) as exc:
             raise HTTPException(400, str(exc)) from None
+        store.set_draft_request(body.name, who.username, body.goal, endpoint.name, result.usage,
+                                review.drafted_contract(config_path))
         audit(who, role, "drafted", name=body.name, endpoint=endpoint.name, attempts=result.attempts,
               tables=len(result.config.tables), open_questions=len(result.open_questions),
               forced_tags=result.forced_tags, **result.usage)
         return {"name": body.name, "config": config_path.name, "task": task_path.name, "attempts": result.attempts,
                 "tables": [t.name for t in result.config.tables], "invariants": len(result.config.invariants),
                 "open_questions": result.open_questions, "forced_tags": result.forced_tags, "usage": result.usage}
+
+    review_paths = review.Paths(configs_dir, tasks_dir)
+
+    @app.get("/api/drafts")
+    def list_drafts(_=Depends(require("read"))):
+        """Drafts waiting for review."""
+        return review.list_drafts(review_paths, store)
+
+    def load_review(name: str) -> dict:
+        try:
+            return review.load(review_paths, store, name)
+        except review.ReviewError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except FileNotFoundError:
+            raise HTTPException(404, f"no draft {name}") from None
+
+    @app.get("/api/drafts/{name}")
+    def get_draft(name: str, _=Depends(require("read"))):
+        """A draft for the Review screen: the draft, the approved contract it would replace (or null), the
+        open questions, and the tags only an approver may remove. A contract holds no data values."""
+        return load_review(name)
+
+    @app.put("/api/drafts/{name}")
+    def save_draft(name: str, body: ReviewBody, ctx=Depends(require_any("operate", "decide"))):
+        """Save edits into the draft. Removing a sensitive tag (or the column that has it) needs an approver."""
+        who, role = ctx
+        load_review(name)
+        try:
+            saved = review.save(review_paths, store, name, body.contract, body.task, body.answers,
+                                may_remove_tags=who.acting_role("decide") is not None)
+        except PermissionError as exc:
+            audit(who, role, "denied", None, reason="sensitive_tag_removal", contract=name, detail=str(exc))
+            raise HTTPException(403, str(exc)) from None
+        except review.ReviewError as exc:
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        for tag in saved["removed_tags"]:
+            audit(who, who.acting_role("decide"), "sensitive_tag_removed", contract=name, column=tag, stage="draft")
+        audit(who, role, "draft_edited", contract=name)
+        return load_review(name)
+
+    @app.post("/api/drafts/{name}/approve")
+    def approve_draft(name: str, body: ApproveContractBody, ctx=Depends(require("decide"))):
+        """Approve the draft as edited: writes configs/<name>.toml and tasks/<name>.md, records their SHA-256
+        with who and when. The approver can't be the person who asked for the draft (separation of duties)."""
+        who, role = ctx
+        current = load_review(name)
+        if body.confirm != name:
+            raise HTTPException(400, "confirm must be the draft's name, retyped")
+        request = current["request"] or {}
+        if auth.get_settings()["separation_of_duties"] and request.get("requested_by") == who.username:
+            audit(who, role, "denied", None, reason="separation_of_duties", attempted="approve_contract", contract=name)
+            raise HTTPException(403, "separation of duties: the person who asked for a draft can't approve it")
+        try:
+            done = review.approve(review_paths, store, name, body.contract, body.task, body.answers, who.username)
+        except review.ReviewError as exc:
+            audit(who, role, "approve_contract_refused", contract=name, reason=str(exc), errors=exc.errors[:20])
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        approval = done["approval"]
+        for tag in done["removed_tags"]:
+            audit(who, role, "sensitive_tag_removed", contract=name, column=tag, stage="approval")
+        audit(who, role, "contract_approved", contract=name, requested_by=request.get("requested_by"),
+              config_sha256=approval["config_sha256"], task_sha256=approval["task_sha256"],
+              ddl_sha256=approval["ddl_sha256"], answers=approval["answers"], **done["changes"])
+        return {"name": name, "approved_by": who.username, "approved_at": approval["ts"],
+                "config_sha256": approval["config_sha256"], "task_sha256": approval["task_sha256"]}
+
+    @app.delete("/api/drafts/{name}")
+    def discard_draft(name: str, ctx=Depends(require_any("operate", "decide"))):
+        """Discard a draft: deletes its files and the draft request."""
+        who, role = ctx
+        load_review(name)
+        review.discard(review_paths, store, name)
+        audit(who, role, "draft_discarded", contract=name)
+        return {"name": name}
 
     @app.post("/api/verifications", status_code=202)
     def start_verification(body: StartVerifyBody, ctx=Depends(require("operate"))):
@@ -815,11 +931,16 @@ def create_app(
         if not NAME.match(body.config) or body.config == "models" or not (configs_dir / f"{body.config}.toml").exists():
             raise HTTPException(404, "unknown config")
         refuse_unless_connected(configs_dir / f"{body.config}.toml", verify=True)
+        try:
+            quarantine_run_id = verification.load_run_id(store, body.run_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         ver_id = verification.create(store, str(configs_dir / f"{body.config}.toml"), body.db, body.target_schema,
-                                     body.quarantine_table, body.run_id, who.username)
+                                     body.quarantine_table, quarantine_run_id, who.username)
         v = store.get_verification(ver_id)
         audit(who, role, "verify_started", ver_id, config=body.config, db=body.db, target_schema=body.target_schema,
-              quarantine_table=body.quarantine_table, quarantine_run_id=body.run_id, config_hash=v["config_hash"])
+              quarantine_table=body.quarantine_table, quarantine_run_id=quarantine_run_id, given_run_id=body.run_id,
+              config_hash=v["config_hash"])
         worker.submit(ver_id, lambda: verification.run(store, ver_id))
         return {"id": ver_id, "state": v["state"]}
 
@@ -1143,15 +1264,23 @@ def create_app(
         """Tag or untag a column as sensitive."""
         who, role = ctx
         try:
-            diff = config_edit.set_column_tag(config_edit.config_path(configs_dir, body.config),
-                                              body.table, body.column, body.sensitive)
+            path = config_edit.config_path(configs_dir, body.config)
+            before = contracts.status(store, path, approved_task(path))
+            diff = config_edit.set_column_tag(path, body.table, body.column, body.sensitive)
         except config_edit.ConfigEditError as exc:
             audit(who, role, "column_tag_rejected", config=body.config, table=body.table, column=body.column,
                   reason=str(exc))
             raise HTTPException(400, str(exc)) from None
+        # Adding a tag only hides more from models: an approved contract stays approved (a new record, via
+        # "tags"). Removing one changes what models may see: the contract needs an approver again.
+        if before["approved"] and body.sensitive and diff:
+            latest = store.latest_approval(str(path.resolve()))
+            contracts.record(store, path, latest["task_path"], who.username, via="tags",
+                             requested_by=latest["requested_by"], answers=latest["answers"])
+        approval = contracts.status(store, path, approved_task(path))
         audit(who, role, "column_tag_changed", config=body.config, table=body.table, column=body.column,
-              sensitive=body.sensitive, diff=diff)
-        return {"diff": diff}
+              sensitive=body.sensitive, diff=diff, contract_approved=approval["approved"])
+        return {"diff": diff, "approval": approval}
 
     # ------------------------------------------------------------ the UI (same origin)
 

@@ -31,6 +31,11 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `POST` | `/api/profile` | operate | Profile the source through its read-only login, save it with the project, and return it |
 | `GET` | `/api/profile` | read | A saved profile by name, else the most recent; and the names of all saved profiles |
 | `POST` | `/api/drafts` | operate | A model drafts the contract: configs/<name>.draft.toml and tasks/<name>.draft.md |
+| `GET` | `/api/drafts` | read | Drafts waiting for review |
+| `GET` | `/api/drafts/{name}` | read | A draft for the Review screen: the draft, the approved contract it would replace (or null), the open questions, and the tags only an approver may remove |
+| `PUT` | `/api/drafts/{name}` | operate or decide | Save edits into the draft |
+| `POST` | `/api/drafts/{name}/approve` | decide | Approve the draft as edited: writes configs/<name>.toml and tasks/<name>.md, records their SHA-256 with who and when |
+| `DELETE` | `/api/drafts/{name}` | operate or decide | Discard a draft: deletes its files and the draft request |
 | `POST` | `/api/verifications` | operate | The checker alone, against a target another tool loaded, on the server's read connections |
 | `GET` | `/api/verifications` | read | Every verification, newest first |
 | `GET` | `/api/verifications/{ver_id}` | read | One verification: state, each table's chunks, and the report |
