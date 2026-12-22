@@ -29,6 +29,7 @@ function line(e: RunEvent): { icon: typeof Flag; tone: string; title: string; de
     case "malformed_call":
       return { icon: AlertCircle, tone: "text-warn", title: "Unusable answer", detail: `${p.kind ? p.kind.replaceAll("_", " ") + ": " : ""}${p.error}` }
     case "attempt_finished":
+      if (p.given) return { icon: CircleDot, tone: "text-muted-foreground", title: "Given transforms (evaluation task)", detail: `${(p.tables ?? []).join(", ")} · the starting point for the model to repair` }
       return p.ok
         ? { icon: CircleDot, tone: "text-info", title: "Transforms submitted", detail: `${(p.tables ?? []).join(", ")} · ${p.model_calls} call${p.model_calls === 1 ? "" : "s"}` }
         : { icon: XCircle, tone: "text-bad", title: "No usable submission", detail: `${p.failure}${p.detail ? `: ${p.detail}` : ""}` }

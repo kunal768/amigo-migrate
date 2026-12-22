@@ -112,6 +112,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="show what would be deleted, and delete nothing")
     _add_db(p)
 
+    p = sub.add_parser("eval", help="measure how well a model endpoint writes transforms (dry runs on staging)",
+                       description="Run an evaluation suite against one model endpoint: each task, several times, "
+                                   "as dry runs that load a sample into staging and never touch the target. Prints "
+                                   "pass rate, attempts, tokens, cost and time per task. A priced endpoint asks "
+                                   "first and shows the expected cost.")
+    p.add_argument("--endpoint", help="endpoint name from the models file (default: its default_endpoint)")
+    p.add_argument("--suite", help="suite file (default: evals/<project name>.toml in the project)")
+    p.add_argument("--models", help="model endpoints (default: configs/models.toml in the project)")
+    p.add_argument("--task", action="append", dest="tasks", metavar="NAME", help="only this task; repeat for several")
+    p.add_argument("--repeat", type=int, default=3, help="runs per task (default 3)")
+    p.add_argument("--mode", choices=["tools", "fenced"],
+                   help="tool calls or fenced SQL (default: tools when the endpoint supports them)")
+    p.add_argument("--output", type=Path, help="also write the results (amigo-eval/1 JSON) to this file")
+    p.add_argument("--yes", action="store_true", help="don't ask before running against a priced endpoint")
+    p.add_argument("--list", action="store_true", help="list the suite's tasks and exit")
+
     p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)")
     p.add_argument("run_id")
     p.add_argument("--approved-by", required=True)
@@ -404,6 +420,64 @@ def cmd_prune(args) -> int:
     return 0
 
 
+def cmd_eval(args) -> int:
+    from amigo import settings
+    from amigo.evaluation import estimate_cost, load_suite, make_plan, priced
+    from amigo.evaluation.runner import run_plan
+    from amigo.models import load_endpoints
+
+    suite_path = Path(args.suite) if args.suite else settings.PROJECT_ROOT / "evals" / f"{settings.project()['name']}.toml"
+    try:
+        suite = load_suite(suite_path, settings.PROJECT_ROOT)
+        plan = make_plan(suite, args.models, args.endpoint, args.mode, args.tasks, args.repeat)
+    except (OSError, ValueError) as exc:
+        print(f"amigo eval: {exc}", file=sys.stderr)
+        return 2
+    if args.list:
+        for t in suite.tasks:
+            print(f"{t.name:<26} {'repair' if t.start_from else 'write':<7} {t.description}")
+        return 0
+    ep = plan.endpoint
+    print(f"amigo eval: suite {suite.suite.name}, {len(plan.tasks)} tasks x {plan.repeat} = {plan.runs} dry runs "
+          f"on {ep.name} ({ep.model}, {plan.mode})", file=sys.stderr)
+    if priced(ep):
+        budget = load_endpoints(args.models).budgets.max_cost_usd
+        cost = estimate_cost(plan, budget)
+        print(f"amigo eval: {ep.name} is a paid endpoint. Expected cost about ${cost.expected_usd:.2f} at typical "
+              f"token use; at most ${cost.at_most_usd:.2f} if every run used its ${budget:.2f} budget.",
+              file=sys.stderr)
+        if not args.yes:
+            if not sys.stdin.isatty():
+                print("amigo eval: not running without confirmation; pass --yes", file=sys.stderr)
+                return 2
+            if input("Run it? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("amigo eval: cancelled", file=sys.stderr)
+                return 1
+    orch = _orchestrator()
+    orch.store.add_audit("local-cli", "operator", "eval_started", None, {
+        "suite": suite.suite.name, "fingerprint": suite.fingerprint(), "endpoint": ep.name, "mode": plan.mode,
+        "tasks": [t.name for t in plan.tasks], "repeat": plan.repeat})
+
+    def progress(task: str, index: int, r: dict) -> None:
+        print(f"  {task} {index}/{plan.repeat}: {r['outcome']} after {r['attempts']} attempt(s), "
+              f"{r['tokens']['input'] + r['tokens']['output']} tokens, ${r['cost_usd']:.4f}, {r['wall_seconds']}s",
+              file=sys.stderr)
+
+    result = run_plan(plan, orch, orch.store, args.models, started_by="local-cli", on_run=progress)
+    if args.output:
+        args.output.write_text(json.dumps(result, indent=2) + "\n")
+    print(f"\n{'task':<26} {'passed':>8} {'1st try':>8} {'attempts':>9} {'tokens':>9} {'cost':>9}")
+    for t in result["tasks"] + [{"name": "all", "summary": result["summary"]}]:
+        s = t["summary"]
+        rate = f"{s['passed']}/{s['counted']}"
+        mean = f"{s['mean_attempts_when_passed']:.1f}" if s["mean_attempts_when_passed"] is not None else "-"
+        print(f"{t['name']:<26} {rate:>8} {s['first_attempt_passes']:>8} {mean:>9} "
+              f"{s['tokens']['input'] + s['tokens']['output']:>9} {'$' + format(s['cost_usd'], '.4f'):>9}")
+    print(f"\nevaluation {result['id']}; results in the web UI under Evals"
+          + (f" and in {args.output}" if args.output else ""), file=sys.stderr)
+    return 0
+
+
 def cmd_status(args) -> int:
     if args.run_id.startswith("mig-"):
         orch = _orchestrator()
@@ -428,7 +502,7 @@ def _engine_status(args) -> int:
 
 COMMANDS = {
     "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
-    "verify": cmd_verify, "prune": cmd_prune, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
+    "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 
 if __name__ == "__main__":

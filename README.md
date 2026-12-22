@@ -134,6 +134,10 @@ SQL blocks instead. Details: [docs/models.md](docs/models.md).
 
 ## Model results
 
+`amigo eval --endpoint <name>` measures any endpoint on the evaluation suite
+(the demo migration and repairs of the seven planted bugs) and shows the
+results in the web UI: [docs/eval-suite.md](docs/eval-suite.md).
+
 Dry runs of the demo migration with hosted models: every completed run since the
 schema fix (demo-v2 to demo-v4). The full table, with providers, average
 attempts and failure reasons, is in [docs/evaluation.md](docs/evaluation.md#results).
@@ -151,7 +155,7 @@ attempts and failure reasons, is in [docs/evaluation.md](docs/evaluation.md#resu
 
 Two full runs through cutover and rollback with gpt-oss-120b: both correct. The first run's record shows two failed checks that were mistakes in the evaluation script; see [docs/evaluation.md](docs/evaluation.md).
 
-Costs are estimates at paid list prices as of 2026-12-15 ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini wasn't tested yet; it's planned for the v0.5 evaluation suite.
+Costs are estimates at paid list prices as of 2026-12-15 ([Groq](https://console.groq.com/docs/models), [Google](https://aistudio.google.com/docs/pricing), [Anthropic](https://www.anthropic.com/pricing#api)); the Groq runs used free tiers; Gemini wasn't tested yet.
 
 Runs on 2026-12-15 used the synthetic demo data. Harness fixes landed between
 runs; the Claude runs came after all of them (demo-v4 only) and were billed
@@ -188,8 +192,8 @@ checker enforces: [docs/design.md](docs/design.md).
   whose documents can fan out into several target tables.
 - **v0.4: Python transforms.** Transforms written in Python and run in a
   locked-down container, for changes that are awkward in SQL.
-- **v0.5: model evaluation.** A suite that runs models against migration
-  scenarios and reports how often each one produces a transform that passes.
+- **v0.5: model evaluation.** `amigo eval` is in; next, more scenarios than
+  the demo migration.
 
 ### Later
 

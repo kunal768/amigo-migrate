@@ -129,6 +129,15 @@ class Agent:
                 out += [Message("user", a.summary)] if a.summary else a.messages
         return out
 
+    def given(self, number: int, user_text: str, transforms: dict[str, str], reply_text: str) -> AttemptResult:
+        """An attempt whose SQL was given, not written by the model (an evaluation's repair task). It
+        goes into the conversation as the model's own earlier reply (`reply_text`, rendered by the
+        orchestrator's feedback module), so the next attempt reads the checker's findings on it
+        exactly as it would after its own mistake."""
+        current = _Attempt(number, [Message("user", user_text), Message("assistant", reply_text)], dict(transforms))
+        self.attempts.append(current)
+        return AttemptResult(number, dict(transforms))
+
     def restore(self, number: int, transforms: dict[str, str] | None, failed_checks: list[str]) -> None:
         """Put back an attempt from before a restart, compacted to its summary: the same text a long
         live run sends for an older attempt. The model's own messages were never stored, so they

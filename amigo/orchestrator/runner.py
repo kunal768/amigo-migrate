@@ -46,6 +46,9 @@ class RunOptions:
     started_by: str = "cli"
     dry_run: bool = False  # sample run only (staging); ends in SAMPLE_PASSED, never touches the target
     sabotage: bool = False  # demo: the stub submits planted bug 1 on attempt 1 (stub endpoints only)
+    # Evaluation repair tasks: attempt 1 is this SQL (table -> transform) instead of a model call, so
+    # the model's first own attempt starts from that submission's real checker feedback.
+    first_attempt: dict[str, str] | None = None
 
 
 class Orchestrator:
@@ -79,6 +82,10 @@ class Orchestrator:
             "budgets": models.budgets.model_dump(mode="json"),
             "task": Path(opts.task_path).read_text(),
         }
+        if opts.first_attempt is not None:
+            if set(opts.first_attempt) != {t.name for t in cfg.tables}:
+                raise RunRefused(f"first_attempt must give a transform for every table: {sorted(t.name for t in cfg.tables)}")
+            snapshot["first_attempt"] = dict(opts.first_attempt)
         config_hash = snapshot_hash(snapshot)
         self.store.create_run(
             id=run_id, state="PENDING", config_path=str(Path(opts.config_path).resolve()),
@@ -160,8 +167,15 @@ class Orchestrator:
                 attempt += 1
                 self.store.update_run(ctx.run_id, attempt=attempt)
                 text = findings_text or feedback.first_attempt_text(ctx.tables)
-                result = ctx.agent.attempt(attempt, text)
-                self._event(ctx.run_id, "PLANNING", attempt, "attempt_finished", self._attempt_payload(ctx, result))
+                if attempt == 1 and ctx.first_attempt is not None:
+                    result = ctx.agent.given(attempt, text, ctx.first_attempt,
+                                             feedback.render_given_attempt(ctx.first_attempt, ctx.tables))
+                else:
+                    result = ctx.agent.attempt(attempt, text)
+                payload = self._attempt_payload(ctx, result)
+                if attempt == 1 and ctx.first_attempt is not None:
+                    payload["given"] = True  # not the model's: an evaluation task's starting point
+                self._event(ctx.run_id, "PLANNING", attempt, "attempt_finished", payload)
                 if result.failure:
                     if result.failure.startswith("budget_") or result.failure == "quota_exhausted":
                         return self._fail(ctx, result.failure, result.detail)
@@ -402,7 +416,7 @@ class Orchestrator:
             use_tools=bool(run["use_tools"]),
         )
         agent.start(feedback.render_prefix(snap["task"], schemas["source"], schemas["target"]))
-        return _Ctx(run_id, cfg, tables, agent, budget, exposure, budgets.get("workers", 4))
+        return _Ctx(run_id, cfg, tables, agent, budget, exposure, budgets.get("workers", 4), snap.get("first_attempt"))
 
 
 @dataclass
@@ -414,6 +428,7 @@ class _Ctx:
     budget: Budget
     exposure: feedback.Exposure
     workers: int
+    first_attempt: dict[str, str] | None = None
 
 
 def snapshot_hash(snapshot: dict) -> str:

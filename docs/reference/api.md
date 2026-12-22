@@ -25,6 +25,8 @@ columns never appear in a response, for any role.
 | `POST` | `/api/verifications` | operate | The checker alone, against a target another tool loaded, on the server's read connections |
 | `GET` | `/api/verifications` | read | Every verification, newest first |
 | `GET` | `/api/verifications/{ver_id}` | read | One verification: state, each table's chunks, and the report |
+| `GET` | `/api/evaluations` | read | Every model evaluation (amigo eval), newest first, with its summary |
+| `GET` | `/api/evaluations/{eval_id}` | read | One evaluation: each task's runs and summary, and the full amigo-eval/1 result |
 | `POST` | `/api/runs/{run_id}/approve` | decide | Approve: cut over (send the run id as `confirm`) |
 | `POST` | `/api/runs/{run_id}/reject` | decide | Reject a run waiting for approval, with a reason |
 | `POST` | `/api/runs/{run_id}/rollback` | decide | Roll back a cut-over run (send the run id as `confirm`) |
