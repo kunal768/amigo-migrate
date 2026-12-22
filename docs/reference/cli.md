@@ -6,17 +6,19 @@ Every command reads the project folder ([config.md](../config.md)).
 
 ```text
 usage: amigo [-h] [--version] [--debug]
-             {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
+             {init,serve,admin,profile,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
+  {init,serve,admin,profile,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
     admin               local administration (needs access to the state database)
+    profile             profile the source: counts, NULL rates, keys, likely foreign keys (no
+                        model)
     run                 start an orchestrated run: the agent writes the transforms
     load                start a new run with hand-written transforms
     resume              finish an interrupted run
@@ -93,6 +95,7 @@ options:
 
 ```text
 usage: amigo admin settings [-h] [--separation-of-duties {on,off}] [--reveal-roles ROLES]
+                            [--profile-top-values {on,off}]
 
 options:
   -h, --help            show this help message and exit
@@ -100,6 +103,29 @@ options:
                         off lets the person who started a run approve it (one-person installs)
   --reveal-roles ROLES  comma-separated roles allowed to reveal raw values of tagged columns, one
                         sample row at a time and audited; 'none' for nobody (the default)
+  --profile-top-values {on,off}
+                        on: source profiles list the top values of low-cardinality columns (never
+                        tagged or personal-looking ones), and may then go to internal model
+                        endpoints only (default off)
+```
+
+## amigo profile
+
+```text
+usage: amigo profile [-h] [--config PROFILE_CONFIG] [--schema SCHEMA] [--mongodb DATABASE]
+                     [--json]
+
+Profile the source through its read-only login and save the JSON profile in the project's
+profiles/ folder. Holds no raw values unless an admin turned on profile-top-values. By default the
+source is the project's checker config's.
+
+options:
+  -h, --help            show this help message and exit
+  --config PROFILE_CONFIG
+                        checker config file whose source to profile (default: the project's)
+  --schema SCHEMA       a Postgres source schema (repeatable)
+  --mongodb DATABASE    a MongoDB source database, instead of Postgres
+  --json                print the whole profile, not a summary
 ```
 
 ## amigo run

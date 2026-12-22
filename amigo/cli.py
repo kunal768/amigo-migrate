@@ -49,6 +49,7 @@ def known_error(exc: Exception) -> str | None:
     from amigo.models.base import ModelError
     from amigo.orchestrator.runner import RunRefused
     from amigo.orchestrator.states import InvalidTransition
+    from amigo.profile import ProfileError
 
     first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
     if isinstance(exc, psycopg.OperationalError):
@@ -62,7 +63,8 @@ def known_error(exc: Exception) -> str | None:
         return f"a TOML file doesn't parse: {first}"
     if isinstance(exc, FileNotFoundError):
         return f"no such file: {exc.filename or first}"
-    if isinstance(exc, (EngineError, CutoverError, RunRefused, VerifyRefused, TransformError, InvalidTransition)):
+    if isinstance(exc, (EngineError, CutoverError, RunRefused, VerifyRefused, TransformError, InvalidTransition,
+                        ProfileError)):
         return first + (". amigo status <run_id> shows a run." if isinstance(exc, (EngineError, CutoverError)) else "")
     if isinstance(exc, (BudgetExceeded, ModelError)):
         return f"{type(exc).__name__}: {first}"
@@ -98,6 +100,19 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--reveal-roles", metavar="ROLES",
                     help="comma-separated roles allowed to reveal raw values of tagged columns, one sample row at a "
                          "time and audited; 'none' for nobody (the default)")
+    st.add_argument("--profile-top-values", choices=["on", "off"],
+                    help="on: source profiles list the top values of low-cardinality columns (never tagged or "
+                         "personal-looking ones), and may then go to internal model endpoints only (default off)")
+
+    p = sub.add_parser("profile", help="profile the source: counts, NULL rates, keys, likely foreign keys (no model)",
+                       description="Profile the source through its read-only login and save the JSON profile in "
+                                   "the project's profiles/ folder. Holds no raw values unless an admin turned on "
+                                   "profile-top-values. By default the source is the project's checker config's.")
+    p.add_argument("--config", dest="profile_config",
+                   help="checker config file whose source to profile (default: the project's)")
+    p.add_argument("--schema", action="append", metavar="SCHEMA", help="a Postgres source schema (repeatable)")
+    p.add_argument("--mongodb", metavar="DATABASE", help="a MongoDB source database, instead of Postgres")
+    p.add_argument("--json", action="store_true", help="print the whole profile, not a summary")
 
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
     p.add_argument("--config", help="checker config (default: the project's, from amigo.toml)")
@@ -343,9 +358,16 @@ def _admin_settings(args) -> int:
             return 2
         Store(settings.state_db_path()).add_audit("local-cli", "admin", "settings_changed", None,
                                                   {"reveal_roles": {"from": before, "to": auth.get_settings()["reveal_roles"]}})
+    if args.profile_top_values is not None:
+        before = auth.get_settings()["profile_top_values"]
+        after = args.profile_top_values == "on"
+        auth.set_setting("profile_top_values", after)
+        Store(settings.state_db_path()).add_audit("local-cli", "admin", "settings_changed", None,
+                                                  {"profile_top_values": {"from": before, "to": after}})
     current = auth.get_settings()
     print(f"separation-of-duties: {'on' if current['separation_of_duties'] else 'off'}")
     print(f"reveal-roles: {', '.join(current['reveal_roles']) or 'none'}")
+    print(f"profile-top-values: {'on' if current['profile_top_values'] else 'off'}")
     return 0
 
 
@@ -675,6 +697,41 @@ def cmd_eval(args) -> int:
     return 0
 
 
+def cmd_profile(args) -> int:
+    from amigo import profile, settings
+    from amigo.auth import AuthStore
+    from amigo.checker.config import load_config
+    from amigo.orchestrator.store import Store
+
+    # The config gives the source (unless --schema or --mongodb does) and the tagged columns, which never
+    # get top values. Without --config, the project's is used if there is one.
+    path = args.profile_config or settings.default_config()
+    needed = args.profile_config or not (args.schema or args.mongodb)
+    cfg = load_config(path) if needed or Path(path).is_file() else None
+    if args.mongodb:
+        source = profile.ProfileSource("mongodb", database=args.mongodb)
+    elif args.schema:
+        source = profile.ProfileSource("postgres", schemas=args.schema)
+    else:
+        source = profile.source_from_config(cfg)
+    top = AuthStore(settings.state_db_path()).get_settings()["profile_top_values"]
+    result = profile.build_profile(source, top_values=top, hide=profile.hidden_columns(cfg))
+    path = profile.save(result)
+    Store(settings.state_db_path()).add_audit("local-cli", "operator", "profiled", None,
+                                              {"profile": result["name"], "raw_values": result["raw_values"],
+                                               "tables": len(result["tables"]), "via": "cli"})
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+    sampled = [t["name"] for t in result["tables"] if t["sampled"]]
+    print(f"amigo profile: {len(result['tables'])} tables of {result['name']} in {result['seconds']} s"
+          + (f" ({len(sampled)} sampled: {', '.join(sampled)})" if sampled else "")
+          + f"; {len(result['likely_foreign_keys'])} likely foreign keys, "
+          f"{len(result['suggested_invariants'])} suggested invariants"
+          + ("; top values included (profile-top-values is on)" if result["raw_values"] else "")
+          + f". Saved to {path}", file=sys.stderr)
+    return 0
+
+
 def cmd_status(args) -> int:
     if args.run_id.startswith("mig-"):
         orch = _orchestrator()
@@ -700,6 +757,7 @@ def _engine_status(args) -> int:
 COMMANDS = {
     "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon, "reject": cmd_reject,
     "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
+    "profile": cmd_profile,
 }
 
 if __name__ == "__main__":

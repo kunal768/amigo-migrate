@@ -28,6 +28,8 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `GET` | `/api/runs/{run_id}/report` | read | The final check's report |
 | `POST` | `/api/runs/{run_id}/reveal` | reveal | Raw values of tagged columns in one sample row of a failed check (a role an admin allowed; audited) |
 | `POST` | `/api/verifications/{ver_id}/reveal` | reveal | Raw values of tagged columns in one sample row of a verification (a role an admin allowed; audited) |
+| `POST` | `/api/profile` | operate | Profile the source through its read-only login, save it with the project, and return it |
+| `GET` | `/api/profile` | read | A saved profile by name, else the most recent; and the names of all saved profiles |
 | `POST` | `/api/verifications` | operate | The checker alone, against a target another tool loaded, on the server's read connections |
 | `GET` | `/api/verifications` | read | Every verification, newest first |
 | `GET` | `/api/verifications/{ver_id}` | read | One verification: state, each table's chunks, and the report |

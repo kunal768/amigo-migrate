@@ -21,3 +21,4 @@ frontend/e2e/.auth/
 frontend/.bench/
 eval/results/
 bench/.cache/
+profiles/

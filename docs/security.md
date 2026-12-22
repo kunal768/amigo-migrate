@@ -36,6 +36,15 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
       uv run amigo admin settings --reveal-roles approver   # or the switch on the Admin page
       uv run amigo admin settings --reveal-roles none       # nobody (the default)
+- **Source profiles hold no raw values by default** ([profiling](profile.md)):
+  counts, rates, lengths, and min and max of numbers and dates. An admin can
+  turn on `profile-top-values`, which adds the most common values of
+  low-cardinality columns, never for tagged columns or columns whose names
+  look personal. Such a profile is marked `raw_values: true` and reaches
+  only endpoints marked `internal`; for any other endpoint the top values are
+  removed first. The change is audited.
+
+      uv run amigo admin settings --profile-top-values on    # off is the default
 - **Data from the database is marked untrusted** in prompts, and the model is
   told not to follow instructions inside it.
 - **Roles and separation of duties.** Amigo has four roles: `viewer` (read

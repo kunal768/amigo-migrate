@@ -42,6 +42,7 @@ nav:
   - The demo: demo.md
   - Guides:
       - Projects and configuration: config.md
+      - Profiling the source: profile.md
       - Connecting models: models.md
       - Verify mode: verify.md
       - MongoDB sources: mongodb.md

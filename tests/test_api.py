@@ -112,6 +112,8 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("GET", "/api/evaluations", None, "read"),
     ("GET", "/api/evaluations/eval-nope", None, "read"),
     ("POST", "/api/runs", {"config": "nope"}, "operate"),
+    ("POST", "/api/profile", {"config": "nope"}, "operate"),
+    ("GET", "/api/profile?name=nope", None, "read"),
     ("POST", f"/api/runs/{RUN}/resume", None, "operate"),
     ("POST", f"/api/runs/{RUN}/approve", {"confirm": RUN}, "decide"),
     ("POST", f"/api/runs/{RUN}/reject", {"reason": "x"}, "decide"),
@@ -286,7 +288,8 @@ def test_settings_cli_turns_separation_of_duties_off_and_is_audited_like_the_ui(
     monkeypatch.setenv("AMIGO_STATE_DB", str(env.tmp / "state.sqlite"))  # the app's own state database
     assert main(["admin", "settings", "--separation-of-duties", "off"]) == 0
     assert "separation-of-duties: off" in capsys.readouterr().out
-    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {"separation_of_duties": False, "reveal_roles": []}
+    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {
+        "separation_of_duties": False, "reveal_roles": [], "profile_top_values": False}
 
     env.script += [fenced()]
     run = wait_for(env, start(env, "solo")["id"], {"AWAITING_APPROVAL", "FAILED"})

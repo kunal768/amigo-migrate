@@ -334,6 +334,31 @@ def render_prefix(task_text: str, source_schema: dict, target_schema: dict) -> s
     ])
 
 
+PROFILE_VOLATILE = ("profiled_at", "seconds")  # change on every profile; kept out of prompts
+
+
+def profile_for_model(profile: dict, internal: bool) -> dict:
+    """A source profile (amigo/profile/) as a model may see it. Top values (raw values of low-cardinality
+    columns, present only when an admin turned profile_top_values on) go to internal endpoints only; for
+    any other endpoint they are removed. The time it was taken is dropped either way, so the same source
+    gives the same text."""
+    out = json.loads(json.dumps(profile, default=str))
+    for key in PROFILE_VOLATILE:
+        out.pop(key, None)
+    if not internal:
+        for table in out.get("tables", []):
+            entries = table.get("columns") or list(table.get("fields", {}).values())
+            for entry in entries:
+                entry.pop("top_values", None)
+        out["raw_values"] = False
+    return out
+
+
+def render_profile(profile: dict, internal: bool) -> str:
+    """The profile for a prompt, after profile_for_model, fenced as data from the database."""
+    return untrusted("source profile", profile_for_model(profile, internal))
+
+
 def first_attempt_text(tables: list[str]) -> str:
     return f"Attempt 1. Submit one transform for each table: {', '.join(tables)}."
 

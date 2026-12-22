@@ -127,7 +127,8 @@ def test_reveal_roles_must_be_real_roles_and_only_an_admin_sets_them(env):  # no
     # The separation-of-duties switch still works on its own and leaves reveal_roles alone.
     grant(env, ["operator"])
     r = env.client.put("/api/admin/settings", json={"separation_of_duties": False}, headers=env.as_("ada"))
-    assert r.json() == {"separation_of_duties": False, "reveal_roles": ["operator"]}
+    assert r.json() == {"separation_of_duties": False, "reveal_roles": ["operator"],
+                        "profile_top_values": False}
 
 
 def test_a_verification_sample_can_be_revealed_the_same_way(env):  # noqa: F811

@@ -25,7 +25,7 @@ from amigo import connections, settings
 from amigo.api import configs as config_edit
 from amigo.api import visibility
 from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal, SetupCodeError
-from amigo.checker.config import Config
+from amigo.checker.config import Config, load_config
 from amigo.cutover import CutoverError
 from amigo.engine import writer_setup
 from amigo.engine.connections import connect_reader
@@ -46,6 +46,7 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 SSE_POLL_S = 0.25
 SSE_HEARTBEAT_S = 15.0
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+SOURCE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$-]{0,62}$")  # a Postgres schema or MongoDB database
 
 
 # ============================================================ run worker
@@ -161,6 +162,15 @@ class NewTokenBody(BaseModel):
 class SettingsBody(BaseModel):
     separation_of_duties: bool | None = None
     reveal_roles: list[str] | None = None  # roles allowed to reveal tagged values; [] for nobody
+    profile_top_values: bool | None = None  # profiles list top values of low-cardinality columns
+
+
+class ProfileBody(BaseModel):
+    """What to profile. Default: the source of the project's checker config (or of `config`)."""
+
+    config: str | None = None
+    schemas: list[str] | None = None  # Postgres source schemas
+    mongodb: str | None = None        # a MongoDB source database
 
 
 class RevealBody(BaseModel):
@@ -683,6 +693,57 @@ def create_app(
             return store.get_verification(ver_id)
         except LookupError:
             raise HTTPException(404, f"no verification {ver_id}") from None
+
+    profiles_dir = configs_dir.parent / "profiles"
+
+    @app.post("/api/profile")
+    def create_profile(body: ProfileBody, ctx=Depends(require("operate"))):
+        """Profile the source through its read-only login, save it with the project, and return it. No raw
+        values unless an admin turned on profile_top_values, and never for tagged columns."""
+        from amigo import profile
+
+        who, role = ctx
+        name = body.config or settings.project().get("config", "migration")
+        if not NAME.match(name) or name == "models" or not (configs_dir / f"{name}.toml").exists():
+            raise HTTPException(404, "unknown config")
+        try:
+            cfg = load_config(configs_dir / f"{name}.toml")
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, f"the checker config doesn't load: {str(exc).splitlines()[0]}") from None
+        if body.mongodb and body.schemas:
+            raise HTTPException(400, "give schemas or mongodb, not both")
+        bad = [s for s in (body.schemas or []) + ([body.mongodb] if body.mongodb else []) if not SOURCE_NAME.match(s)]
+        if bad:
+            raise HTTPException(400, f"invalid schema or database name {bad[0]!r}")
+        if body.mongodb:
+            source = profile.ProfileSource("mongodb", database=body.mongodb)
+        elif body.schemas:
+            source = profile.ProfileSource("postgres", schemas=body.schemas)
+        else:
+            source = profile.source_from_config(cfg)
+        top = auth.get_settings()["profile_top_values"]
+        try:
+            result = profile.build_profile(source, top_values=top, hide=profile.hidden_columns(cfg))
+        except (profile.ProfileError, RuntimeError, psycopg.Error) as exc:
+            audit(who, role, "profile_failed", profile=source.name, error=str(exc).splitlines()[0][:300])
+            raise HTTPException(400, f"profiling failed: {str(exc).splitlines()[0]}") from None
+        profile.save(result, profiles_dir)
+        audit(who, role, "profiled", profile=result["name"], raw_values=result["raw_values"],
+              tables=len(result["tables"]))
+        return result
+
+    @app.get("/api/profile")
+    def get_profile(name: str | None = None, _=Depends(require("read"))):
+        """A saved profile by name, else the most recent; and the names of all saved profiles."""
+        from amigo import profile
+
+        try:
+            found = profile.load(name, profiles_dir)
+        except profile.ProfileError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if found is None:
+            raise HTTPException(404, "no profile yet: POST /api/profile or amigo profile")
+        return {"profile": found, "saved": profile.saved(profiles_dir)}
 
     @app.post("/api/verifications", status_code=202)
     def start_verification(body: StartVerifyBody, ctx=Depends(require("operate"))):

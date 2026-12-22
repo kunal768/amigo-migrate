@@ -291,3 +291,89 @@ What broke:
 - The nightly workflow now loads chinook and pagila-mongo (which loads pagila) after the API gate
   and runs `make bench-reference` on the full-size seed; its last step also stops MongoDB
   (`--profile mongo`). Not run on GitHub: nothing is pushed.
+
+## Milestone 3: source profiler (no model)
+
+Branch `pivot/m3-profiler`, from `pivot/m2-datasets`.
+
+What was built:
+
+- `amigo/profile/`: `postgres.py` (one aggregate scan per table in SQL, catalog keys and foreign keys,
+  likely foreign keys by name and value overlap, orphan counts), `mongodb.py` (documents streamed in
+  batches into per-path counters), `suggest.py` (suggested invariants), `__init__.py` (build, save and
+  load; schema version 1). Reads only through `connect_source` (amigo_reader) and `MongoSource.connect`
+  (the read-only URI); a test fails if the package mentions landing tables, a destination or a writer.
+- `amigo profile [--config F] [--schema S ...] [--mongodb DB] [--json]`, `POST /api/profile`
+  (operator; audited as `profiled` or `profile_failed`), `GET /api/profile[?name=]` (read).
+- Admin setting `profile_top_values` (off by default; `amigo admin settings --profile-top-values`,
+  `PUT /api/admin/settings`; audited). `feedback.profile_for_model` / `render_profile` remove top
+  values for any endpoint that isn't internal, and drop the profile's timestamp and duration so the
+  same source gives the same prompt text.
+- Profiles are saved as `profiles/<kind>-<schemas or database>.json` in the project folder.
+- `tests/test_profile.py`, 16 tests: the demo and Pagila profiles against SQL counts (row counts, NULL
+  and empty emails, the 6 planted orphan payments, the demo's orphan orders), sampling (forced on
+  Pagila's rental: flagged, repeatable, key checked on the whole table), the no-raw-values rule and its
+  control, top values skipping tagged and personal columns, the feedback filter, MongoDB paths and type
+  counts (mongomock, the shop seed), the build path through the MongoDB connector, storage, the CLI,
+  the API with its audit entries, and the read-only boundary. Two endpoint rows were added to the
+  permission matrix in `tests/test_api.py`.
+- `docs/profile.md` (in the nav), a paragraph in `docs/security.md`, CLI and API reference regenerated.
+
+Timing (the milestone gate): profiling full-size Pagila (Pagila has one size: 15 tables, 16,055
+payments) took 0.19–0.22 s of profiling, 0.47–0.53 s for the whole `amigo profile --schema pagila`
+command, over three runs. The demo at scale 0.1 (100,032 orders) took 0.34–0.40 s. The full-size demo
+(1,000,000 orders, which crosses the sampling threshold) will be timed in the milestone 10 full-size
+gate.
+
+Decisions, with reasons:
+
+- **No text min or max, only lengths.** The plan allows min and max for numbers and dates; for text
+  those would be raw values, so a text column gets its length range plus counts of empty, padded,
+  number-like and not-lowercase values instead. The last two tell a contract writer that a text
+  column holds amounts, or that emails need `lower()`, without showing one.
+- **How "no raw values" is tested.** The test takes every string in the profile, its words and runs
+  of two and three words, leaves out numbers, dates and catalog names, and asks the source in SQL
+  whether any text, enum or text-array column holds one of them (`= ANY(...)`), so no table comes
+  into Python. The control test turns top values on and must find `PG-13` in `pagila.film.rating`.
+- **Sampling:** above 200,000 rows, a `TABLESAMPLE BERNOULLI ... REPEATABLE` sample of about 100,000
+  rows, so two profiles of the same data agree. Distinct counts then come from `pg_stats` when the
+  table was analyzed. Row counts stay exact below 10 million rows (the planner's estimate above).
+- **Key candidates are integer, uuid or key-named text columns** (`id`, `code`, `sku`, `number`...): on
+  data alone, Pagila's `customer.last_name` and Chinook's `customer.address` are unique too, and they
+  aren't keys.
+- **A likely foreign key must point at the table its name names** (`film_id` to `film`, not to
+  `film_category`, whose `film_id` is also unique), keyed on the same name or on `id`, with at least
+  90% of distinct values found. On Pagila this finds `payment.customer_id` (6 orphans: payment is
+  partitioned, so its foreign keys are on the partitions, not the parent the profile reads),
+  `payment.staff_id`, `payment.rental_id`, and `customer.address_id` (the planted dropped foreign key).
+  On Chinook, `invoice.customer_id` (3 orphans) and `invoice_line.invoice_id` (2).
+- **Money-like columns:** numeric with scale 2 or `money`, or a numeric or always-number-like text
+  column whose name has a money word as a part (`amount`, `price`, `total`, `cost`, `rate`...), never
+  a key or an `_id`. First version matched substrings and flagged `payment_id` and `paid_at`.
+- **Top values also skip columns whose names look personal** (email, phone, name, address, birth,
+  card and so on), not only tagged ones: a profile can be taken before any column is tagged.
+- **The setting lives with the install's other settings** (`separation_of_duties`, `reveal_roles`),
+  set from the CLI and the API. The Admin page has no switch for it yet: adding one changes a screen,
+  and the Review screen (milestone 5) is the next screen change.
+- **`profiles/` is git-ignored**, in this repo and in `amigo init`'s template: a default profile is
+  safe to commit, but one taken with top values on is not, and the file name doesn't say which.
+
+What broke:
+
+- The MongoDB connector read `SOURCE_MONGODB_URI` without loading the project's `.env`; it worked
+  before only because every caller had imported `amigo.settings` first. `MongoSource.connect` now
+  imports it.
+- `amigo profile --schema legacy` first loaded the project config anyway: the CLI fills a `None`
+  `--config` with the project default for every command. The profiler's option has its own `dest`.
+- The first sampled query put the alias after `TABLESAMPLE` (a syntax error); the sampling test caught
+  it, and the sample is now a subquery.
+- Two API tests compared the whole settings response with a literal dict
+  (`test_settings_cli_turns_separation_of_duties_off_and_is_audited_like_the_ui`,
+  `test_reveal_roles_must_be_real_roles_and_only_an_admin_sets_them`). The response now also has
+  `profile_top_values: false`, so that key was added to both expected dicts; they still compare the
+  whole response exactly.
+- Gate, at `AMIGO_SEED_SCALE=0.1`: ruff pass; `make test` 502 passed (4 min 22 s; 486 before, plus 16
+  profiler tests); `make test-ui` 18 passed; `make e2e` 113 passed (3.8 min); `go test ./...` ok;
+  mkdocs strict pass; `gen_reference.py --check` pass. The first `make test` had 2 failures (the two
+  settings dicts above) and ruff 5 errors (import order, `check=` on `subprocess.run` in the new
+  tests); both were fixed and `make test` rerun. No screens changed.
