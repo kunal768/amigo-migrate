@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`amigo prune --older-than <age>`** deletes the quarantined rows and chunk
+  ledger rows of runs that failed, were abandoned, rejected, rolled back or
+  cut over longer ago than the given age, so `amigo_meta` stops growing
+  without limit. Runs that are loading, loaded or waiting for approval are
+  never touched, each run's own row and report are kept, `--dry-run` shows
+  what would go, and every prune is in the audit log (#6).
+
 - **`amigo verify`** (verify mode, from the command line). Runs the checker
   against a target that another tool loaded, with no agent and no engine, and
   prints the same report as the pipeline. Both roles must be read-only, which

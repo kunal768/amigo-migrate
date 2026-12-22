@@ -93,6 +93,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run-id", help="only quarantined rows with this run_id (the table then needs a run_id column)")
     p.add_argument("--output", type=Path, help="also write the JSON report to this file")
 
+    p = sub.add_parser("prune", help="delete quarantined rows and chunk ledger rows of finished runs (audited)",
+                       description="Delete the quarantined rows and chunk ledger rows of runs that failed, were "
+                                   "abandoned, rejected, rolled back or cut over longer ago than --older-than. A run "
+                                   "that is loading, loaded or waiting for approval is never touched. The run's own "
+                                   "row, with its report, is kept.")
+    p.add_argument("--older-than", required=True, metavar="AGE", help="such as 12h, 30d or 4w")
+    p.add_argument("--dry-run", action="store_true", help="show what would be deleted, and delete nothing")
+    _add_db(p)
+
     p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)")
     p.add_argument("run_id")
     p.add_argument("--approved-by", required=True)
@@ -320,6 +329,30 @@ def cmd_verify(args) -> int:
     return 0 if report.passed else 1
 
 
+def cmd_prune(args) -> int:
+    from amigo import settings
+    from amigo.engine.connections import connect_writer
+    from amigo.engine.prune import parse_age, prune
+    from amigo.orchestrator.store import Store
+
+    try:
+        age = parse_age(args.older_than)
+    except ValueError as exc:
+        print(f"amigo prune: {exc}", file=sys.stderr)
+        return 2
+    with connect_writer(args.db) as conn:
+        result = prune(conn, age, dry_run=args.dry_run)
+    detail = {"db": args.db, "older_than": args.older_than, "chunks": result.chunks,
+              "rejected_rows": result.rejected_rows, "runs": [asdict(r) for r in result.runs]}
+    if not args.dry_run and result.runs:
+        Store(settings.state_db_path()).add_audit("local-cli", "admin", "pruned", None, detail)
+    print(json.dumps({"dry_run": args.dry_run, **detail}, indent=2))
+    verb = "would delete" if args.dry_run else "deleted"
+    print(f"amigo prune: {verb} {result.rejected_rows} quarantined rows and {result.chunks} ledger rows "
+          f"from {len(result.runs)} finished runs on {args.db}", file=sys.stderr)
+    return 0
+
+
 def cmd_status(args) -> int:
     if args.run_id.startswith("mig-"):
         orch = _orchestrator()
@@ -344,7 +377,7 @@ def _engine_status(args) -> int:
 
 COMMANDS = {
     "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
-    "verify": cmd_verify, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
+    "verify": cmd_verify, "prune": cmd_prune, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 
 if __name__ == "__main__":
