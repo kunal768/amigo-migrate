@@ -67,6 +67,14 @@ def update_endpoint(path: Path, name: str, changes: dict) -> str:
     return _write_validated(path, tomlkit.dumps(doc), load_endpoints)
 
 
+def set_default_endpoint(path: Path, name: str) -> str:
+    doc = tomlkit.parse(path.read_text())
+    if name not in doc.get("endpoints", {}):
+        raise ConfigEditError(f"no endpoint {name!r}")
+    doc["default_endpoint"] = name
+    return _write_validated(path, tomlkit.dumps(doc), load_endpoints)
+
+
 def _write_validated(path: Path, new_text: str, validate) -> str:
     """Validate the new text as a real config file, then swap it in atomically."""
     old_text = path.read_text()

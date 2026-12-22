@@ -34,16 +34,22 @@ test("an install with users shows sign-in", async ({ page }) => {
 
 test("signed out, the front page introduces Amigo and leads to sign-in or, on a new install, setup", async ({ page }) => {
   await page.goto("/")
-  await expect(page.getByRole("heading", { name: "Amigo", level: 1 })).toBeVisible()
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Let AI write the migration")
   await expect(page.getByRole("link", { name: "Read the docs" })).toHaveAttribute("href", /getting-started/)
-  await page.getByRole("link", { name: "Sign in" }).click()
+  // The section links scroll the page and stay on it.
+  await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Why" }).click()
+  await expect(page.getByRole("heading", { name: "Why Amigo" })).toBeInViewport()
+  await expect(page).toHaveURL(/\/$/)
+  await page.getByRole("link", { name: "Sign in" }).first().click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible()
 
   await page.route("**/api/setup", (r) => r.fulfill({ json: { needed: true } }))
   await page.goto("/")
-  await page.getByRole("link", { name: "Set up Amigo" }).click()
+  await page.getByRole("link", { name: "Set up Amigo" }).first().click()
   await expect(page.getByLabel("Setup code")).toBeVisible()
+  await page.getByRole("link", { name: "Back to the home page" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Let AI write the migration")
 })
 
 test("signed out, any other page still goes to sign-in", async ({ page }) => {

@@ -17,6 +17,16 @@ Postgres, run Python transforms in a sandbox, measure models with
 
 ### Added
 
+- **Set up from the browser.** A Setup page connects the databases (with a
+  Test button that refuses a "read-only" role that can write), chooses and
+  tests the model, adds models from presets with their API keys, and shows
+  the checker config's tables or its error. Connections and keys go to the
+  project's `.env` and are never shown again. Until setup is done, the Runs
+  page shows a checklist, New run stays off with the reason, and the server
+  answers a run request with what's missing instead of an error. A short
+  guided tour, replayable from Help, shows where everything is (#54).
+- **A front page that explains Amigo**: what it does, why, how a run works
+  and what keeps the result safe, with larger type (#54).
 - **A Go version of the checker** (`checker-go/`, `amigo-check`). It reads
   the same checker config and writes the same report as `amigo verify`, on
   read-only connections. A test runs both on the correct transforms and on

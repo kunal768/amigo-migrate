@@ -18,6 +18,7 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `POST` | `/api/auth/logout` | signed in | End the current session |
 | `GET` | `/api/me` | signed in | The signed-in user and their roles |
 | `POST` | `/api/runs` | operate | Start a migration run (the agent writes the transforms) |
+| `GET` | `/api/onboarding` | read | What a new install still needs before a first run: connections, a model, a valid checker config |
 | `GET` | `/api/catalog` | read | What a new run can use: configs (tables, tagged columns, invariants, estimated chunks), endpoints (name, locality, model; never keys), tasks |
 | `GET` | `/api/runs` | read | Every run, newest first, with rows moved, chunks and checks |
 | `GET` | `/api/runs/{run_id}` | read | One run |
@@ -44,8 +45,13 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `DELETE` | `/api/admin/tokens/{token_id}` | admin | Revoke an API token |
 | `GET` | `/api/admin/settings` | admin | Install settings: separation of duties, and which roles may reveal tagged values |
 | `PUT` | `/api/admin/settings` | admin | Change an install setting |
-| `GET` | `/api/admin/connections` | admin | The configured database connections, without passwords |
+| `GET` | `/api/admin/connections` | admin | The database connections and where each points, never with passwords |
+| `PUT` | `/api/admin/connections/{name}` | admin | Save a connection to the project's .env (a blank password keeps the saved one; audited) |
+| `POST` | `/api/admin/connections/{name}/test` | admin | Try a connection, the form's values or the saved ones: does it connect, and is a read-only role really read-only |
 | `GET` | `/api/admin/endpoints` | admin | Model endpoints from the models file (never keys) |
+| `POST` | `/api/admin/endpoints/{name}/key` | admin | Save an endpoint's API key to the project's .env |
+| `POST` | `/api/admin/endpoints/{name}/test` | admin | Send the endpoint one short request: does it answer, and can it make tool calls |
+| `PUT` | `/api/admin/default-endpoint` | admin | Choose the endpoint new runs use unless they pick another (audited) |
 | `PUT` | `/api/admin/endpoints/{name}` | admin | Change or add a model endpoint (validated, audited with a diff) |
 | `GET` | `/api/admin/column-tags` | admin | Which columns of a checker config are tagged sensitive |
 | `PUT` | `/api/admin/column-tags` | admin | Tag or untag a column as sensitive |
