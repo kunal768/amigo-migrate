@@ -64,8 +64,8 @@ creates a project folder with a documented checker config, a task
 description, model endpoints, the target's DDL and a `.env` template.
 [docs/config.md](docs/config.md) describes every file and setting.
 
-Amigo installs from PyPI with the web UI built in, or runs as a container
-image (both from v0.2.0):
+Amigo installs from PyPI with the web UI built in (Python 3.12 or later), or
+runs as a container image (both from v0.2.0):
 
     pip install amigo-migrate
     amigo init my-migration && cd my-migration
