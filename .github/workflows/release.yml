@@ -1,0 +1,72 @@
+name: Release
+
+# Runs when a GitHub release is published. Builds the wheel (with the UI) and the
+# Docker image from the release tag, publishes the wheel to PyPI with trusted
+# publishing, and pushes the image to the GitHub Container Registry.
+#
+# One-time setup on PyPI (by the project owner): add a trusted publisher for
+# project amigo-migrate, owner kunal768, repository amigo-migrate, workflow
+# release.yml, environment pypi.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the UI
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Check the version matches the tag
+        run: test "v$(uv run --locked python -c 'import amigo; print(amigo.__version__)')" = "${GITHUB_REF_NAME}"
+      - name: Check the wheel installs and serves
+        run: scripts/check_package.sh
+      - name: Build the wheel and sdist
+        run: uv build --sdist && AMIGO_REQUIRE_UI=1 uv build --wheel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: wheel
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        run: |
+          image=ghcr.io/${{ github.repository_owner }}/amigo-migrate
+          docker build -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" .
+          docker push "$image:${GITHUB_REF_NAME#v}"
+          docker push "$image:latest"
