@@ -70,3 +70,25 @@ jobs:
           docker build -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" .
           docker push "$image:${GITHUB_REF_NAME#v}"
           docker push "$image:latest"
+
+  go-checker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # attach the binaries to the release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: checker-go/go.mod
+          cache-dependency-path: checker-go/go.sum
+      - name: Build amigo-check for Linux and macOS
+        working-directory: checker-go
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -ldflags "-s -w" \
+              -o "../dist-go/amigo-check-${GITHUB_REF_NAME}-${target%/*}-${target#*/}" .
+          done
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist-go/* --repo "$GITHUB_REPOSITORY"

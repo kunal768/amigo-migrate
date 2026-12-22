@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Go version of the checker** (`checker-go/`, `amigo-check`). It reads
+  the same checker config and writes the same report as `amigo verify`, on
+  read-only connections. A test runs both on the correct transforms and on
+  every planted bug and requires the reports to match check by check,
+  including messages, hashes, sample rows and quarantine keys. Releases
+  attach Linux and macOS binaries (#10).
 - **MongoDB sources, and a connector interface.** Everything the engine and
   the checker need from a source now goes through `amigo/connectors/`;
   Postgres sources behave as before. A MongoDB collection keyed on an
