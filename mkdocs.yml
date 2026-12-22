@@ -1,0 +1,57 @@
+# The docs site: docs/ as a website. Build it with `make docs-build`, or preview it with
+# `make docs` (http://127.0.0.1:8001). CI builds it with --strict so broken links fail.
+site_name: Amigo
+site_description: Chunked, verified, AI-written data migrations.
+repo_url: https://github.com/kunal768/amigo-migrate
+repo_name: kunal768/amigo-migrate
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle: { icon: material/weather-night, name: Switch to dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle: { icon: material/weather-sunny, name: Switch to light mode }
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - The demo: demo.md
+  - Guides:
+      - Projects and configuration: config.md
+      - Connecting models: models.md
+      - Verify mode: verify.md
+      - MongoDB sources: mongodb.md
+      - Python transforms: python-transforms.md
+      - Evaluating models: eval-suite.md
+  - Background:
+      - Security: security.md
+      - Design decisions: design.md
+      - Model results: evaluation.md
+  - Reference:
+      - Command line: reference/cli.md
+      - HTTP API: reference/api.md
+      - Roles: reference/roles.md

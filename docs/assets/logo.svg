@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <style>
+    .tile { fill: #4f46c8 } .ink { fill: #ffffff }
+    @media (prefers-color-scheme: dark) { .tile { fill: #9b9cf0 } .ink { fill: #15161c } }
+  </style>
+  <rect class="tile" width="24" height="24" rx="6"/>
+  <g class="ink">
+    <rect x="3.5" y="4" width="4" height="4" rx="1" opacity="0.4"/><rect x="8.5" y="4" width="4" height="4" rx="1" opacity="0.65"/><rect x="16.5" y="4" width="4" height="4" rx="1"/>
+    <rect x="3.5" y="10" width="4" height="4" rx="1" opacity="0.4"/><rect x="8.5" y="10" width="4" height="4" rx="1" opacity="0.65"/><rect x="16.5" y="10" width="4" height="4" rx="1"/>
+    <rect x="3.5" y="16" width="4" height="4" rx="1" opacity="0.4"/><rect x="8.5" y="16" width="4" height="4" rx="1" opacity="0.65"/><rect x="16.5" y="16" width="4" height="4" rx="1"/>
+    <rect x="13.75" y="2.5" width="1.5" height="19" rx="0.75"/>
+  </g>
+</svg>

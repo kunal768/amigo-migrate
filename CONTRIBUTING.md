@@ -104,6 +104,14 @@ images of real data.
 - No secrets in the repository. Keys are read from environment variables
   named in `configs/models.toml`.
 
+## Docs
+
+The docs live in `docs/` as Markdown, and `mkdocs.yml` turns them into a
+website: `make docs` previews it at http://127.0.0.1:8001, and CI builds it
+with `--strict`, so a broken link fails the Lint job. A new page goes in the
+`nav` of `mkdocs.yml`. Links to files outside `docs/` point at GitHub on the
+site (`scripts/mkdocs_hooks.py`). The site isn't published anywhere yet.
+
 ## Releasing
 
 1. Merge a pull request that sets the new version in `pyproject.toml`,

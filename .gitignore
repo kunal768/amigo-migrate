@@ -9,6 +9,7 @@ __pycache__/
 node_modules/
 dist/
 dist-go/
+site/
 .DS_Store
 amigo.sqlite*
 frontend/e2e/.seed.json

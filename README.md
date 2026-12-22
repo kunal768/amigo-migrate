@@ -10,6 +10,9 @@ into a shadow copy in chunks, every chunk is compared with the source,
 and nothing goes live until the checks pass and a person approves.
 If anything is wrong, the live data is never touched.
 
+**Documentation:** start with [Getting started](docs/getting-started.md), or
+browse [all the docs](docs/index.md). `make docs` serves them as a website.
+
 **Status:** v0.2. Postgres or MongoDB to Postgres, with SQL or sandboxed
 Python transforms. Verify mode checks a migration that another tool
 loaded, from the CLI or the web UI ([docs/verify.md](docs/verify.md)),
