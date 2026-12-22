@@ -113,7 +113,8 @@ class TargetDDL(BaseModel):
 class Config(BaseModel):
     name: str
     source_timezone: str
-    target_schema: str = "app_next"
+    target_schema: str = "app_next"  # the shadow schema a run loads into
+    live_schema: str = "app"  # the schema applications read; cutover swaps the shadow in as this name
     quarantine_table: str = "amigo_meta.rejected_rows"
     target_ddl: TargetDDL
     tables: list[Table]
@@ -130,6 +131,30 @@ class Config(BaseModel):
                 if child.sample != "edges":
                     raise ValueError(f'{t.name}: referenced_by {ref.table!r} must use sample = "edges"')
         return self
+
+    @model_validator(mode="after")
+    def _schema_names(self) -> "Config":
+        import re
+
+        names = [self.target_schema, self.live_schema, self.prev_schema]
+        if any(not re.fullmatch(r"[a-z_][a-z0-9_]{0,57}", n) for n in names) or len(set(names)) < 3:
+            raise ValueError(f"target_schema and live_schema must be different lower-case names, got {names[:2]}")
+        return self
+
+    @model_validator(mode="after")
+    def _one_source_schema(self) -> "Config":
+        if len({t.source_table.split(".")[0] for t in self.tables}) > 1:
+            raise ValueError("every source_table must be in the same source schema (one per config, for now)")
+        return self
+
+    @property
+    def prev_schema(self) -> str:
+        """Where the replaced live schema waits after a cutover, until it is rolled back or discarded."""
+        return f"{self.live_schema}_prev"
+
+    @property
+    def source_schemas(self) -> list[str]:
+        return sorted({t.source_table.split(".")[0] for t in self.tables})
 
     def render(self, sql: str, target_schema: str | None = None) -> str:
         """Fill the `{target}` and `{source_tz}` placeholders in config SQL."""

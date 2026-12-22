@@ -1,0 +1,30 @@
+# Model endpoints. Keys are never stored here: `api_key_env` names an
+# environment variable (set it in .env) that is read at call time.
+# Reference: https://github.com/kunal768/amigo-migrate/blob/main/docs/models.md
+
+default_endpoint = "local-ollama"
+
+[budgets]                 # per run
+max_tokens = 400000
+max_cost_usd = 5.0
+max_wall_seconds = 1800
+context_fraction = 0.9
+
+[endpoints.local-ollama]
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5-coder:7b"
+api_key_env = ""          # Ollama needs no key
+locality = "internal"     # runs inside your boundary; tables with sensitive columns need this
+context_window = 16384
+max_output_tokens = 4096
+timeout_seconds = 300
+supports_tools = false    # this model answers in fenced SQL blocks
+prices = { input = 0, cached_input = 0, output = 0 }
+
+# A hosted endpoint, for tables without sensitive columns:
+# [endpoints.hosted]
+# base_url = "https://your-gateway.example/v1"
+# model = "your-model"
+# api_key_env = "AMIGO_GATEWAY_KEY"
+# locality = "external"
+# context_window = 128000

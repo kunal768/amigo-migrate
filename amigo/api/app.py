@@ -161,9 +161,9 @@ def create_app(
 ) -> FastAPI:
     state_db = Path(state_db or settings.state_db_path())
     models_path = Path(models_path or settings.models_path())
-    configs_dir = Path(configs_dir or settings.REPO_ROOT / "configs")
-    tasks_dir = Path(tasks_dir or settings.REPO_ROOT / "tasks")
-    ui_dist = Path(ui_dist or settings.REPO_ROOT / "frontend" / "dist")
+    configs_dir = Path(configs_dir or settings.configs_dir())
+    tasks_dir = Path(tasks_dir or settings.tasks_dir())
+    ui_dist = Path(ui_dist or settings.ui_dist())
 
     store = Store(state_db)
     auth = AuthStore(state_db, clock=clock)

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Projects and `amigo init`.** Amigo now works from a project folder
+  (`AMIGO_PROJECT`, or the nearest folder with an `amigo.toml`) instead of
+  this checkout: `.env`, `configs/`, `tasks/` and the state database come
+  from there, and `--config` and `--task` default to the project's.
+  `amigo init <folder>` creates one with a documented checker config, model
+  endpoints, a task, DDL files and a `.env` template. `docs/config.md` is the
+  reference for every file and setting (#2).
+- **`live_schema`** in the checker config names the schema applications
+  read (default `app`). Cutover, rollback and the agent's view of the target
+  use it, with `<live_schema>_prev` for the replaced schema, instead of the
+  fixed `app` and `app_prev`; the source schema comes from the tables'
+  `source_table` instead of the fixed `legacy`.
 - **Verify mode in the web UI and API.** A Verify page where an operator
   starts a verification on the server's own read connections, watches the
   chunk grid fill in, and reads the checks with sample rows, tagged values

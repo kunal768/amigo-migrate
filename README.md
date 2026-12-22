@@ -54,6 +54,14 @@ Log in as `demo-approver` to approve the cutover.
 | ![Recording: mistake caught, retry, approval, cutover](docs/media/a-sabotage-caught-retry-approve.gif) | ![Recording: load killed and resumed](docs/media/b-killed-and-resumed.gif) |
 | [MP4](docs/media/a-sabotage-caught-retry-approve.mp4), 26 s | [MP4](docs/media/b-killed-and-resumed.mp4), 20 s |
 
+## Your own databases
+
+    amigo init my-migration
+
+creates a project folder with a documented checker config, a task
+description, model endpoints, the target's DDL and a `.env` template.
+[docs/config.md](docs/config.md) describes every file and setting.
+
 ## How it works
 
 A run goes through six stages, the same ones the UI shows at the top of

@@ -1,0 +1,7 @@
+# An Amigo project. The CLI and the server read configs/, tasks/, .env and
+# amigo.sqlite from this folder (or from the folder named by AMIGO_PROJECT).
+
+[project]
+name = "{name}"
+config = "migration"   # the checker config used by default: configs/migration.toml
+task = "migration"     # the task description used by default: tasks/migration.md

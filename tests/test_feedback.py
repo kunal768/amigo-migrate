@@ -299,7 +299,7 @@ def test_a_line_outside_the_models_sql_gives_only_the_number(cfg):
 @pytest.fixture(scope="module")
 def run_catalog(cfg) -> frozenset[str]:
     from amigo.orchestrator.runner import load_schemas
-    return feedback.catalog_names(load_schemas(cfg.target_schema))
+    return feedback.catalog_names(load_schemas(cfg))
 
 
 @pytest.mark.parametrize("policy", ["masked", "raw"])  # demo.toml has tagged columns, so raw masks literals too

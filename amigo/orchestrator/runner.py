@@ -390,9 +390,9 @@ class Orchestrator:
             max_output_tokens=endpoint.max_output_tokens, clock=self.clock,
         )
         tables = [t.name for t in cfg.tables]
-        schemas = load_schemas(cfg.target_schema)
+        schemas = load_schemas(cfg)
         exposure = feedback.Exposure(run["policy"], cfg, feedback.Masker(),
-                                     identifiers=feedback.catalog_names(schemas, constraints=load_constraint_names()))
+                                     identifiers=feedback.catalog_names(schemas, constraints=load_constraint_names(cfg)))
         agent = Agent(
             self.client_factory(endpoint), endpoint, tables,
             read_schema=lambda side: feedback.untrusted(f"{side} schema", schemas[side]),
@@ -431,19 +431,20 @@ def _engine_status(db: str, engine_run_id: str | None) -> str | None:
     return row[0] if row else None
 
 
-def load_constraint_names() -> frozenset[str]:
+def load_constraint_names(cfg: Config) -> frozenset[str]:
     """The target's constraint names (the same on the live schema and the run's shadow schema)."""
     with connect_reader("target") as tgt:
-        return constraint_names(tgt, "app")
+        return constraint_names(tgt, cfg.live_schema)
 
 
-def load_schemas(target_schema: str = "app_next") -> dict:
+def load_schemas(cfg: Config) -> dict:
     """Both sides' structure, read through amigo_reader. Stable across attempts and runs.
 
-    The target is read from the live `app` schema but shown as the run's shadow schema
-    (`target_schema`), the one the transforms write into, with every name qualified."""
+    The source is the schema the config's tables come from (one, for now). The target is read
+    from the live schema but shown as the run's shadow schema (`target_schema`), the one the
+    transforms write into, with every name qualified."""
     import psycopg
 
     with psycopg.connect(settings.source_dsn()) as src, connect_reader("target") as tgt:
-        return {"source": read_schema(src, "legacy"),
-                "target": read_schema(tgt, "app", present_as=target_schema)}
+        return {"source": read_schema(src, cfg.source_schemas[0]),
+                "target": read_schema(tgt, cfg.live_schema, present_as=cfg.target_schema)}

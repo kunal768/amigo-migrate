@@ -59,7 +59,7 @@ def typecheck_errors(target: dict) -> list[str]:
 
 
 def test_target_schema_is_shown_as_the_shadow_schema_with_qualified_names(cfg):
-    target = load_schemas(cfg.target_schema)["target"]
+    target = load_schemas(cfg)["target"]
     assert target["schema"] == "app_next"
     assert target["tables"]["orders"]["columns"][3] == {"name": "status", "type": "app_next.order_status",
                                                          "nullable": False}
@@ -70,12 +70,12 @@ def test_target_schema_is_shown_as_the_shadow_schema_with_qualified_names(cfg):
 
 
 def test_a_transform_written_from_the_prompt_resolves_every_name(cfg, staging_shadow):
-    assert typecheck_errors(load_schemas(cfg.target_schema)["target"]) == []
+    assert typecheck_errors(load_schemas(cfg)["target"]) == []
 
 
 def test_the_old_prompt_would_have_failed_the_same_check(cfg, staging_shadow):
     """What the prompt showed before the fix: bare enum type. The check above must catch it."""
-    target = load_schemas(cfg.target_schema)["target"]
+    target = load_schemas(cfg)["target"]
     old = {**target, "tables": {t: {**s, "columns": [{**c, "type": c["type"].removeprefix("app_next.")}
                                                      for c in s["columns"]]}
                                 for t, s in target["tables"].items()}}
@@ -85,7 +85,7 @@ def test_the_old_prompt_would_have_failed_the_same_check(cfg, staging_shadow):
 
 def test_schemas_and_prefix_are_identical_on_every_read(cfg):
     task = (settings.REPO_ROOT / "tasks" / "demo.md").read_text()
-    a, b = load_schemas(cfg.target_schema), load_schemas(cfg.target_schema)
+    a, b = load_schemas(cfg), load_schemas(cfg)
     assert render_prefix(task, a["source"], a["target"]) == render_prefix(task, b["source"], b["target"])
 
 

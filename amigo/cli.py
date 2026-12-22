@@ -23,6 +23,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"amigo {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p = sub.add_parser("init", help="create a project folder: amigo.toml, a checker config, a task and a .env template")
+    p.add_argument("folder", nargs="?", default=".", help="where to create it (default: the current folder)")
+    p.add_argument("--name", help="project name (default: the folder's name)")
+
     p = sub.add_parser("serve", help="run the API (and the built UI) on one origin")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
@@ -38,9 +42,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="off lets the person who started a run approve it (one-person installs)")
 
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
-    p.add_argument("--config", default="configs/demo.toml")
-    p.add_argument("--task", default="tasks/demo.md")
-    p.add_argument("--models", default="configs/models.toml")
+    p.add_argument("--config", help="checker config (default: the project's, from amigo.toml)")
+    p.add_argument("--task", help="task description (default: the project's, from amigo.toml)")
+    p.add_argument("--models", help="model endpoints (default: configs/models.toml in the project)")
     p.add_argument("--endpoint", help="endpoint name from the models file (default: its default_endpoint)")
     p.add_argument("--policy", choices=["schema_only", "masked", "raw"], default="masked")
     p.add_argument("--max-attempts", type=int, default=3)
@@ -55,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
                        help="fenced-SQL fallback mode (overrides the endpoint's supports_tools)")
 
     p = sub.add_parser("load", help="start a new run with hand-written transforms")
-    p.add_argument("--config", default="configs/demo.toml")
+    p.add_argument("--config", help="checker config (default: the project's, from amigo.toml)")
     p.add_argument("--transform", action="append", required=True, metavar="TABLE=PATH",
                    help="SQL file for one target table; repeat for each table")
     _add_db(p)
@@ -71,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, help_ in [("finalize", "indexes, foreign keys and the full check (FINAL_CHECK)"),
                         ("abandon", "give up on an interrupted run"),
                         ("rollback", "swap the previous live schema back in"),
-                        ("discard-prev", "drop app_prev (asks you to retype the run id)"),
+                        ("discard-prev", "drop the previous live schema, app_prev (asks you to retype the run id)"),
                         ("status", "show a run and its chunk counts")]:
         p = sub.add_parser(name, help=help_)
         p.add_argument("run_id")
@@ -108,7 +112,18 @@ def main(argv: list[str] | None = None) -> int:
     _add_db(p)
 
     args = parser.parse_args(argv)
+    _project_defaults(args)
     return COMMANDS[args.command](args)
+
+
+def _project_defaults(args) -> None:
+    """--config, --task and --models default to the project's (amigo.toml, configs/, tasks/)."""
+    from amigo import settings
+
+    for name, default in (("config", settings.default_config), ("task", settings.default_task),
+                          ("models", settings.models_path)):
+        if getattr(args, name, "") is None:
+            setattr(args, name, str(default()))
 
 
 def _add_db(p: argparse.ArgumentParser) -> None:
@@ -128,6 +143,26 @@ def _progress(event: dict) -> None:
 def _summary(summary) -> int:
     print(json.dumps(asdict(summary), indent=2))
     return 0 if summary.status in ("loaded", "verified", "cut_over", "rolled_back") else 1
+
+
+def cmd_init(args) -> int:
+    from amigo.project import InitError, init_project
+
+    try:
+        written = init_project(args.folder, args.name)
+    except InitError as exc:
+        print(f"amigo init: {exc}", file=sys.stderr)
+        return 1
+    folder = Path(args.folder).resolve()
+    for path in written:
+        print(f"  created {path.relative_to(folder)}")
+    print(f"""
+Next, in {folder}:
+  1. cp .env.example .env, and fill in the connection strings (read-only roles for reading).
+  2. Describe your tables in configs/migration.toml and the target's DDL in ddl/.
+  3. Write every rule the config checks into tasks/migration.md.
+  4. amigo run --dry-run   (a sample run in staging; the target isn't touched)""")
+    return 0
 
 
 def cmd_load(args) -> int:
@@ -256,11 +291,21 @@ def cmd_abandon(args) -> int:
     return 0
 
 
+def _schema_names(run_id: str, db: str) -> tuple[str, str, str]:
+    from amigo.cutover import schemas
+    from amigo.engine import ledger
+    from amigo.engine.connections import connect_reader
+
+    with connect_reader(db) as conn:
+        return schemas(ledger.get_run(conn, run_id))
+
+
 def cmd_cutover(args) -> int:
     from amigo.cutover import cutover
 
     cutover(args.run_id, args.approved_by, db=args.db)
-    print(f"cut over {args.run_id}: app_next is now app; the previous app is app_prev")
+    live, prev, shadow = _schema_names(args.run_id, args.db)
+    print(f"cut over {args.run_id}: {shadow} is now {live}; the previous {live} is {prev}")
     return 0
 
 
@@ -275,21 +320,23 @@ def cmd_rollback(args) -> int:
             return 1
         run_id = run["load_run_id"]
     rollback(run_id, db=args.db)
-    print(f"rolled back {args.run_id}: app_prev is app again")
+    live, prev, _ = _schema_names(run_id, args.db)
+    print(f"rolled back {args.run_id}: {prev} is {live} again")
     return 0
 
 
 def cmd_discard_prev(args) -> int:
     from amigo.cutover import CutoverError, discard_prev
 
-    print(f"This drops app_prev for good; run {args.run_id} can no longer be rolled back.", file=sys.stderr)
+    _, prev, _ = _schema_names(args.run_id, args.db)
+    print(f"This drops {prev} for good; run {args.run_id} can no longer be rolled back.", file=sys.stderr)
     typed = input("Retype the run id to confirm: ")
     try:
         discard_prev(args.run_id, typed, db=args.db)
     except CutoverError as exc:
         print(f"not dropped: {exc}", file=sys.stderr)
         return 1
-    print("app_prev dropped")
+    print(f"{prev} dropped")
     return 0
 
 
@@ -376,7 +423,7 @@ def _engine_status(args) -> int:
 
 
 COMMANDS = {
-    "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
+    "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
     "verify": cmd_verify, "prune": cmd_prune, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 
