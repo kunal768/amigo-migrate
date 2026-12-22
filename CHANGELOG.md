@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New run starts as a dry run until the project has had a run.
 - The CLI prints a connection, config or refusal error as one line with a hint; `--debug` or
   `AMIGO_DEBUG=1` shows the traceback.
+- **`amigo cutover` checks who approves.** It used to record whatever name `--approved-by` gave. Now you
+  sign in as an Amigo user (`--user`, with a password prompt or `--password-env`) who has the approver
+  role; separation of duties applies to orchestrated runs; the approval or refusal is audited as on the
+  run page. `--approved-by` still works, as another name for `--user`: the user signs in and is checked.
+  It now also approves an orchestrated run (`mig-...`), not only an `amigo load`.
 
 ### Added
 

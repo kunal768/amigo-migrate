@@ -237,7 +237,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --reason REASON       why it is rejected (kept in the audit log)
-  --user USER           your Amigo username; it needs the approver role
+  --user USER           your Amigo username; it needs the approver role, and is recorded as who
+                        rejects
   --password-env PASSWORD_ENV
                         read the password from this environment variable (else prompt)
   --db {staging,target}
@@ -313,13 +314,24 @@ options:
 ## amigo cutover
 
 ```text
-usage: amigo cutover [-h] --approved-by APPROVED_BY [--db {staging,target}] run_id
+usage: amigo cutover [-h] (--user USER | --approved-by USER) [--password-env PASSWORD_ENV]
+                     [--db {staging,target}]
+                     run_id
+
+Approve a run and cut it over, as Approve on its run page does: you sign in as an Amigo user with
+the approver role, separation of duties applies, and the approval (or the refusal) goes into the
+audit log. Works for an orchestrated run (mig-...) and for a verified `amigo load` (run-...).
 
 positional arguments:
   run_id
 
 options:
   -h, --help            show this help message and exit
-  --approved-by APPROVED_BY
+  --user USER           your Amigo username; it needs the approver role, and is recorded as who
+                        approves
+  --approved-by USER    the same as --user (kept from earlier versions): the user signs in and is
+                        checked
+  --password-env PASSWORD_ENV
+                        read the password from this environment variable (else prompt)
   --db {staging,target}
 ```

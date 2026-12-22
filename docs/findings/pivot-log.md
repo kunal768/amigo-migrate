@@ -133,8 +133,8 @@ Branch `pivot/m1-real-data-bugs`, from `pivot/m0-baseline`.
   then calls `Orchestrator.reject` (mig-) or `cutover.reject` (run-) and audits `rejected` with the
   user, the approver role, the run, the reason and (mig-) the config hash: the run page's entry, plus
   `via: cli`. Tests: operator refused, approver rejects, wrong password, separation of duties.
-  `amigo cutover --approved-by` still takes a name without checking it; left for a later milestone
-  and noted as an open item.
+  `amigo cutover --approved-by` still took a name without checking it; closed before milestone 2
+  (below).
 - Docs: CHANGELOG (Unreleased) and a docs/mongodb.md section for a compose `mongo` volume made
   before access control: add the two users and keep the documents (checked on a throwaway
   `mongo:7 --auth` container: the users are created and the Source test then passes), or start
@@ -145,3 +145,52 @@ Branch `pivot/m1-real-data-bugs`, from `pivot/m0-baseline`.
 - The Dec 22 files `configs/pagila*.toml` and `tasks/pagila*.md` were moved out of the demo project
   (they made the catalog test fail) into `bench/reference/pagila/` and `bench/reference/pagila-mongo/`
   for milestone 2.
+
+Gate (before the commit): ruff pass; `make test` 468 passed (26 min 30 s, full-size seed);
+`make test-ui` 18 passed; `make e2e` 113 passed (5 min 7 s); `go test ./...` ok; mkdocs strict
+pass. After review, `amigo reject` got authentication, the approver check and the audit entries;
+ruff, `gen_reference.py --check` and the CLI-related tests (test_cli_errors, test_project,
+test_prune, test_boundaries, test_mkdocs_hooks, test_verify without the planted-bug cases: 49
+passed) were rerun before the commit. Setup screenshots approved. Committed 6f97b99.
+
+## Milestone 1, follow-up: `amigo cutover` checks who approves
+
+Asked for in review, on `pivot/m1-real-data-bugs`, before milestone 2.
+
+- `amigo cutover` now signs in and checks the same way as `amigo reject`: one helper,
+  `cli._decider`, does the password sign-in (`AuthStore.login`, throttling and lockout, failures
+  audited), closes the session, requires `decide` (approver; refusal audited as `denied`), and applies
+  separation of duties to `mig-` runs (refusal audited as `denied`, `reason: separation_of_duties`).
+  The cutover then records the signed-in username as the approver and is audited as `approved`
+  (`load_run_id`, the config hash for `mig-` runs, `via: cli`); a refused cutover (InvalidTransition,
+  CutoverError) is audited as `approve_refused` with the reason, as the API does, then printed as one
+  line.
+- **Decision: `--approved-by` is kept as a checked alias of `--user`.** Scripts that pass it keep
+  working only if the name is an Amigo user with the approver role who can sign in; a free-form name
+  ("Someone Else") is refused like a wrong password. `amigo cutover` also accepts `mig-` ids now
+  (`Orchestrator.approve`), as `amigo reject` does.
+- Tests (tests/test_cli_errors.py): operator refused and approver approves (with the audit trail),
+  wrong password (both flags) and an unknown name, separation of duties on a `mig-` run, and a refused
+  cutover audited as `approve_refused`.
+- **Engine tests changed how they call the CLI, not what they check.** `test_cutover_and_rollback`
+  and `test_discard_prev_needs_the_run_id_retyped` ran `amigo cutover --approved-by "Test Approver"`.
+  They now sign in as `test_approver`, an approver in a scratch state DB (module fixture), and the
+  schema-comment assertion expects that username instead of the free-form name. Every other assertion
+  is unchanged.
+
+- Gate, at `AMIGO_SEED_SCALE=0.1` (the reset below happened first): ruff pass; `make test` 474
+  passed (pytest's own time 4 min 25 s; 53 min of wall time, because the Mac went to sleep on battery
+  from 09:17 to 10:06 during the run, per `pmset -g log`); `make test-ui` 18 passed; `make e2e` 113
+  passed (3 min 40 s); `go test ./...` ok; mkdocs strict pass.
+
+## Between milestones 1 and 2: databases reset to AMIGO_SEED_SCALE=0.1
+
+- Saved the Dec 22 `pagila` schema from the source first: `pg_dump -n pagila`, custom format and
+  plain SQL, in `~/amigo-pivot-scratch/pagila-dec22-source.{dump,sql}` (outside the repo). 21 tables
+  with data; customer 599, rental 16,044, payment 16,055.
+- Removed only the three Postgres volumes (`docker compose rm` source, staging, target, then
+  `docker volume rm`), not `docker compose down -v`, which would also have removed the MongoDB volume
+  with its `shop` and `pagila` collections.
+- `AMIGO_SEED_SCALE=0.1 docker compose up -d --wait`: 3.3 s; 9,896 customers, 100,032 orders,
+  `amigo.seed_scale` = 0.1.
+- To do in milestone 10: reseed at full size for the final gate.

@@ -159,3 +159,86 @@ def test_amigo_reject_on_an_orchestrated_run_keeps_separation_of_duties(state, m
     assert reject_as("april", "mig-2") == 0 and calls == [("mig-2", "april", "totals look wrong")]
     assert [a[2:] for a in actions(store) if a[2] != "login"] == [("denied", "mig-1"), ("rejected", "mig-2")]
     assert store.audit()[0]["detail"] == {"reason": "totals look wrong", "config_hash": "c0ffee", "via": "cli"}
+
+
+# ------------------------------------------------------------ amigo cutover: the run page's Approve, from the CLI
+
+
+@pytest.fixture
+def cut(state, monkeypatch):
+    """`state`, with the engine's cutover recorded instead of run (the engine tests run the real one)."""
+    from amigo import cli
+
+    calls = []
+    monkeypatch.setattr("amigo.cutover.cutover", lambda run_id, by, db="target": calls.append((run_id, by, db)))
+    monkeypatch.setattr(cli, "_schema_names", lambda run_id, db: ("app", "app_prev", "app_next"))
+    return (*state, calls)
+
+
+def cutover_as(user, run_id="run-abc", *extra, flag="--user"):
+    return main(["cutover", run_id, flag, user, "--password-env", "AMIGO_PW", *extra])
+
+
+def test_amigo_cutover_needs_an_approver_and_is_audited_like_the_run_page(cut, capsys):
+    _, store, _, calls = cut
+    assert cutover_as("oscar") == 1  # an operator can't approve
+    assert "approver" in capsys.readouterr().err and calls == []
+    assert cutover_as("april", "run-abc", "--db", "staging") == 0
+    assert calls == [("run-abc", "april", "staging")]  # the signed-in user is recorded as the approver
+    assert "approved by april" in capsys.readouterr().out
+    assert actions(store) == [("oscar", "operator", "login", None), ("oscar", "operator", "denied", "run-abc"),
+                              ("april", "approver", "login", None), ("april", "approver", "approved", "run-abc")]
+    assert store.audit()[0]["detail"] == {"load_run_id": "run-abc", "db": "staging", "via": "cli"}
+
+
+def test_amigo_cutover_refuses_a_wrong_password_and_checks_the_old_flag_too(cut, monkeypatch, capsys):
+    _, store, _, calls = cut
+    monkeypatch.setenv("AMIGO_PW", "not the password")
+    assert cutover_as("april") == 1
+    assert cutover_as("april", flag="--approved-by") == 1  # the old flag is an alias: it signs in too
+    assert "invalid username or password" in capsys.readouterr().err and calls == []
+    assert actions(store) == [("april", "-", "login_failed", None)] * 2
+    assert main(["cutover", "run-abc", "--approved-by", "Someone Else", "--password-env", "AMIGO_PW"]) == 1
+    assert calls == []  # a name that isn't an Amigo user can't approve
+
+
+def test_amigo_cutover_on_an_orchestrated_run_keeps_separation_of_duties(cut, monkeypatch, capsys):
+    from amigo import cli
+
+    auth, store, _, _ = cut
+    approved = []
+
+    class Orch:
+        def __init__(self, started_by):
+            self.store = type("S", (), {"get_run": lambda _, run_id: {"id": run_id, "started_by": started_by,
+                                                                      "config_hash": "c0ffee"}})()
+
+        def approve(self, run_id, by):
+            approved.append((run_id, by))
+            return {"id": run_id, "load_run_id": "run-load", "config_hash": "c0ffee"}
+
+    auth.set_setting("separation_of_duties", True)
+    monkeypatch.setattr(cli, "_orchestrator", lambda: Orch("april"))
+    assert cutover_as("april", "mig-1") == 1 and approved == []
+    assert "separation of duties" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "_orchestrator", lambda: Orch("oscar"))
+    assert cutover_as("april", "mig-2") == 0 and approved == [("mig-2", "april")]
+    assert [a[2:] for a in actions(store) if a[2] != "login"] == [("denied", "mig-1"), ("approved", "mig-2")]
+    assert store.audit()[0]["detail"] == {"load_run_id": "run-load", "config_hash": "c0ffee", "via": "cli"}
+
+
+def test_a_refused_cutover_is_audited(state, monkeypatch, capsys):
+    """The engine refuses (app_prev exists, the run isn't verified...): audited as approve_refused, one line."""
+    from amigo.cutover import CutoverError
+
+    _, store, _ = state
+
+    def refuse(run_id, by, db="target"):
+        raise CutoverError("app_prev already exists: discard it or roll back first")
+
+    monkeypatch.setattr("amigo.cutover.cutover", refuse)
+    assert cutover_as("april") == 2
+    assert "app_prev already exists" in one_line(capsys)
+    entry = store.audit()[0]
+    assert (entry["action"], entry["user"], entry["role"]) == ("approve_refused", "april", "approver")
+    assert entry["detail"]["reason"].startswith("app_prev already exists") and entry["detail"]["via"] == "cli"

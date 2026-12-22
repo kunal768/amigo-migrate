@@ -146,8 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
                                    "run (mig-...) and for a verified `amigo load` (run-...).")
     p.add_argument("run_id")
     p.add_argument("--reason", required=True, help="why it is rejected (kept in the audit log)")
-    p.add_argument("--user", required=True, help="your Amigo username; it needs the approver role")
-    p.add_argument("--password-env", help="read the password from this environment variable (else prompt)")
+    _add_signin(p, "rejects")
     _add_db(p)
 
     p = sub.add_parser("verify", help="check a migration that another tool loaded (no agent, no engine)",
@@ -191,9 +190,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="don't ask before running against a priced endpoint")
     p.add_argument("--list", action="store_true", help="list the suite's tasks and exit")
 
-    p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)")
+    p = sub.add_parser("cutover", help="swap the verified app_next in (needs an approver)",
+                       description="Approve a run and cut it over, as Approve on its run page does: you sign in as "
+                                   "an Amigo user with the approver role, separation of duties applies, and the "
+                                   "approval (or the refusal) goes into the audit log. Works for an orchestrated run "
+                                   "(mig-...) and for a verified `amigo load` (run-...).")
     p.add_argument("run_id")
-    p.add_argument("--approved-by", required=True)
+    _add_signin(p, "approves")
     _add_db(p)
 
     return parser
@@ -207,6 +210,16 @@ def _project_defaults(args) -> None:
                           ("models", settings.models_path)):
         if getattr(args, name, "") is None:
             setattr(args, name, str(default()))
+
+
+def _add_signin(p: argparse.ArgumentParser, does: str) -> None:
+    """The Amigo user who decides, signed in with a password: the CLI's twin of a session on the run page."""
+    who = p.add_mutually_exclusive_group(required=True)
+    who.add_argument("--user", help=f"your Amigo username; it needs the approver role, and is recorded as who {does}")
+    if does == "approves":
+        who.add_argument("--approved-by", dest="user", metavar="USER",
+                         help="the same as --user (kept from earlier versions): the user signs in and is checked")
+    p.add_argument("--password-env", help="read the password from this environment variable (else prompt)")
 
 
 def _add_db(p: argparse.ArgumentParser) -> None:
@@ -413,15 +426,14 @@ def cmd_abandon(args) -> int:
     return 0
 
 
-def cmd_reject(args) -> int:
-    """The CLI twin of Reject on the run page: the same permission (approver), the same separation of duties,
-    the same audit entries. A verified `amigo load` waits for this decision (or a cutover); a new load never
-    clears it."""
+def _decider(args, attempted: str):
+    """Sign in as --user with a password and check they may decide on args.run_id, as the API does for the run
+    page's Approve and Reject: the approver role ("decide"), and separation of duties for an orchestrated run.
+    Every refusal is audited. Returns (user, role, audit, orchestrator run or None), or None after a refusal."""
     import getpass
 
     from amigo import settings
     from amigo.auth import AuthError, AuthStore, LoginBlocked
-    from amigo.cutover import reject
     from amigo.orchestrator.store import Store
 
     auth, store = AuthStore(settings.state_db_path()), Store(settings.state_db_path())
@@ -432,36 +444,76 @@ def cmd_reject(args) -> int:
     except LoginBlocked as exc:
         store.add_audit(args.user, "-", "login_locked" if exc.newly_locked else "login_blocked", None,
                         {"reason": exc.reason, "client": client})
-        print(f"amigo reject: {exc.reason}", file=sys.stderr)
-        return 1
+        print(f"amigo {args.command}: {exc.reason}", file=sys.stderr)
+        return None
     except AuthError:
         store.add_audit(args.user, "-", "login_failed", None, {"client": client})
-        print("amigo reject: invalid username or password", file=sys.stderr)
-        return 1
+        print(f"amigo {args.command}: invalid username or password", file=sys.stderr)
+        return None
     auth.revoke_token(auth.authenticate(token).token_id)  # one command, not a session
-    store.add_audit(who.username, ",".join(sorted(who.roles)), "login", None, {"client": client})
+    roles = ",".join(sorted(who.roles))
+    store.add_audit(who.username, roles, "login", None, {"client": client})
     role = who.acting_role("decide")
     if role is None:
-        store.add_audit(who.username, ",".join(sorted(who.roles)), "denied", args.run_id,
-                        {"permission": "decide", "command": "amigo reject"})
-        print(f"amigo reject: requires the 'decide' permission (approver); {who.username} has {sorted(who.roles)}",
+        store.add_audit(who.username, roles, "denied", args.run_id,
+                        {"permission": "decide", "command": f"amigo {args.command}"})
+        print(f"amigo {args.command}: requires the 'decide' permission (approver); {who.username} has "
+              f"{sorted(who.roles)}", file=sys.stderr)
+        return None
+    run = _orchestrator().store.get_run(args.run_id) if args.run_id.startswith("mig-") else None
+    if run and auth.get_settings()["separation_of_duties"] and run["started_by"] == who.username:
+        store.add_audit(who.username, role, "denied", args.run_id,
+                        {"reason": "separation_of_duties", "attempted": attempted})
+        print(f"amigo {args.command}: separation of duties: the user who started a run can't decide on it",
               file=sys.stderr)
+        return None
+
+    def audit(action: str, **detail) -> None:
+        store.add_audit(who.username, role, action, args.run_id, {**detail, "via": "cli"})
+
+    return who.username, role, audit, run
+
+
+def cmd_reject(args) -> int:
+    """The CLI twin of Reject on the run page: the same permission (approver), the same separation of duties,
+    the same audit entries. A verified `amigo load` waits for this decision (or a cutover); a new load never
+    clears it."""
+    from amigo.cutover import reject
+
+    if not (decider := _decider(args, "reject")):
         return 1
-    if args.run_id.startswith("mig-"):
-        orch = _orchestrator()
-        run = orch.store.get_run(args.run_id)
-        if auth.get_settings()["separation_of_duties"] and run["started_by"] == who.username:
-            store.add_audit(who.username, role, "denied", args.run_id,
-                            {"reason": "separation_of_duties", "attempted": "reject"})
-            print("amigo reject: separation of duties: the user who started a run can't decide on it", file=sys.stderr)
-            return 1
-        run = orch.reject(args.run_id, who.username, args.reason)
-        store.add_audit(who.username, role, "rejected", args.run_id,
-                        {"reason": args.reason, "config_hash": run["config_hash"], "via": "cli"})
+    user, _, audit, run = decider
+    if run:
+        run = _orchestrator().reject(args.run_id, user, args.reason)
+        audit("rejected", reason=args.reason, config_hash=run["config_hash"])
     else:
         reject(args.run_id, db=args.db)
-        store.add_audit(who.username, role, "rejected", args.run_id, {"reason": args.reason, "via": "cli", "db": args.db})
+        audit("rejected", reason=args.reason, db=args.db)
     print(f"rejected {args.run_id}: its shadow schema is dropped, and a new load can start")
+    return 0
+
+
+def cmd_cutover(args) -> int:
+    """The CLI twin of Approve on the run page: the same checks and audit entries, then the cutover."""
+    from amigo.cutover import CutoverError, cutover
+    from amigo.orchestrator.states import InvalidTransition
+
+    if not (decider := _decider(args, "approve")):
+        return 1
+    user, _, audit, run = decider
+    try:
+        if run:
+            run = _orchestrator().approve(args.run_id, user)
+            load_run_id = run["load_run_id"]
+        else:
+            cutover(args.run_id, user, db=args.db)
+            load_run_id = args.run_id
+    except (InvalidTransition, CutoverError) as exc:
+        audit("approve_refused", reason=str(exc), **({"config_hash": run["config_hash"]} if run else {"db": args.db}))
+        raise
+    audit("approved", load_run_id=load_run_id, **({"config_hash": run["config_hash"]} if run else {"db": args.db}))
+    live, prev, shadow = _schema_names(load_run_id, args.db)
+    print(f"cut over {args.run_id}: {shadow} is now {live}; the previous {live} is {prev} (approved by {user})")
     return 0
 
 
@@ -472,15 +524,6 @@ def _schema_names(run_id: str, db: str) -> tuple[str, str, str]:
 
     with connect_reader(db) as conn:
         return schemas(ledger.get_run(conn, run_id))
-
-
-def cmd_cutover(args) -> int:
-    from amigo.cutover import cutover
-
-    cutover(args.run_id, args.approved_by, db=args.db)
-    live, prev, shadow = _schema_names(args.run_id, args.db)
-    print(f"cut over {args.run_id}: {shadow} is now {live}; the previous {live} is {prev}")
-    return 0
 
 
 def cmd_rollback(args) -> int:

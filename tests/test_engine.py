@@ -243,21 +243,39 @@ def test_new_run_will_not_overwrite_a_verified_app_next(finalized):
 # ======================================================== cutover, rollback, discard-prev
 
 
+APPROVER = "test_approver"
+
+
+@pytest.fixture(scope="module")
+def approver(tmp_path_factory) -> dict:
+    """`amigo cutover` signs in as an Amigo user with the approver role: one, in a scratch state DB."""
+    from amigo.auth import AuthStore
+
+    db = tmp_path_factory.mktemp("state") / "state.sqlite"
+    AuthStore(db).create_user(APPROVER, "approver password 1", ["approver"])
+    return {"AMIGO_STATE_DB": str(db), "AMIGO_TEST_PW": "approver password 1"}
+
+
+def cli_cutover(run_id: str, approver: dict) -> subprocess.CompletedProcess:
+    return amigo_cli("cutover", run_id, "--user", APPROVER, "--password-env", "AMIGO_TEST_PW", "--db", "target",
+                     env=approver)
+
+
 def test_cutover_needs_an_approver(finalized):
     with pytest.raises(CutoverError, match="approver"):
         cutover(finalized, "   ")
 
 
-def test_cutover_and_rollback(finalized):
+def test_cutover_and_rollback(finalized, approver):
     run = finalized
     assert target_q("SELECT count(*) FROM app.orders") == 0
 
-    result = amigo_cli("cutover", run, "--approved-by", "Test Approver", "--db", "target")
+    result = cli_cutover(run, approver)
     assert result.returncode == 0, result.stderr
     assert target_q("SELECT count(*) FROM app.orders") == scale.loadable_orders()  # the reader sees the new live schema
     assert target_q("SELECT to_regnamespace('app_prev') IS NOT NULL")
     assert target_q("SELECT to_regnamespace('app_next') IS NULL")
-    assert "Test Approver" in target_q("SELECT obj_description('app'::regnamespace)")
+    assert APPROVER in target_q("SELECT obj_description('app'::regnamespace)")  # the signed-in approver
     assert ledger(run, "SELECT status FROM amigo_meta.runs WHERE run_id = :run") == "cut_over"
 
     with pytest.raises(CutoverError):
@@ -275,12 +293,12 @@ def test_cutover_and_rollback(finalized):
     assert ledger(run, "SELECT status FROM amigo_meta.runs WHERE run_id = :run") == "rolled_back"
 
 
-def test_discard_prev_needs_the_run_id_retyped(cfg, finalized):
+def test_discard_prev_needs_the_run_id_retyped(cfg, finalized, approver):
     """A second full run, cut over, then discard-prev through the CLI prompt."""
     summary = load(CONFIG, transforms(), db="target")
     assert summary.status == "loaded"
     assert amigo_cli("finalize", summary.run_id, "--db", "target").returncode == 0
-    assert amigo_cli("cutover", summary.run_id, "--approved-by", "Test Approver", "--db", "target").returncode == 0
+    assert cli_cutover(summary.run_id, approver).returncode == 0
 
     wrong = amigo_cli("discard-prev", summary.run_id, "--db", "target", input="run-typo\n")
     assert wrong.returncode == 1 and "not dropped" in wrong.stderr
