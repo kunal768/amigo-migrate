@@ -5,7 +5,12 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Read access is enforced by Postgres.** Every read connection uses the
   `amigo_reader` role, which has SELECT-only grants. Only the engine and the
   cutover module hold the target's write connection, and tests fail if any
-  other module uses it.
+  other module uses it. Amigo checks that each read-only login really can't
+  write (no table privileges beyond SELECT, no CREATE on any schema, not a
+  superuser) when you press Test on the Setup page and again at the start of
+  every run and verification, and refuses one that can. A login fails this when
+  every role may create in `public`, the default before PostgreSQL 15 and in
+  some dumps; `REVOKE CREATE ON SCHEMA public FROM PUBLIC;` fixes it.
 - **The checker never uses a model,** and always reads the real source, never
   the landing tables the agent's SQL reads from.
 - **The agent can't see the answer key.** It never reads `configs/` or the

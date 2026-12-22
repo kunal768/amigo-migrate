@@ -364,6 +364,36 @@ def create_app(
         if missing := missing_connections(config_file, verify=verify):
             raise HTTPException(409, {"message": "Connect these databases first, on the Setup page: "
                                                  + ", ".join(missing) + ".", "setup": True, "missing": missing})
+        # Grants change after setup (a restored dump can grant CREATE on public to everyone), so the
+        # read-only logins are checked again at every start. A database that is down is left to the
+        # run itself, which reports it.
+        from amigo.checker.config import load_config
+
+        try:
+            postgres_source = load_config(config_file).source.kind != "mongodb"
+        except (ValueError, OSError):
+            postgres_source = True
+        reads = (["source"] if postgres_source else []) + (["target_read"] if verify else ["staging_read", "target_read"])
+        for name in reads:
+            slot = connections.SLOTS[name]
+            result = connections.test(slot)
+            record_test(name, result)
+            if result.get("not_read_only"):
+                raise HTTPException(409, {"message": f"{slot.title}: {result['message']}", "setup": True,
+                                          "missing": [slot.title]})
+
+    def record_test(name: str, result: dict) -> None:
+        fp = writer_setup.fingerprint() if name == writer_setup.SLOT.name else connections.fingerprint(
+            connections.SLOTS[name].env)
+        if fp:
+            auth.record_connection_test(name, fp, bool(result.get("ok")), str(result.get("message", ""))[:300])
+
+    def failed_tests() -> dict[str, str]:
+        """Saved connections whose last Test, of the string saved now, failed: slot -> message."""
+        current = {n: connections.fingerprint(s.env) for n, s in connections.SLOTS.items()}
+        current[writer_setup.SLOT.name] = writer_setup.fingerprint()
+        return {n: t["message"] for n, t in auth.connection_tests().items()
+                if not t["ok"] and t["fingerprint"] == current.get(n)}
 
     @app.post("/api/runs", status_code=202)
     def start_run(body: StartRunBody, ctx=Depends(require("operate"))):
@@ -407,10 +437,11 @@ def create_app(
             config_error = str(exc)[:300]
         wanted = ["source_mongodb" if source_kind == "mongodb" else "source", "staging", "staging_read",
                   "target_read"]
-        conns = {n: connections.describe(connections.SLOTS[n])["configured"] for n in wanted}
-        conns["target_write"] = writer_setup.describe()["configured"]
+        failed = failed_tests()
+        conns = {n: connections.describe(connections.SLOTS[n])["configured"] and n not in failed for n in wanted}
+        conns["target_write"] = writer_setup.describe()["configured"] and "target_write" not in failed
         steps.append({"id": "connections", "title": "Connect your databases", "done": all(conns.values()),
-                      "detail": conns})
+                      "detail": conns, "problems": {n: m for n, m in failed.items() if n in conns}})
         try:
             models = load_endpoints(models_path)
             default = models.endpoints.get(models.default_endpoint)
@@ -869,9 +900,12 @@ def create_app(
         slot = connection_slot(name)
         values = body.model_dump(exclude_none=True) if body else None
         try:
-            return writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(slot, values)
+            result = writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(slot, values)
         except (connections.ConnectionDetailsError, psycopg.ProgrammingError) as exc:
             return {"ok": False, "message": str(exc)}
+        if not values:  # a test of the saved connection: Setup's checklist goes by its result
+            record_test(name, result)
+        return result
 
     @app.get("/api/admin/endpoints")
     def list_endpoints(_=Depends(require("admin"))):
@@ -1016,13 +1050,17 @@ def _engine_stats(db: str, engine_run_ids: list[str]) -> dict[str, dict]:
                    "checks_passed": r[4], "checks_total": r[5]} for r in rows}
 
 
-def _estimated_rows(tables: list[str]) -> dict[str, int]:
-    """Planner estimates (pg_class.reltuples): instant, good enough for a form."""
+def _estimated_rows(tables: list[str], dsn: str | None = None) -> dict[str, int]:
+    """Planner estimates (pg_class.reltuples): instant, good enough for a form. A partitioned
+    table has no rows of its own, so its estimate is the sum over its partitions."""
     try:
-        with psycopg.connect(settings.source_dsn(), connect_timeout=5) as conn:
-            return {t: max(0, int(n)) for t, n in conn.execute(
-                "SELECT t, reltuples FROM unnest(%s::text[]) AS t, LATERAL "
-                "(SELECT reltuples FROM pg_class WHERE oid = to_regclass(t)) c", (tables,)).fetchall()}
+        with psycopg.connect(dsn or settings.source_dsn(), connect_timeout=5) as conn:
+            return {t: max(0, int(n or 0)) for t, n in conn.execute(
+                "SELECT t, coalesce("
+                "  (SELECT sum(greatest(c.reltuples, 0)) FROM pg_partition_tree(to_regclass(t)) p "
+                "   JOIN pg_class c ON c.oid = p.relid WHERE c.relkind = 'r' AND p.relid <> to_regclass(t)), "
+                "  (SELECT greatest(reltuples, 0) FROM pg_class WHERE oid = to_regclass(t))) "
+                "FROM unnest(%s::text[]) AS t WHERE to_regclass(t) IS NOT NULL", (tables,)).fetchall()}
     except (psycopg.Error, RuntimeError):  # unreachable, or not set up yet: the form shows no estimate
         return {}
 

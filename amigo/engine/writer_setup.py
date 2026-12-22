@@ -21,6 +21,10 @@ def describe() -> dict:
     return connections.describe(SLOT)
 
 
+def fingerprint() -> str | None:
+    return connections.fingerprint(TARGET_WRITE_ENV)
+
+
 def save(values: dict) -> dict:
     dsn = connections.merged(TARGET_WRITE_ENV, values)
     set_values(settings.PROJECT_ROOT / ".env", {TARGET_WRITE_ENV: dsn})
