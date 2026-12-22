@@ -18,6 +18,7 @@ from amigo.api.app import create_app
 from amigo.checker.config import load_config
 from amigo.drafter import DraftError, DraftInputs, draft, validate
 from amigo.models import load_endpoints
+from amigo.models.base import Completion
 from amigo.models.openai_compat import OpenAICompatibleClient
 from amigo.orchestrator import feedback
 from amigo.orchestrator.schema import read_schema
@@ -143,6 +144,36 @@ def test_the_budget_is_checked_before_each_call(tmp_path, stub_port, demo_inputs
     with pytest.raises(DraftError, match="drafting budget"):
         draft(demo_inputs, client, ep, max_cost_usd=0.001)
     assert client.sent == []
+
+
+class Canned:
+    """A client that answers from a list, keeping what it was sent."""
+
+    def __init__(self, *answers):
+        self.answers, self.sent = list(answers), []
+
+    def complete(self, messages, tools, **kw):
+        self.sent.append([(m.role, m.content) for m in messages])
+        return self.answers.pop(0)
+
+
+def test_an_answer_cut_off_at_the_token_cap_is_not_retried(tmp_path, stub_port, demo_inputs):
+    ep = endpoint_for(tmp_path, stub_port, "valid")
+    client = Canned(Completion('```json\n{"tables": [', finish_reason="length", input_tokens=100, output_tokens=4096))
+    with pytest.raises(DraftError, match="cut off at the endpoint's max_output_tokens") as caught:
+        draft(demo_inputs, client, ep)
+    assert len(client.sent) == 1
+    assert caught.value.usage["finish_reasons"] == ["length"]
+    assert caught.value.usage["output_tokens"] == 4096
+
+
+def test_a_retry_stopped_by_the_budget_keeps_the_errors(tmp_path, stub_port, demo_inputs):
+    ep = endpoint_for(tmp_path, stub_port, "valid")
+    client = Canned(Completion("no json here", input_tokens=100, output_tokens=200_000))  # $1.0001 spent
+    with pytest.raises(DraftError, match="drafting budget") as caught:
+        draft(demo_inputs, client, ep, max_cost_usd=1.01)
+    assert len(client.sent) == 1
+    assert caught.value.errors  # what was wrong with the draft, not lost to the budget refusal
 
 
 def test_drafted_tags_are_a_floor(demo_inputs):

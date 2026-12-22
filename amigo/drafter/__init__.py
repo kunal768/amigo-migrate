@@ -32,7 +32,7 @@ from amigo.personal import looks_personal
 
 ATTEMPTS = 2
 FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL)
-CHARS_PER_TOKEN = 4
+CHARS_PER_TOKEN = 2   # schema and profile JSON: a Pagila prompt measured 2.3 characters a token
 
 
 class DraftError(RuntimeError):
@@ -63,7 +63,7 @@ class Draft:
     reasons: dict[str, str]     # "tables.payments.columns.amount" -> why
     attempts: int
     errors: list[str]           # what the first attempt got wrong, when there was a retry
-    usage: dict                 # input_tokens, output_tokens, cost_usd, calls
+    usage: dict                 # input_tokens, output_tokens, cost_usd, calls, finish_reasons
     forced_tags: list[str]      # columns tagged sensitive by Amigo, not the model
 
 
@@ -72,15 +72,21 @@ def draft(inputs: DraftInputs, client: ModelClient, endpoint: Endpoint, max_cost
     prompt = feedback.render_draft_prompt(inputs.goal, inputs.source_schema, inputs.target_schema, inputs.profile,
                                           internal, inputs.tagged, inputs.live_schema)
     messages = [Message(role, text) for role, text in prompt]
-    usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0}
+    usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0, "finish_reasons": []}
     first_errors: list[str] = []
     for attempt in range(1, ATTEMPTS + 1):
         _check_cost(messages, endpoint, usage, max_cost_usd)
         done: Completion = client.complete(messages, None, strict=False, timeout_s=endpoint.timeout_seconds)
         usage["calls"] += 1
+        usage["finish_reasons"].append(done.finish_reason)  # "length": cut off at max_output_tokens
         usage["input_tokens"] += done.input_tokens
         usage["output_tokens"] += done.output_tokens
         usage["cost_usd"] += endpoint.cost_usd(done.input_tokens, done.cached_tokens, done.output_tokens)
+        if done.finish_reason == "length":
+            # The same prompt would be cut off again: a retry only costs money.
+            raise DraftError(f"the answer was cut off at the endpoint's max_output_tokens "
+                             f"({endpoint.max_output_tokens}); raise it in the models file",
+                             errors=[f"cut off after {done.output_tokens} output tokens"], usage=usage)
         try:
             result = validate(done.text, inputs)
         except DraftError as exc:
@@ -90,6 +96,10 @@ def draft(inputs: DraftInputs, client: ModelClient, endpoint: Endpoint, max_cost
             first_errors = exc.errors
             messages = [Message(role, text) for role, text in prompt] + [
                 Message("user", feedback.render_draft_retry(exc.errors))]
+            try:
+                _check_cost(messages, endpoint, usage, max_cost_usd)
+            except DraftError as over:
+                raise DraftError(str(over), errors=first_errors, usage=usage) from None
             continue
         result.attempts, result.errors, result.usage = attempt, first_errors, usage
         return result

@@ -440,5 +440,29 @@ Gate, at `AMIGO_SEED_SCALE=0.1`: ruff pass; `make test` 524 passed (4 min 24 s; 
 `make test-ui` 18 passed; `make e2e` 113 passed (3.6 min); `go test ./...` ok; mkdocs strict pass;
 `gen_reference.py --check` pass. No screens changed.
 
-Hosted-model Pagila draft (the milestone's comparison with the reference): not run yet; it needs a
-paid key, which is asked for first.
+Hosted-model Pagila draft (the milestone's comparison with the reference), 2026-12-22, approved at
+$0.25 total, on `claude-sonnet-5-6` (same price as 5.5: $2 in, $10 out per million tokens), through a
+scratch models file (no change to `configs/models.toml`), goal only:
+
+> Migrate the Pagila DVD-rental database (source schema pagila) into the pagila_app schema, whose
+> tables already exist in the target. Load every row that fits the target and quarantine the rows
+> that don't, with a reason.
+
+- One call: 27,765 input tokens, 8,192 output tokens, **$0.1374**, 48 s. `finish_reason` was `length`:
+  the answer stopped at the endpoint's `max_output_tokens` (8,192) in the middle of the JSON. No draft,
+  so there is nothing to compare with the reference yet.
+- The budget check then refused the retry ($0.1374 spent plus a worst case of $0.1137 is over $0.25),
+  as it should.
+
+What the run showed, fixed on this branch with tests:
+
+- **The cost estimate was low.** Four characters a token predicted about 15,800 input tokens; the
+  prompt was 27,765 (2.3 characters a token: schema and profile JSON tokenizes densely). The worst
+  case now uses two characters a token.
+- **A cut-off answer was going to be retried.** The same prompt would be cut off again. A draft whose
+  answer ends on `length` is now refused at once, saying to raise `max_output_tokens`.
+- **The budget refusal dropped the validation errors** (`errors: []` in the audit). They are kept now.
+- Each call's `finish_reason` is recorded in the draft's usage and audit entry.
+
+Where the prompt goes: profile 39,000 characters (28,000 as compact JSON), source schema 12,600 (seven
+of its 22 tables are `payment_p2022_*` partitions), target schema 3,100, instructions 2,900.
