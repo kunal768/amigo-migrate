@@ -200,6 +200,68 @@ jobs:
             frontend/e2e/screenshots
           retention-days: 7
 
+  newer-pythons:
+    # The main test job runs on 3.12 (the Docker image's version); this runs the
+    # Python suite on the newer versions the package supports.
+    name: Python ${{ matrix.python }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    env:
+      AMIGO_SEED_SCALE: "0.1"
+      AMIGO_TEST_MONGODB_URI: mongodb://localhost:27017
+      UV_PYTHON: ${{ matrix.python }}
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'" --health-interval 2s --health-timeout 5s --health-retries 30
+      source:
+        image: postgres:17
+        env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+      staging:
+        image: postgres:17
+        env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }
+        ports: ["5434:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+      target:
+        image: postgres:17
+        env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }
+        ports: ["5435:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: checker-go/go.mod
+          cache-dependency-path: checker-go/go.sum
+
+      - name: Prepare the databases (roles, schemas, small seed)
+        run: |
+          cp .env.example .env
+          scripts/ci_init_db.sh
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Python tests
+        run: uv run pytest -q
+
   package:
     name: Package and Docker image
     runs-on: ubuntu-latest
