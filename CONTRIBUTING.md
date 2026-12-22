@@ -104,6 +104,34 @@ images of real data.
 - No secrets in the repository. Keys are read from environment variables
   named in `configs/models.toml`.
 
+## Releasing
+
+1. Merge a pull request that sets the new version in `pyproject.toml`,
+   `amigo/__init__.py` and `uv.lock` and dates its section in
+   `CHANGELOG.md`, and run the nightly workflow on `main` by hand.
+2. Rehearse on TestPyPI: Actions > Release > Run workflow on `main`. It
+   builds the wheel and sdist the way a release does and uploads them to
+   test.pypi.org only. Then check the package installs and serves:
+
+       python -m venv /tmp/amigo-try && . /tmp/amigo-try/bin/activate
+       pip install -i https://test.pypi.org/simple/ \
+         --extra-index-url https://pypi.org/simple/ amigo-migrate==<version>
+       amigo --version && amigo init /tmp/amigo-proj
+
+   TestPyPI, like PyPI, never takes the same version twice, so a second
+   rehearsal of one version needs a new version number (for example a
+   `.devN` suffix on a branch).
+3. Publish a GitHub release with the tag `v<version>` on `main` and the
+   changelog section as its notes. The release workflow checks the tag
+   matches the version, uploads to PyPI, pushes the image to
+   `ghcr.io/kunal768/amigo-migrate` and attaches the Go checker binaries.
+
+Both indexes publish through trusted publishing, so no token is stored in
+the repository. The one-time setup is a publisher for project
+`amigo-migrate`, owner `kunal768`, repository `amigo-migrate`, workflow
+`release.yml`, with environment `pypi` on pypi.org and `testpypi` on
+test.pypi.org.
+
 ## Background
 
 [PLAN.md](PLAN.md) is the full specification, written milestone by milestone,

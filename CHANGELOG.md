@@ -114,6 +114,8 @@ Postgres, run Python transforms in a sandbox, measure models with
   suite and both gates on the full-size seed, pull request and issue
   templates, CODEOWNERS and Dependabot. `scripts/check_api.sh` now takes its
   expected sizes from the source, so it passes at any seed scale.
+  A release can be rehearsed on TestPyPI by running the release workflow
+  by hand; CONTRIBUTING.md has the release steps.
 - **`tool_call_format = "text_json"`** (per endpoint, default `native`). For
   models that write tool calls as JSON in the reply text, such as
   `qwen2.5-coder:7b` through Ollama, the adapter parses

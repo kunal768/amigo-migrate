@@ -4,12 +4,18 @@ name: Release
 # Docker image from the release tag, publishes the wheel to PyPI with trusted
 # publishing, and pushes the image to the GitHub Container Registry.
 #
-# One-time setup on PyPI (by the project owner): add a trusted publisher for
-# project amigo-migrate, owner kunal768, repository amigo-migrate, workflow
-# release.yml, environment pypi.
+# Run it by hand (Actions > Release > Run workflow) to rehearse a release: it
+# builds the same wheel and sdist from the chosen branch and uploads them to
+# TestPyPI only. Nothing goes to PyPI or GHCR and no binaries are attached.
+#
+# One-time setup by the project owner: add a trusted publisher for project
+# amigo-migrate, owner kunal768, repository amigo-migrate, workflow
+# release.yml, on pypi.org with environment pypi and on test.pypi.org with
+# environment testpypi.
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +35,7 @@ jobs:
         working-directory: frontend
         run: npm ci --no-audit --no-fund && npm run build
       - name: Check the version matches the tag
+        if: github.event_name == 'release'
         run: test "v$(uv run --locked python -c 'import amigo; print(amigo.__version__)')" = "${GITHUB_REF_NAME}"
       - name: Check the wheel installs and serves
         run: scripts/check_package.sh
@@ -39,7 +46,24 @@ jobs:
           name: dist
           path: dist/
 
+  testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: wheel
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
   pypi:
+    if: github.event_name == 'release'
     needs: wheel
     runs-on: ubuntu-latest
     environment: pypi
@@ -53,6 +77,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   image:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,6 +97,7 @@ jobs:
           docker push "$image:latest"
 
   go-checker:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: write  # attach the binaries to the release
