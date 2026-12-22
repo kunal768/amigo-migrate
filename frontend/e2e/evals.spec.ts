@@ -6,6 +6,7 @@ import { login, seeds } from "./helpers"
 
 test("the evaluation list and detail show pass rates, attempts and each run", async ({ page }) => {
   await login(page, "vera")
+  await page.goto("/")
   await page.getByRole("link", { name: "Evals" }).click()
   const table = page.getByTestId("evaluations-table")
   await expect(table).toContainText("gateway-external")
