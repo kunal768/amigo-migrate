@@ -20,7 +20,12 @@ def _sample_filter(cfg: Config, table: Table) -> str:
 
 
 def _orphan_condition(table: Table) -> str:
-    return table.quarantine.orphan_condition if table.quarantine else "false"
+    """The table's quarantine rule. A rule that comes out NULL (a comparison with a NULL column) means
+    "load the row", as a WHERE clause in a transform reads it; without the coalesce such a row would
+    count as neither loaded nor quarantined, because NOT (NULL) is NULL too."""
+    if not table.quarantine:
+        return "false"
+    return f"coalesce(({table.quarantine.orphan_condition}), false)"
 
 
 def source_digest_sql(cfg: Config, table: Table, with_rows: bool = True) -> str:

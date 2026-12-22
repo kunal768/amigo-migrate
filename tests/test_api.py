@@ -124,6 +124,7 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("DELETE", "/api/admin/tokens/tok_nope", None, "admin"),
     ("GET", "/api/admin/settings", None, "admin"),
     ("PUT", "/api/admin/settings", {"separation_of_duties": True}, "admin"),
+    ("PUT", "/api/setup/source", {"kind": "nope"}, "admin"),
     ("GET", "/api/admin/connections", None, "admin"),
     ("GET", "/api/admin/endpoints", None, "admin"),
     ("PUT", "/api/admin/endpoints/local-ollama", {"unknown_field": 1}, "admin"),

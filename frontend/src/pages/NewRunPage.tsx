@@ -43,7 +43,10 @@ export function NewRunPage() {
   const [endpoint, setEndpoint] = useState<string | null>(null)
   const [task, setTask] = useState("demo")
   const [policy, setPolicy] = useState<Policy>("masked")
-  const [dryRun, setDryRun] = useState(params.get("dry") === "1")
+  // A project's first run is a dry run unless someone turns it off: ?dry=1 or ?dry=0 decides, else whether a run exists yet.
+  const [dryChoice, setDryRun] = useState<boolean | null>(params.get("dry") === "1" ? true : params.get("dry") === "0" ? false : null)
+  const firstRun = onboarding.data ? !onboarding.data.steps.find((x) => x.id === "first_run")?.done : true
+  const dryRun = dryChoice ?? firstRun
   // Start on the project's own checker config (demo projects call theirs "demo").
   const projectConfig = (onboarding.data?.steps.find((x) => x.id === "tables")?.detail as { config?: string } | undefined)?.config
   const config = picked ?? (projectConfig && catalog.data?.configs.some((x) => x.name === projectConfig) ? projectConfig : "demo")

@@ -368,6 +368,11 @@ class AuthStore:
         self._q("INSERT INTO settings (key, value) VALUES ('connection_tests', ?) "
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tests),))
 
+    def forget_connection_tests(self, slots: list[str]) -> None:
+        tests = {k: v for k, v in self.connection_tests().items() if k not in slots}
+        self._q("INSERT INTO settings (key, value) VALUES ('connection_tests', ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tests),))
+
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise AuthError(f"unknown setting {key!r}")

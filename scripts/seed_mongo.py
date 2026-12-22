@@ -10,7 +10,7 @@ Deterministic: the same scale gives the same documents. Mixed on purpose, becaus
     string, its sku a string or a number
   - some documents carry fields no target column uses (tags, notes, a nested shipping object)
 
-  uv run python scripts/seed_mongo.py              # SOURCE_MONGODB_URI, database shop
+  uv run python scripts/seed_mongo.py              # MONGODB_ADMIN_URI (a user that can write), database shop
   AMIGO_SEED_SCALE=0.1 uv run python scripts/seed_mongo.py
 """
 
@@ -90,7 +90,8 @@ def seed(db, scale: float) -> int:
 def main() -> int:
     import pymongo
 
-    uri = os.environ.get("SOURCE_MONGODB_URI", "mongodb://localhost:27017")
+    # Amigo's own login (SOURCE_MONGODB_URI) can only read, so the seed writes as the admin user.
+    uri = os.environ.get("MONGODB_ADMIN_URI", "mongodb://amigo_admin:amigo_admin@localhost:27017/?authSource=admin")
     scale = float(os.environ.get("AMIGO_SEED_SCALE", "1"))
     client = pymongo.MongoClient(uri, tz_aware=True)
     n = seed(client[DATABASE], scale)

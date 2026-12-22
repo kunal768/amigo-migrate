@@ -169,7 +169,10 @@ def seed(state_db: Path, configs: Path, models: Path) -> dict:
     print(f"seeded {evaluation}", flush=True)
 
     return {"rolled_back": rolled, "tool_text": tool_text, "failed": failed, "dry": dry, "awaiting": awaiting,
-            "evaluation": evaluation, "password": PASSWORD}
+            "evaluation": evaluation, "password": PASSWORD,
+            # Setup's source switch clears the saved source login; the test reconnects it with this.
+            # The local Docker reader's URL; .seed.json is git-ignored.
+            "source_url": os.environ.get("SOURCE_DSN", "")}
 
 
 def main() -> int:
@@ -211,9 +214,13 @@ def main() -> int:
 
     import uvicorn
 
+    # Connections saved from the UI (Setup) go to this scratch folder's .env, never the checkout's.
+    from amigo import settings
     from amigo.api.app import create_app
 
-    app = create_app(state_db=state_db, models_path=models, configs_dir=configs, ui_dist=REPO / "frontend" / "dist")
+    settings.PROJECT_ROOT = work
+    app = create_app(state_db=state_db, models_path=models, configs_dir=configs, tasks_dir=REPO / "tasks",
+                     ui_dist=REPO / "frontend" / "dist")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 

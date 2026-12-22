@@ -6,7 +6,7 @@ import {
   ArrowLeft, ArrowRight, BookOpen, Bot, Circle, CircleCheck, CircleX, Database, KeyRound, Loader2, Lock, Play, Plus, Table2,
 } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
-import { useOnboarding, stepHint, type Onboarding, type StepId } from "@/lib/onboarding"
+import { useOnboarding, sourceOf, stepHint, type Onboarding, type SourceInfo, type StepId } from "@/lib/onboarding"
 import { useMe } from "@/components/AppShell"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -52,8 +52,8 @@ export function SetupPage() {
           You can see where setup stands. Changing it needs the admin role, so ask an admin to finish the open steps.
         </p>
       )}
-      <div className="mt-6 grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <nav aria-label="Setup steps" data-tour="setup-steps">
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <nav aria-label="Setup steps" data-tour="setup-steps" className="min-w-0">
           <ol className="flex gap-2 overflow-x-auto lg:flex-col">
             {STEPS.map((s, i) => {
               const step = onboarding.data?.steps.find((x) => x.id === s.id)
@@ -102,7 +102,7 @@ function StepIntro({ title, children, done, hint }: { title: string; children: R
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-xl font-semibold">{title}</h2>
         {done !== undefined && (
-          <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", done ? "bg-ok/10 text-ok" : "bg-muted text-muted-foreground")}>
+          <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", done ? "bg-ok-soft text-foreground" : "bg-muted text-muted-foreground")}>
             {done ? "Done" : "To do"}
           </span>
         )}
@@ -173,8 +173,7 @@ function Supported({ sourceKind, config }: { sourceKind: string; config: string 
       </dl>
       <p className="mt-2 text-[13px] text-muted-foreground">
         This project reads from <strong className="text-foreground">{sourceKind === "mongodb" ? "MongoDB" : "PostgreSQL"}</strong>, as{" "}
-        <code className="font-mono text-[12px]">configs/{config}.toml</code> says. To switch, set{" "}
-        <code className="font-mono text-[12px]">[source] kind = "{sourceKind === "mongodb" ? "postgres" : "mongodb"}"</code> there.{" "}
+        <code className="font-mono text-[12px]">configs/{config}.toml</code> says. An admin can switch it on the Source card.{" "}
         <a className="text-primary underline underline-offset-2" href={`${DOCS}/mongodb.md`} target="_blank" rel="noreferrer">MongoDB sources</a>
       </p>
     </section>
@@ -183,8 +182,8 @@ function Supported({ sourceKind, config }: { sourceKind: string; config: string 
 
 function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
   const step = data.steps.find((s) => s.id === "connections")!
-  const tables = data.steps.find((s) => s.id === "tables")!.detail as { config?: string; source_kind?: string }
-  const kind = tables.source_kind ?? "postgres"
+  const source = sourceOf(data)
+  const kind = source.kind
   const conns = useQuery({ queryKey: ["admin-conns"], queryFn: () => api.get<Conn[]>("/admin/connections"), enabled: admin })
   const dbs = databases(kind)
   return (
@@ -192,7 +191,7 @@ function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
       <StepIntro title="Connect your databases" done={step.done} hint={stepHint(step)}>
         <p>Three databases: the source you migrate from, staging for dry runs, and the target where the data goes. They can live on one server or on several.</p>
       </StepIntro>
-      <Supported sourceKind={kind} config={tables.config ?? "migration"} />
+      <Supported sourceKind={kind} config={source.config} />
       {!admin && (
         <ul className="space-y-2">
           {dbs.map((db) => {
@@ -209,14 +208,70 @@ function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
       {admin && conns.isLoading && <Skeleton className="h-64" />}
       {admin && conns.data && (
         <div className="space-y-3">
-          {dbs.map((db) => <DatabaseCard key={db.id} db={db} conns={conns.data} />)}
+          {dbs.map((db) => <DatabaseCard key={`${db.id}-${kind}`} db={db} conns={conns.data}
+            source={db.id === "source" ? source : undefined} />)}
         </div>
       )}
     </div>
   )
 }
 
-function DatabaseCard({ db, conns }: { db: Db; conns: Conn[] }) {
+/** The Source card's engine choice: PostgreSQL or MongoDB (with its database). Saved in the project's checker config. */
+function SourceKind({ source }: { source: SourceInfo }) {
+  const qc = useQueryClient()
+  const [choice, setChoice] = useState<SourceInfo["kind"]>(source.kind)
+  const [database, setDatabase] = useState(source.database ?? "")
+  const switching = choice !== source.kind
+  const changed = switching || (choice === "mongodb" && database.trim() !== (source.database ?? ""))
+  const save = useMutation({
+    mutationFn: () => api.put<{ kind: string; cleared_login: string[]; config_error: string | null }>("/setup/source",
+      { kind: choice, database: choice === "mongodb" ? database.trim() : undefined }),
+    onSuccess: (r) => {
+      for (const key of ["onboarding", "admin-conns", "catalog"]) qc.invalidateQueries({ queryKey: [key] })
+      toast.success(r.kind === "mongodb" ? `The source is now MongoDB, database ${database.trim()}.` : "The source is now PostgreSQL.")
+      if (r.config_error) toast.warning("The tables in the checker config are written for the other kind of source. The Tables step says what to change.")
+    },
+    onError: fail,
+  })
+  const options = [{ id: "postgres", label: "PostgreSQL" }, { id: "mongodb", label: "MongoDB" }] as const
+  return (
+    <form className="space-y-3 border-t border-border p-4" data-testid="source-kind" onSubmit={(e) => { e.preventDefault(); if (changed) save.mutate() }}>
+      <div className="flex flex-wrap items-center gap-3">
+        <span id="source-kind-label" className="text-[13px] font-medium">Reads from</span>
+        <div role="radiogroup" aria-labelledby="source-kind-label" className="inline-flex rounded-lg border border-border p-0.5">
+          {options.map((o) => (
+            <label key={o.id} className={cn("cursor-pointer rounded-md px-3 py-1.5 text-[13px] has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+              choice === o.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
+              <input type="radio" name="source-kind" value={o.id} checked={choice === o.id} onChange={() => setChoice(o.id)} className="sr-only" />
+              {o.label}
+            </label>
+          ))}
+        </div>
+        {choice === "mongodb" && (
+          <div className="flex items-center gap-2">
+            <Label htmlFor="source-database" className="text-[13px]">Database</Label>
+            <Input id="source-database" value={database} onChange={(e) => setDatabase(e.target.value)} className="h-9 w-44 font-mono" autoComplete="off" spellCheck={false} placeholder="shop" />
+          </div>
+        )}
+      </div>
+      {changed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/60 p-3 text-[13px]">
+          <p className="min-w-0 flex-1">
+            {switching
+              ? <>Switching changes <code className="font-mono text-[12px]">[source]</code> in <code className="font-mono text-[12px]">configs/{source.config}.toml</code> and clears the saved source login, so you connect and test the new one.</>
+              : <>Saves the database name in <code className="font-mono text-[12px]">configs/{source.config}.toml</code>.</>}
+          </p>
+          <Button type="submit" disabled={save.isPending || (choice === "mongodb" && !database.trim())}>
+            {save.isPending && <Loader2 className="animate-spin" />} {switching ? `Switch to ${choice === "mongodb" ? "MongoDB" : "PostgreSQL"}` : "Save database"}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => { setChoice(source.kind); setDatabase(source.database ?? "") }}>Cancel</Button>
+        </div>
+      )}
+    </form>
+  )
+}
+
+function DatabaseCard({ db, conns, source }: { db: Db; conns: Conn[]; source?: SourceInfo }) {
   const qc = useQueryClient()
   const slots = db.logins.map((l) => conns.find((c) => c.name === l.slot)).filter((c): c is Conn => !!c)
   const configured = slots.length === db.logins.length && slots.every((c) => c.configured && !c.invalid)
@@ -276,6 +331,7 @@ function DatabaseCard({ db, conns }: { db: Db; conns: Conn[] }) {
           </Button>
         </div>
       </div>
+      {source && <SourceKind source={source} />}
       {shown.length > 0 && !open && <div className="space-y-2 px-4 pb-4">{shown.map(([slot, r]) => <LoginResult key={slot} label={db.logins.find((l) => l.slot === slot)!.label} result={r} />)}</div>}
       {open && (
         <form className="space-y-4 border-t border-border p-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>

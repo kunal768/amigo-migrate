@@ -37,3 +37,111 @@ Branch `pivot/m0-baseline`, from `main` at d2aa4ab (PR #57 merged).
   stays what the test expects.
 
 Gate: passes.
+
+## Milestone 1: open bugs from the real-data test (2026-12-22)
+
+Branch `pivot/m1-real-data-bugs`, from `pivot/m0-baseline`.
+
+### NULL quarantine rule, both checkers
+
+- `amigo/checker/queries.py` `_orphan_condition` and `checker-go/sql.go` `orphanCondition` now return
+  `coalesce((<rule>), false)`: a rule that comes out NULL means "load the row". One line in
+  docs/config.md.
+- Test fixture `tests/null_rule.py`: the demo's orders rule plus `OR (customer's email) LIKE
+  '%@test.invalid'`, which is NULL for orders of customers with a NULL email and never true. The
+  test first asserts the rule really is NULL for some source rows.
+- `tests/test_verify.py`: loading those rows passes (pipeline and verify mode); a planted transform
+  that quarantines them fails `orders.quarantine` (naming the wrongly quarantined keys) and
+  `orders.content_hash`. With the old `queries.py` restored for one run, the first test fails
+  (`assert report.passed`), so it catches the bug.
+- `tests/test_go_checker.py`: the same two cases through the Go binary; the reports match check by
+  check.
+
+### MongoDB read-only check
+
+- `amigo/connections.py` `test_mongodb` runs `connectionStatus` with `showPrivileges: true` on the
+  source database (from the checker config's `[source] database`, else the URI's path). Refused, in
+  the same shape as `test_postgres` (`ok: False, not_read_only: True`, with a hint to grant only
+  `read`): a write role (`readWrite`, `dbOwner`, `dbAdmin`, `root`, `*AnyDatabase`, `restore`...)
+  on the source database or server-wide, any privilege with `insert`, `update`, `remove`,
+  `createCollection`, `dropCollection`, `dropDatabase` (and `createIndex`, `dropIndex`, `collMod`,
+  `renameCollectionSameDB`, `convertToCapped`, `bypassDocumentValidation`) on it, and a connection
+  with no authenticated user (no access control, or not logged in). Write access to another database
+  doesn't count when the source database is known.
+- `refuse_unless_connected` now rechecks a MongoDB source at run start (it skipped it before).
+- Tests: `tests/test_mongodb_readonly.py`, with a fake client (read role, readWrite, a custom role
+  with insert, writes to another database, no auth), the API run-start refusal, and two live tests:
+  a connection that isn't logged in is refused (CI's server and the compose one), and on the compose
+  server `amigo_reader` passes while `amigo_admin` (root) is refused.
+- **Decision: the compose `mongo` service now runs with access control.** Without it every MongoDB
+  run against the documented demo would be refused by the new check. `seed/mongo_roles.js` creates
+  `amigo_reader` with the `read` role on `shop` and `pagila` on a fresh volume; the seed script
+  writes as `amigo_admin` (`MONGODB_ADMIN_URI`). `.env.example` and docs/mongodb.md say so. The
+  local volume was kept: the two users were created while the server still ran without auth, then it
+  was restarted with `--auth`. Live check: `amigo_reader` can't insert (OperationFailure).
+- CI's MongoDB service still has no users; nothing in CI starts a MongoDB run, so nothing changes
+  there.
+
+### Setup switches the source between PostgreSQL and MongoDB
+
+- `PUT /api/setup/source {kind, database}`: admin only, audited (`source_changed`,
+  `source_change_rejected`), rewrites only the `[source]` table of the project's checker config with
+  tomlkit (added at the end when missing; comments and order kept; a test diffs the file).
+  Switching kind removes the saved login of the old kind from `.env` (`envfile.unset_values`) and
+  forgets both source slots' last test results.
+- **Decision: the switch validates `[source]`, not the whole config.** The demo's and the
+  `amigo init` template's tables are written for PostgreSQL (key `id`, SQL expressions), so with
+  `kind = "mongodb"` the file no longer validates ("customers: a MongoDB table is keyed on _id").
+  Refusing would make the switch unusable for exactly the configs a new user has. The response
+  carries `config_error`, the onboarding Tables step shows it, and runs can't start until the tables
+  fit. Onboarding and the run-start check now read `[source]` from the TOML directly
+  (`configs.read_source`), so a config with invalid tables still reports the right kind.
+- UI: a "Reads from: PostgreSQL / MongoDB" radio group on the Source card, a Database field for
+  MongoDB, and a note before switching that it clears the saved source login.
+  `frontend/src/lib/onboarding.ts` has `sourceOf()`, and the Tables hint names the source.
+- The e2e server now keeps `.env` writes in its scratch folder (`settings.PROJECT_ROOT = work`);
+  before, a connection saved in a browser test would have been written to the checkout's `.env`.
+- Tests: API (switch, comments kept, login and test results cleared, database-only change keeps the
+  login, validation, admin only, audit) and an e2e step that switches to MongoDB, sees the Tables
+  step's error, switches back and reconnects the source.
+- The Setup databases step is now in the screenshot set (`setup_databases`,
+  `setup_source_mongodb`). That exposed two older problems, fixed: the page overflowed by 68 px at
+  390 px wide (the step list's grid column had no `min-w-0`), and the "Done" badge failed axe colour
+  contrast in light mode.
+
+### Smaller fixes
+
+- New run: Dry run is on by default while the project has no run yet (`?dry=1` / `?dry=0` still
+  decide).
+- Run page header: tokens and cost are summed from `model_call` events while the run is going
+  (`frontend/src/lib/usage.ts`, with a Vitest test), and the run row's totals are used once it has
+  them.
+- CLI: `main()` prints connection, config (pydantic, TOML, missing file), engine, cutover, run and
+  verify refusals and model/budget errors as one line with a hint and exits 2. `--debug` or
+  `AMIGO_DEBUG=1` shows the traceback; an unexpected exception (a bug) always does.
+- **Decision: a verified `amigo load` is not cleared by `amigo load`.** A verified full load is
+  waiting for a person's decision, the same as an orchestrated run in AWAITING_APPROVAL; a new load
+  that silently dropped it would skip that decision. Added `amigo reject <run_id> --reason ... --user
+  ...`, and the engine's refusal now names it: "resume or abandon a loading run; finalize a loaded
+  one; cut over or reject a verified one".
+- Review asked whether `amigo reject` needs the same permission and writes the same audit entry as
+  Reject on the run page. The first version did neither (no user at all), so it was changed before
+  the commit. It now signs in with the user's password through `AuthStore.login` (same throttling and
+  lockout; `login_failed` / `login_blocked` audited), revokes that session at once, needs the
+  `decide` permission (approver; refusal audited as `denied` with `permission: decide`), applies
+  separation of duties to `mig-` runs (refusal audited as `denied`, `reason: separation_of_duties`),
+  then calls `Orchestrator.reject` (mig-) or `cutover.reject` (run-) and audits `rejected` with the
+  user, the approver role, the run, the reason and (mig-) the config hash: the run page's entry, plus
+  `via: cli`. Tests: operator refused, approver rejects, wrong password, separation of duties.
+  `amigo cutover --approved-by` still takes a name without checking it; left for a later milestone
+  and noted as an open item.
+- Docs: CHANGELOG (Unreleased) and a docs/mongodb.md section for a compose `mongo` volume made
+  before access control: add the two users and keep the documents (checked on a throwaway
+  `mongo:7 --auth` container: the users are created and the Source test then passes), or start
+  fresh.
+
+### Other
+
+- The Dec 22 files `configs/pagila*.toml` and `tasks/pagila*.md` were moved out of the demo project
+  (they made the catalog test fail) into `bench/reference/pagila/` and `bench/reference/pagila-mongo/`
+  for milestone 2.

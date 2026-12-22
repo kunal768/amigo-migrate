@@ -51,6 +51,27 @@ def set_values(path: Path, values: dict[str, str]) -> None:
     os.environ.update(values)
 
 
+def unset_values(path: Path, keys: list[str]) -> None:
+    """Remove settings: their `KEY=...` lines go (commented-out lines stay), and so do their values in
+    os.environ. Other lines, comments and order are kept."""
+    if path.exists():
+        lines = path.read_text().splitlines()
+        kept = [line for line in lines
+                if not ((m := re.match(r"^\s*([A-Z][A-Z0-9_]*)\s*=", line)) and m.group(1) in keys)]
+        if kept != lines:
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".env.", suffix=".tmp")
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write("\n".join(kept) + "\n")
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+    for key in keys:
+        os.environ.pop(key, None)
+
+
 def _quote(value: str) -> str:
     """Bare when python-dotenv reads it back unchanged; single quotes otherwise."""
     if value and re.fullmatch(r"[A-Za-z0-9_./:@%+=,?&~-]+", value):

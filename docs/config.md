@@ -103,7 +103,7 @@ Every `source_table` must be in the same source schema.
 | Field | Meaning |
 | --- | --- |
 | `reason` | The reason recorded with each quarantined row. |
-| `orphan_condition` | SQL over `s` on the real source: true when the row must be set aside rather than loaded. The checker requires the quarantined keys to be exactly these. |
+| `orphan_condition` | SQL over `s` on the real source: true when the row must be set aside rather than loaded. The checker requires the quarantined keys to be exactly these. A rule that comes out NULL (a comparison with a NULL column, such as `s.return_date < s.rental_date` for a rental not yet returned) means the row is loaded, as a transform's `WHERE` reads it. |
 
 ### `[[invariants]]`
 

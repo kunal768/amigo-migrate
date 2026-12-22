@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A MongoDB source must prove it is read-only.** The Test button on the Source card, and every run
+  start, now ask the server (`connectionStatus` with `showPrivileges`) what the login may do, and refuse
+  one that can write to the source database (`readWrite`, `dbOwner`, `root`, or any privilege to insert,
+  update, remove, create or drop) and a server without access control. Before, the test only connected.
+- **The compose `mongo` service runs with access control.** A fresh volume gets `amigo_reader` (read
+  only) and `amigo_admin` (for `scripts/seed_mongo.py`, through the new `MONGODB_ADMIN_URI`).
+  **If you already have a `mongo` volume**, it has no users, and Amigo now refuses it: add the two users
+  and keep your documents, or start fresh, as [docs/mongodb.md](docs/mongodb.md#a-compose-mongodb-volume-from-before-access-control)
+  shows. Point `SOURCE_MONGODB_URI` at `amigo_reader` afterwards.
+- A quarantine rule that comes out NULL (a comparison with a NULL column) now means "load the row", in
+  both checkers. Before, such a row counted as neither loaded nor quarantined, and a correct transform
+  failed `content_hash`.
+- New run starts as a dry run until the project has had a run.
+- The CLI prints a connection, config or refusal error as one line with a hint; `--debug` or
+  `AMIGO_DEBUG=1` shows the traceback.
+
+### Added
+
+- **Switch the source between PostgreSQL and MongoDB on the Setup page** (`PUT /api/setup/source`,
+  admin only, audited). Only the `[source]` table of the checker config changes; switching clears the
+  saved source login.
+- **`amigo reject <run_id>`**: the run page's Reject from the command line, for an orchestrated run or a
+  verified `amigo load`. You sign in as an Amigo user with the approver role, separation of duties
+  applies, and the rejection is audited the same way. A verified load is no longer stuck: before, only
+  a cutover could clear it.
+- The run page shows tokens and cost while a run is going, not only at the end.
+
+### Fixed
+
+- The Setup page overflowed on a phone, and its "Done" badge failed colour contrast in light mode.
+
 ## [0.2.0] - 2026-12-22
 
 Amigo is now something you can install and point at your own databases: a

@@ -19,6 +19,20 @@ export function useOnboarding() {
   return useQuery({ queryKey: ["onboarding"], queryFn: () => api.get<Onboarding>("/onboarding"), staleTime: 10_000 })
 }
 
+export interface SourceInfo { kind: "postgres" | "mongodb"; database: string | null; config: string }
+
+/** What the project reads from: the [source] table of its checker config, as the tables step reports it. */
+export function sourceOf(data: Onboarding): SourceInfo {
+  const d = data.steps.find((s) => s.id === "tables")?.detail ?? {}
+  return {
+    kind: d.source_kind === "mongodb" ? "mongodb" : "postgres",
+    database: typeof d.source_database === "string" ? d.source_database : null,
+    config: typeof d.config === "string" ? d.config : "migration",
+  }
+}
+
+const ENGINE = { postgres: "PostgreSQL", mongodb: "MongoDB" } as const
+
 /** Plain words for what each step still needs, shown on the checklist. */
 export function stepHint(step: Onboarding["steps"][number]): string {
   const d = step.detail
@@ -37,9 +51,12 @@ export function stepHint(step: Onboarding["steps"][number]): string {
       if (d.needs_key) return `${String(d.default_endpoint)} needs an API key.`
       if (!d.tested) return `New runs use ${String(d.default_endpoint)}. Test it to check that it answers.`
       return `New runs use ${String(d.default_endpoint)} (${String(d.model)}), and it answered its test.`
-    case "tables":
-      if (d.error) return "The checker config has an error. Open the tables step to see it."
-      return step.done ? `${String(d.tables)} table${d.tables === 1 ? "" : "s"} in ${String(d.config)}.toml.` : "Describe at least one table."
+    case "tables": {
+      const engine = ENGINE[d.source_kind === "mongodb" ? "mongodb" : "postgres"]
+      const from = d.source_kind === "mongodb" && d.source_database ? `${engine} (${String(d.source_database)})` : engine
+      if (d.error) return `The checker config has an error (its source is ${from}). Open the tables step to see it.`
+      return step.done ? `${String(d.tables)} table${d.tables === 1 ? "" : "s"} in ${String(d.config)}.toml, read from ${from}.` : "Describe at least one table."
+    }
     case "first_run":
       return step.done ? "You've started a run." : "A dry run loads a sample into staging and never touches the target."
   }

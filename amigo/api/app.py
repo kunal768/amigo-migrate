@@ -108,6 +108,11 @@ class SetupBody(BaseModel):
     password: str
 
 
+class SourceBody(BaseModel):
+    kind: str
+    database: str | None = None
+
+
 class StartRunBody(BaseModel):
     config: str = "demo"
     task: str = "demo"
@@ -345,12 +350,7 @@ def create_app(
 
     def missing_connections(config_file: Path, *, verify: bool = False) -> list[str]:
         """The connections a run (or a verification) needs that aren't set yet, by title."""
-        from amigo.checker.config import load_config
-
-        try:
-            kind = load_config(config_file).source.kind
-        except (ValueError, OSError):
-            kind = "postgres"
+        kind = source_of(config_file)[0]
         names = ["source_mongodb" if kind == "mongodb" else "source", "target_read"]
         if not verify:
             names += ["staging", "staging_read"]
@@ -360,6 +360,10 @@ def create_app(
             missing.append(writer_setup.SLOT.title)
         return missing
 
+    def source_of(config_file: Path) -> tuple[str, str | None]:
+        """A checker config's source kind and (MongoDB) database, from [source] even if its tables don't validate."""
+        return config_edit.read_source(config_file)
+
     def refuse_unless_connected(config_file: Path, *, verify: bool = False) -> None:
         if missing := missing_connections(config_file, verify=verify):
             raise HTTPException(409, {"message": "Connect these databases first, on the Setup page: "
@@ -367,16 +371,12 @@ def create_app(
         # Grants change after setup (a restored dump can grant CREATE on public to everyone), so the
         # read-only logins are checked again at every start. A database that is down is left to the
         # run itself, which reports it.
-        from amigo.checker.config import load_config
-
-        try:
-            postgres_source = load_config(config_file).source.kind != "mongodb"
-        except (ValueError, OSError):
-            postgres_source = True
-        reads = (["source"] if postgres_source else []) + (["target_read"] if verify else ["staging_read", "target_read"])
+        kind, database = source_of(config_file)
+        reads = ["source_mongodb" if kind == "mongodb" else "source"] + (
+            ["target_read"] if verify else ["staging_read", "target_read"])
         for name in reads:
             slot = connections.SLOTS[name]
-            result = connections.test(slot)
+            result = connections.test(slot, database=database if slot.kind == "mongodb" else None)
             record_test(name, result)
             if result.get("not_read_only"):
                 raise HTTPException(409, {"message": f"{slot.title}: {result['message']}", "setup": True,
@@ -429,10 +429,9 @@ def create_app(
         steps = []
         config_name = settings.project().get("config", "migration")
         config_file = configs_dir / f"{config_name}.toml"
-        source_kind, config_error, tables = "postgres", None, 0
+        (source_kind, source_database), config_error, tables = source_of(config_file), None, 0
         try:
-            cfg = load_config(config_file)
-            source_kind, tables = cfg.source.kind, len(cfg.tables)
+            tables = len(load_config(config_file).tables)
         except (ValueError, OSError) as exc:
             config_error = str(exc)[:300]
         wanted = ["source_mongodb" if source_kind == "mongodb" else "source", "staging", "staging_read",
@@ -460,7 +459,7 @@ def create_app(
         steps.append({"id": "tables", "title": "Describe the tables to migrate",
                       "done": config_error is None and tables > 0,
                       "detail": {"config": config_name, "tables": tables, "error": config_error,
-                                 "source_kind": source_kind}})
+                                 "source_kind": source_kind, "source_database": source_database}})
         # Runs need the databases, a usable model and valid tables. An untested model shows as open on the
         # checklist but doesn't block a run.
         ready = steps[0]["done"] and model_ok and steps[2]["done"]
@@ -900,12 +899,45 @@ def create_app(
         slot = connection_slot(name)
         values = body.model_dump(exclude_none=True) if body else None
         try:
-            result = writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(slot, values)
+            database = source_of(configs_dir / f"{settings.project().get('config', 'migration')}.toml")[1]
+            result = writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(
+                slot, values, database=database if slot.kind == "mongodb" else None)
         except (connections.ConnectionDetailsError, psycopg.ProgrammingError) as exc:
             return {"ok": False, "message": str(exc)}
         if not values:  # a test of the saved connection: Setup's checklist goes by its result
             record_test(name, result)
         return result
+
+    @app.put("/api/setup/source")
+    def put_source(body: SourceBody, ctx=Depends(require("admin"))):
+        """Switch the project's source between PostgreSQL and MongoDB: rewrites only the [source] table of
+        its checker config. Switching kind clears the saved source login, and either source's last Test."""
+        who, role = ctx
+        name = settings.project().get("config", "migration")
+        try:
+            path = config_edit.config_path(configs_dir, name)
+            old_kind = source_of(path)[0]
+            diff = config_edit.set_source(path, body.kind, body.database)
+        except config_edit.ConfigEditError as exc:
+            audit(who, role, "source_change_rejected", config=name, kind=body.kind, reason=str(exc))
+            raise HTTPException(400, str(exc)) from None
+        cleared = []
+        if old_kind != body.kind:
+            slot = connections.SLOTS["source_mongodb" if old_kind == "mongodb" else "source"]
+            connections.clear(slot)
+            cleared.append(slot.name)
+        auth.forget_connection_tests(["source", "source_mongodb"])
+        from amigo.checker.config import load_config
+
+        try:
+            load_config(path)
+            config_error = None
+        except (ValueError, OSError) as exc:  # tables written for the other kind of source
+            config_error = str(exc)[:300]
+        kind, database = source_of(path)
+        audit(who, role, "source_changed", config=name, kind=kind, database=database, cleared_login=cleared, diff=diff)
+        return {"config": name, "kind": kind, "database": database, "cleared_login": cleared,
+                "config_error": config_error, "diff": diff}
 
     @app.get("/api/admin/endpoints")
     def list_endpoints(_=Depends(require("admin"))):

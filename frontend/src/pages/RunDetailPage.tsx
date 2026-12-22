@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Gate } from "@/components/Gate"
 import type { Run, RunEvent } from "@/lib/types"
 import { useRunEvents } from "@/lib/sse"
+import { liveUsage } from "@/lib/usage"
 import { useMe } from "@/components/AppShell"
 import { ConfigHash, PolicyBadge, StateBadge } from "@/components/run/badges"
 import { FailureBanner } from "@/components/run/FailureBanner"
@@ -65,6 +66,7 @@ export function RunDetailPage() {
   if (run.isLoading) return <div className="space-y-3 p-6"><Skeleton className="h-8 w-80" /><Skeleton className="h-64" /></div>
   if (run.isError || !run.data) return <p className="p-6 text-bad">Couldn't load run {id}.</p>
   const r = run.data
+  const usage = liveUsage(r, events)
 
   return (
     <>
@@ -87,7 +89,7 @@ export function RunDetailPage() {
           <p className="text-[12px] text-muted-foreground">
             Started by <span className="text-foreground">{r.started_by ?? "–"}</span>{" "}
             <time dateTime={r.created_at} title={exactTime(r.created_at)}>{relativeTime(r.created_at)}</time>
-            {" · "}attempt {r.attempt} of {r.max_attempts} · {num(r.tokens)} tokens · {usd(r.cost_usd)} · {duration(r.wall_seconds)}
+            {" · "}attempt {r.attempt} of {r.max_attempts} · <span data-testid="run-tokens">{num(usage.tokens)} tokens</span> · {usd(usage.cost)} · {duration(r.wall_seconds)}
           </p>
           {r.interrupted && <ResumeBar run={r} canResume={!!me?.roles.includes("operator")} />}
         </header>

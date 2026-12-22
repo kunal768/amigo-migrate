@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test"
 
 /** Chunk counts and sampled chunks, read from the source database by scripts/e2e_server.py (tests/scale.py). */
 export interface Expected { chunks: { customers: number; orders: number }; sample_seqs: { customers: number[]; orders: number[] } }
-export interface Seeds { rolled_back: string; tool_text: string; failed: string; dry: string; awaiting: string; evaluation: string; password: string; expected: Expected }
+export interface Seeds { rolled_back: string; tool_text: string; failed: string; dry: string; awaiting: string; evaluation: string; password: string; source_url: string; expected: Expected }
 export const seeds = (): Seeds => JSON.parse(readFileSync(new URL("./.seed.json", import.meta.url), "utf8"))
 
 export async function setTheme(page: Page, theme: "dark" | "light") {

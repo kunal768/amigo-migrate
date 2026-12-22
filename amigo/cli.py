@@ -10,6 +10,7 @@ an engine run.
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -20,13 +21,61 @@ from amigo.engine.connections import DESTINATIONS
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    _project_defaults(args)
-    return COMMANDS[args.command](args)
+    try:
+        _project_defaults(args)
+        return COMMANDS[args.command](args)
+    except Exception as exc:
+        # Connection, config and refusal errors are the user's to fix: one line and a hint. A traceback is
+        # for --debug (or AMIGO_DEBUG=1), and for anything else, which is a bug in Amigo.
+        message = None if args.debug or os.environ.get("AMIGO_DEBUG") == "1" else known_error(exc)
+        if message is None:
+            raise
+        print(f"amigo {args.command}: {message}", file=sys.stderr)
+        return 2
+
+
+def known_error(exc: Exception) -> str | None:
+    """One line (and a hint) for an error a user can fix, or None for one that needs a traceback."""
+    import tomllib
+
+    import psycopg
+    import pydantic
+
+    from amigo.agent.budget import BudgetExceeded
+    from amigo.checker.verify import VerifyRefused
+    from amigo.cutover import CutoverError
+    from amigo.engine.runner import EngineError
+    from amigo.engine.transform import TransformError
+    from amigo.models.base import ModelError
+    from amigo.orchestrator.runner import RunRefused
+    from amigo.orchestrator.states import InvalidTransition
+
+    first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    if isinstance(exc, psycopg.OperationalError):
+        return (f"couldn't connect to a database: {first}. Check the connection strings in .env (or on the Setup "
+                "page) and that the databases are running: docker compose up -d --wait")
+    if isinstance(exc, psycopg.errors.InsufficientPrivilege):
+        return f"the database refused: {first}. Check the role's grants (docs/security.md)."
+    if isinstance(exc, pydantic.ValidationError):
+        return f"invalid config: {first}: {exc.errors()[0]['msg'] if exc.errors() else ''}. See docs/config.md."
+    if isinstance(exc, tomllib.TOMLDecodeError):
+        return f"a TOML file doesn't parse: {first}"
+    if isinstance(exc, FileNotFoundError):
+        return f"no such file: {exc.filename or first}"
+    if isinstance(exc, (EngineError, CutoverError, RunRefused, VerifyRefused, TransformError, InvalidTransition)):
+        return first + (". amigo status <run_id> shows a run." if isinstance(exc, (EngineError, CutoverError)) else "")
+    if isinstance(exc, (BudgetExceeded, ModelError)):
+        return f"{type(exc).__name__}: {first}"
+    if isinstance(exc, RuntimeError) and " is not set" in first:  # settings: a connection string is missing
+        return f"{first}. Set it in the project's .env, or connect the database on the Setup page."
+    return None
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="amigo", description="Chunked, verified data migrations.")
     parser.add_argument("--version", action="version", version=f"amigo {__version__}")
+    parser.add_argument("--debug", action="store_true",
+                        help="show a traceback for every error (also AMIGO_DEBUG=1)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("init", help="create a project folder: amigo.toml, a checker config, a task and a .env template")
@@ -89,6 +138,17 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_)
         p.add_argument("run_id")
         _add_db(p)
+
+    p = sub.add_parser("reject", help="reject a verified full load: drop its app_next (needs an approver)",
+                       description="Reject a run waiting for approval, as Reject on its run page does: you sign in "
+                                   "as an Amigo user with the approver role, separation of duties applies, and the "
+                                   "rejection (or the refusal) goes into the audit log. Works for an orchestrated "
+                                   "run (mig-...) and for a verified `amigo load` (run-...).")
+    p.add_argument("run_id")
+    p.add_argument("--reason", required=True, help="why it is rejected (kept in the audit log)")
+    p.add_argument("--user", required=True, help="your Amigo username; it needs the approver role")
+    p.add_argument("--password-env", help="read the password from this environment variable (else prompt)")
+    _add_db(p)
 
     p = sub.add_parser("verify", help="check a migration that another tool loaded (no agent, no engine)",
                        description="Run the checker against a target schema loaded by another tool. Both roles "
@@ -353,6 +413,58 @@ def cmd_abandon(args) -> int:
     return 0
 
 
+def cmd_reject(args) -> int:
+    """The CLI twin of Reject on the run page: the same permission (approver), the same separation of duties,
+    the same audit entries. A verified `amigo load` waits for this decision (or a cutover); a new load never
+    clears it."""
+    import getpass
+
+    from amigo import settings
+    from amigo.auth import AuthError, AuthStore, LoginBlocked
+    from amigo.cutover import reject
+    from amigo.orchestrator.store import Store
+
+    auth, store = AuthStore(settings.state_db_path()), Store(settings.state_db_path())
+    client = "local-cli"
+    password = os.environ.get(args.password_env, "") if args.password_env else getpass.getpass("Password: ")
+    try:
+        who, token = auth.login(args.user, password, client)
+    except LoginBlocked as exc:
+        store.add_audit(args.user, "-", "login_locked" if exc.newly_locked else "login_blocked", None,
+                        {"reason": exc.reason, "client": client})
+        print(f"amigo reject: {exc.reason}", file=sys.stderr)
+        return 1
+    except AuthError:
+        store.add_audit(args.user, "-", "login_failed", None, {"client": client})
+        print("amigo reject: invalid username or password", file=sys.stderr)
+        return 1
+    auth.revoke_token(auth.authenticate(token).token_id)  # one command, not a session
+    store.add_audit(who.username, ",".join(sorted(who.roles)), "login", None, {"client": client})
+    role = who.acting_role("decide")
+    if role is None:
+        store.add_audit(who.username, ",".join(sorted(who.roles)), "denied", args.run_id,
+                        {"permission": "decide", "command": "amigo reject"})
+        print(f"amigo reject: requires the 'decide' permission (approver); {who.username} has {sorted(who.roles)}",
+              file=sys.stderr)
+        return 1
+    if args.run_id.startswith("mig-"):
+        orch = _orchestrator()
+        run = orch.store.get_run(args.run_id)
+        if auth.get_settings()["separation_of_duties"] and run["started_by"] == who.username:
+            store.add_audit(who.username, role, "denied", args.run_id,
+                            {"reason": "separation_of_duties", "attempted": "reject"})
+            print("amigo reject: separation of duties: the user who started a run can't decide on it", file=sys.stderr)
+            return 1
+        run = orch.reject(args.run_id, who.username, args.reason)
+        store.add_audit(who.username, role, "rejected", args.run_id,
+                        {"reason": args.reason, "config_hash": run["config_hash"], "via": "cli"})
+    else:
+        reject(args.run_id, db=args.db)
+        store.add_audit(who.username, role, "rejected", args.run_id, {"reason": args.reason, "via": "cli", "db": args.db})
+    print(f"rejected {args.run_id}: its shadow schema is dropped, and a new load can start")
+    return 0
+
+
 def _schema_names(run_id: str, db: str) -> tuple[str, str, str]:
     from amigo.cutover import schemas
     from amigo.engine import ledger
@@ -543,7 +655,7 @@ def _engine_status(args) -> int:
 
 
 COMMANDS = {
-    "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon,
+    "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon, "reject": cmd_reject,
     "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
 }
 

@@ -5,14 +5,14 @@
 Every command reads the project folder ([config.md](../config.md)).
 
 ```text
-usage: amigo [-h] [--version]
-             {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,eval,cutover}
+usage: amigo [-h] [--version] [--debug]
+             {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,eval,cutover}
+  {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
@@ -25,6 +25,7 @@ positional arguments:
     rollback            swap the previous live schema back in
     discard-prev        drop the previous live schema, app_prev (asks you to retype the run id)
     status              show a run and its chunk counts
+    reject              reject a verified full load: drop its app_next (needs an approver)
     verify              check a migration that another tool loaded (no agent, no engine)
     prune               delete quarantined rows and chunk ledger rows of finished runs (audited)
     eval                measure how well a model endpoint writes transforms (dry runs on staging)
@@ -33,6 +34,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --version             show program's version number and exit
+  --debug               show a traceback for every error (also AMIGO_DEBUG=1)
 ```
 
 ## amigo init
@@ -215,6 +217,29 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --db {staging,target}
+```
+
+## amigo reject
+
+```text
+usage: amigo reject [-h] --reason REASON --user USER [--password-env PASSWORD_ENV]
+                    [--db {staging,target}]
+                    run_id
+
+Reject a run waiting for approval, as Reject on its run page does: you sign in as an Amigo user
+with the approver role, separation of duties applies, and the rejection (or the refusal) goes into
+the audit log. Works for an orchestrated run (mig-...) and for a verified `amigo load` (run-...).
+
+positional arguments:
+  run_id
+
+options:
+  -h, --help            show this help message and exit
+  --reason REASON       why it is rejected (kept in the audit log)
+  --user USER           your Amigo username; it needs the approver role
+  --password-env PASSWORD_ENV
+                        read the password from this environment variable (else prompt)
   --db {staging,target}
 ```
 

@@ -48,6 +48,7 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `GET` | `/api/admin/connections` | admin | The database connections and where each points, never with passwords |
 | `PUT` | `/api/admin/connections/{name}` | admin | Save a connection to the project's .env (a blank password keeps the saved one; audited) |
 | `POST` | `/api/admin/connections/{name}/test` | admin | Try a connection, the form's values or the saved ones: does it connect, and is a read-only role really read-only |
+| `PUT` | `/api/setup/source` | admin | Switch the project's source between PostgreSQL and MongoDB: rewrites only the [source] table of its checker config |
 | `GET` | `/api/admin/endpoints` | admin | Model endpoints from the models file (never keys) |
 | `POST` | `/api/admin/endpoints/{name}/key` | admin | Save an endpoint's API key to the project's .env |
 | `POST` | `/api/admin/endpoints/{name}/test` | admin | Send the endpoint one short request: does it answer, and can it make tool calls |

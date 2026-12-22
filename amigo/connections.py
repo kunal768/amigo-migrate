@@ -17,7 +17,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
 from amigo import settings
-from amigo.envfile import set_values
+from amigo.envfile import set_values, unset_values
 
 CONNECT_TIMEOUT_S = 5
 
@@ -115,14 +115,20 @@ def save(slot: Slot, values: dict) -> dict:
     return describe(slot)
 
 
+def clear(slot: Slot) -> None:
+    """Forget a saved connection (the project's .env and this process)."""
+    unset_values(settings.PROJECT_ROOT / ".env", [slot.env])
+
+
 def fingerprint(env: str) -> str | None:
     """A hash of the saved connection string: test results are kept per string, never the string."""
     dsn = os.environ.get(env)
     return hashlib.sha256(dsn.encode()).hexdigest()[:16] if dsn else None
 
 
-def test(slot: Slot, values: dict | None = None) -> dict:
-    """Try the connection (the form's values if given, else the saved one) and say what it can do."""
+def test(slot: Slot, values: dict | None = None, database: str | None = None) -> dict:
+    """Try the connection (the form's values if given, else the saved one) and say what it can do.
+    `database` is the MongoDB source database from the checker config, whose write access is checked."""
     if values and any(values.get(k) for k in ("url", "host")):
         dsn = merged(slot.env, values) if slot.kind == "postgres" else values["url"]
     else:
@@ -130,7 +136,7 @@ def test(slot: Slot, values: dict | None = None) -> dict:
     if not dsn:
         return {"ok": False, "message": "Not set yet."}
     if slot.kind == "mongodb":
-        return _test_mongodb(dsn)
+        return test_mongodb(dsn, database)
     return test_postgres(dsn, read_only=slot.read_only)
 
 
@@ -162,19 +168,83 @@ def test_postgres(dsn: str, *, read_only: bool) -> dict:
         return {"ok": False, "message": f"Connected, but a check failed: {type(exc).__name__}"}
 
 
-def _test_mongodb(uri: str) -> dict:
+# What a read-only MongoDB login must not be able to do on the source database, and the built-in roles
+# that allow some of it. A custom role is judged by its privileges, which connectionStatus lists.
+MONGO_WRITE_ACTIONS = frozenset({
+    "insert", "update", "remove", "createCollection", "dropCollection", "dropDatabase", "createIndex",
+    "dropIndex", "renameCollectionSameDB", "collMod", "convertToCapped", "bypassDocumentValidation",
+})
+MONGO_WRITE_ROLES = frozenset({
+    "readWrite", "dbOwner", "dbAdmin", "userAdmin", "root", "restore", "__system", "clusterAdmin",
+    "readWriteAnyDatabase", "dbAdminAnyDatabase", "userAdminAnyDatabase",
+})
+_MONGO_HINT = (" Give Amigo a user with only the read role on the source database, for example: "
+               "db.createUser({user: \"amigo_reader\", pwd: \"...\", roles: [{role: \"read\", db: \"<source>\"}]}).")
+
+
+def _mongo_client(uri: str):
+    """The MongoDB client for a connection test. Tests replace this with a fake."""
+    from pymongo import MongoClient
+
+    return MongoClient(uri, serverSelectionTimeoutMS=CONNECT_TIMEOUT_S * 1000)
+
+
+def mongo_write_access(status: dict, database: str | None) -> list[str]:
+    """What the logged-in user may change on `database` (any database when it is None), from
+    connectionStatus with showPrivileges: true. Empty means read-only."""
+    info = status.get("authInfo", status)
+
+    def on_source(db: str | None) -> bool:
+        return database is None or db in (database, "", None)
+
+    found = []
+    for role in info.get("authenticatedUserRoles", []):
+        name, db = role.get("role"), role.get("db")
+        if name in MONGO_WRITE_ROLES and (on_source(db) or name.endswith("AnyDatabase") or db == "admin"):
+            found.append(f"role {name} on {db}")
+    for privilege in info.get("authenticatedUserPrivileges", []):
+        resource = privilege.get("resource", {})
+        if resource.get("cluster"):
+            continue  # cluster actions (serverStatus, killop...) change no documents
+        if not (resource.get("anyResource") or on_source(resource.get("db"))):
+            continue
+        actions = sorted(MONGO_WRITE_ACTIONS & set(privilege.get("actions", [])))
+        if actions:
+            where = "any resource" if resource.get("anyResource") else (
+                f"{resource.get('db') or 'every database'}.{resource.get('collection') or '*'}")
+            found.append(f"{', '.join(actions)} on {where}")
+    return found
+
+
+def test_mongodb(uri: str, database: str | None = None) -> dict:
+    """Connect, then prove from the server's own answer that the login can only read the source database."""
     try:
-        from pymongo import MongoClient
         from pymongo.errors import PyMongoError
     except ImportError:
         return {"ok": False, "message": "MongoDB support isn't installed: pip install \"amigo-migrate[mongodb]\""}
+    database = database or describe_dsn(uri, "mongodb").get("database")
     try:
-        client = MongoClient(uri, serverSelectionTimeoutMS=CONNECT_TIMEOUT_S * 1000)
-        version = client.server_info().get("version", "?")
-        client.close()
-        return {"ok": True, "message": f"Connected to MongoDB {version}."}
+        client = _mongo_client(uri)
+        try:
+            version = client.server_info().get("version", "?")
+            status = client[database or "admin"].command({"connectionStatus": 1, "showPrivileges": True})
+        finally:
+            client.close()
     except PyMongoError as exc:
         return {"ok": False, "message": f"Couldn't connect ({type(exc).__name__})."}
+    info = status.get("authInfo", {})
+    if not info.get("authenticatedUsers"):
+        return {"ok": False, "not_read_only": True,
+                "message": f"Connected to MongoDB {version}, but the connection is not logged in as a user, so "
+                           "Amigo can't prove it is read-only. A MongoDB without access control lets anyone write; "
+                           "turn on authorization and connect as a user." + _MONGO_HINT}
+    if writes := mongo_write_access(status, database):
+        user = info["authenticatedUsers"][0].get("user", "?")
+        shown = "; ".join(writes[:3]) + (f"; and {len(writes) - 3} more" if len(writes) > 3 else "")
+        return {"ok": False, "not_read_only": True,
+                "message": f"Connected, but user {user} is not read-only ({shown})." + _MONGO_HINT}
+    where = f" on {database}" if database else ""
+    return {"ok": True, "message": f"Connected to MongoDB {version}. The user can only read{where}."}
 
 
 def _short(exc: Exception) -> str:

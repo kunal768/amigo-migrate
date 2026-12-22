@@ -30,9 +30,9 @@ def binary(tmp_path_factory):
     return out
 
 
-def go_report(binary, run_id: str) -> tuple[int, dict]:
+def go_report(binary, run_id: str, config=REPO / "configs" / "demo.toml") -> tuple[int, dict]:
     env = {**os.environ, "AMIGO_GO_SRC": settings.source_dsn(), "AMIGO_GO_TGT": settings.staging_read_dsn()}
-    proc = subprocess.run([str(binary), "--config", str(REPO / "configs" / "demo.toml"), "--schema", "app_next",
+    proc = subprocess.run([str(binary), "--config", str(config), "--schema", "app_next",
                            "--source-env", "AMIGO_GO_SRC", "--target-env", "AMIGO_GO_TGT",
                            "--quarantine-table", "amigo_meta.rejected_rows", "--run-id", run_id],
                           capture_output=True, text=True, env=env, check=False, timeout=600)
@@ -77,6 +77,29 @@ def test_go_and_python_checkers_agree(binary, cfg, bug):
         assert comparable(g) == comparable(p), p["name"]
     if bug:
         assert not go["passed"]  # every planted bug is caught by both
+
+
+def assert_reports_match(python: dict, go: dict) -> None:
+    assert (go["passed"], go["checks_passed"], go["checks_total"]) == (
+        python["passed"], python["checks_passed"], python["checks_total"])
+    for p, g in zip(python["checks"], go["checks"], strict=True):
+        assert comparable(g) == comparable(p), p["name"]
+
+
+@pytest.mark.parametrize("bug", [False, True], ids=["loaded", "quarantined"])
+def test_a_null_quarantine_rule_means_load_in_both_checkers(binary, tmp_path, bug):
+    """tests/null_rule.py: a rule that is NULL for some orders. Loading them passes in both checkers;
+    quarantining them fails in both, with the same report."""
+    from amigo.checker.config import load_config
+    from tests import null_rule
+
+    config = null_rule.write_config(tmp_path)
+    outcome = load_and_check(load_config(config), null_rule.files(null_rule.bug_file(tmp_path) if bug else None))
+    assert not outcome.errors, outcome.errors
+    python = outcome.report.model_dump(mode="json")
+    code, go = go_report(binary, outcome.run_id, config)
+    assert python["passed"] is (not bug) and (code == 0) is (not bug)
+    assert_reports_match(python, go)
 
 
 def test_go_checker_refuses_a_role_that_can_write(binary):
