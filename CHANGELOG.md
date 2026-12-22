@@ -9,12 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`amigo verify`** (verify mode, from the command line). Runs the checker
+  against a target that another tool loaded, with no agent and no engine, and
+  prints the same report as the pipeline. Both roles must be read-only, which
+  is checked against the database's own privileges before any check runs.
+  `--quarantine-table` names where the other tool put rows it set aside. Exit
+  code 0, 1 or 2 for passed, failed or refused. See `docs/verify.md` (#1).
 - **Contributing and CI.** A lint job (Ruff, oxlint, the TypeScript check and
   the shell scripts), the API gate on every push, a nightly run of the whole
   suite and both gates on the full-size seed, pull request and issue
   templates, CODEOWNERS and Dependabot. `scripts/check_api.sh` now takes its
   expected sizes from the source, so it passes at any seed scale.
-
 - **`tool_call_format = "text_json"`** (per endpoint, default `native`). For
   models that write tool calls as JSON in the reply text, such as
   `qwen2.5-coder:7b` through Ollama, the adapter parses
