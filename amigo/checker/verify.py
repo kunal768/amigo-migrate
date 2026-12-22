@@ -9,13 +9,15 @@ is refused otherwise: a session's read_only flag can be turned off, grants can't
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import psycopg
 
+from amigo.checker.checks import plan_ranges
 from amigo.checker.config import Config
-from amigo.checker.report import Report
-from amigo.checker.run import connect_readonly, run_checks
+from amigo.checker.report import KeyRange, Report
+from amigo.checker.run import ChunkCallback, connect_readonly, run_checks
 
 QUALIFIED_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$")
 SCHEMA_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -101,8 +103,13 @@ def _check_target(tgt: psycopg.Connection, cfg: Config, schema: str, quarantine:
 
 
 def verify(cfg: Config, source_dsn: str, target_dsn: str, schema: str,
-           quarantine: Quarantine | None = None, report_id: str = "verify") -> Report:
-    """Check `schema` in the target against the source, on read-only connections only."""
+           quarantine: Quarantine | None = None, report_id: str = "verify",
+           on_plan: Callable[[dict[str, list[KeyRange]]], None] | None = None,
+           on_chunk: ChunkCallback | None = None) -> Report:
+    """Check `schema` in the target against the source, on read-only connections only.
+
+    `on_plan` gets each table's chunk ranges before checking starts, and `on_chunk` each chunk's
+    outcome as it is checked; both are for showing progress."""
     quarantine = quarantine or Quarantine()
     with connect_readonly(source_dsn) as src, connect_readonly(target_dsn) as tgt:
         assert_select_only(src, "source")
@@ -110,4 +117,7 @@ def verify(cfg: Config, source_dsn: str, target_dsn: str, schema: str,
         _check_target(tgt, cfg, schema, quarantine)
         checked = cfg.model_copy(update={"quarantine_table": quarantine.relation()})
         run_id = quarantine.run_id if quarantine.run_id is not None else report_id
-        return run_checks(checked, src, tgt, run_id, target_schema=schema)
+        ranges = {t.name: plan_ranges(src, t) for t in cfg.tables}
+        if on_plan:
+            on_plan(ranges)
+        return run_checks(checked, src, tgt, run_id, target_schema=schema, ranges=ranges, on_chunk=on_chunk)

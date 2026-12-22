@@ -11,6 +11,8 @@ import { RunDetailPage } from "@/pages/RunDetailPage"
 import { RunsPage } from "@/pages/RunsPage"
 import { NewRunPage } from "@/pages/NewRunPage"
 import { AuditPage } from "@/pages/AuditPage"
+import { VerifyPage } from "@/pages/VerifyPage"
+import { VerifyDetailPage } from "@/pages/VerifyDetailPage"
 import { AdminPage } from "@/pages/AdminPage"
 import { useTheme } from "@/lib/theme"
 import { ApiError } from "@/lib/api"
@@ -43,6 +45,8 @@ function App() {
           <Route index element={<RunsPage />} />
           <Route path="runs/new" element={<NewRunPage />} />
           <Route path="runs/:id" element={<RunDetailPage />} />
+          <Route path="verify" element={<VerifyPage />} />
+          <Route path="verify/:id" element={<VerifyDetailPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="admin/*" element={<AdminPage />} />
           <Route path="*" element={<NotFound />} />

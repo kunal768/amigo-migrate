@@ -29,6 +29,7 @@ from amigo.checker.config import Config
 from amigo.cutover import CutoverError
 from amigo.engine.connections import connect_reader
 from amigo.models.endpoints import load_endpoints
+from amigo.orchestrator import verification
 from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
 from amigo.orchestrator.states import STOPS, InvalidTransition
 from amigo.orchestrator.store import Store
@@ -90,6 +91,14 @@ class StartRunBody(BaseModel):
     use_tools: bool | None = None
     sabotage: bool = False
     workers: int = Field(4, ge=1, le=16)
+
+
+class StartVerifyBody(BaseModel):
+    config: str = "demo"
+    db: str = Field("target", pattern=r"^(target|staging)$")
+    target_schema: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_$]{0,62}$")
+    quarantine_table: str | None = Field(None, pattern=r"^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$")
+    run_id: str | None = Field(None, min_length=1, max_length=200)
 
 
 class ConfirmBody(BaseModel):
@@ -395,6 +404,52 @@ def create_app(
         run = get_run_or_404(run_id)
         rep = _ledger_report(run["load_run_id"]) if run["load_run_id"] else None
         return {"run_id": run_id, "load_run_id": run["load_run_id"], "report": visibility.report(run_config(run), rep)}
+
+    # ------------------------------------------------------------ verify mode
+
+    def verification_view(v: dict, detail: bool = False) -> dict:
+        view = {k: v[k] for k in ("id", "created_at", "updated_at", "state", "db", "target_schema",
+                                  "quarantine_table", "quarantine_run_id", "started_by", "config_hash", "error")}
+        view["config"] = Path(v["config_path"]).stem
+        view["interrupted"] = v["state"] not in verification.FINAL and v["id"] not in worker.active
+        report = v["report"]
+        view["checks_passed"], view["checks_total"] = (report["checks_passed"], report["checks_total"]) if report \
+            else (None, None)
+        if detail:
+            cfg = Config.model_validate(v["snapshot"])
+            view["report"] = visibility.report(cfg, report)
+            view["tables"] = verification.chunks(store, v["id"])
+            view["sensitive_columns"] = {t.name: sorted(t.sensitive_columns()) for t in cfg.tables
+                                         if t.sensitive_columns()}
+        return view
+
+    def get_verification_or_404(ver_id: str) -> dict:
+        try:
+            return store.get_verification(ver_id)
+        except LookupError:
+            raise HTTPException(404, f"no verification {ver_id}") from None
+
+    @app.post("/api/verifications", status_code=202)
+    def start_verification(body: StartVerifyBody, ctx=Depends(require("operate"))):
+        """The checker alone, against a target another tool loaded, on the server's read connections."""
+        who, role = ctx
+        if not NAME.match(body.config) or body.config == "models" or not (configs_dir / f"{body.config}.toml").exists():
+            raise HTTPException(404, "unknown config")
+        ver_id = verification.create(store, str(configs_dir / f"{body.config}.toml"), body.db, body.target_schema,
+                                     body.quarantine_table, body.run_id, who.username)
+        v = store.get_verification(ver_id)
+        audit(who, role, "verify_started", ver_id, config=body.config, db=body.db, target_schema=body.target_schema,
+              quarantine_table=body.quarantine_table, quarantine_run_id=body.run_id, config_hash=v["config_hash"])
+        worker.submit(ver_id, lambda: verification.run(store, ver_id))
+        return {"id": ver_id, "state": v["state"]}
+
+    @app.get("/api/verifications")
+    def list_verifications(_=Depends(require("read"))):
+        return [verification_view(v) for v in store.list_verifications()]
+
+    @app.get("/api/verifications/{ver_id}")
+    def get_verification(ver_id: str, _=Depends(require("read"))):
+        return verification_view(get_verification_or_404(ver_id), detail=True)
 
     # ------------------------------------------------------------ decisions
 

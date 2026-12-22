@@ -10,8 +10,9 @@ into a shadow copy in chunks, every chunk is compared with the source,
 and nothing goes live until the checks pass and a person approves.
 If anything is wrong, the live data is never touched.
 
-**Status:** v0.1. Postgres to Postgres today. `amigo verify` checks a
-migration that another tool loaded ([docs/verify.md](docs/verify.md)).
+**Status:** v0.1. Postgres to Postgres today. Verify mode checks a
+migration that another tool loaded, from the CLI or the web UI
+([docs/verify.md](docs/verify.md)).
 MongoDB sources and Python transforms are next ([roadmap](#roadmap)).
 
 - Works with any OpenAI-compatible model, including local models
@@ -159,9 +160,6 @@ checker enforces: [docs/design.md](docs/design.md).
 
 ### Next
 
-- **v0.2: verify mode in the UI.** `amigo verify` already checks a migration
-  that another tool loaded ([docs/verify.md](docs/verify.md)). Next it gets
-  a page in the UI and an API endpoint.
 - **v0.2: product foundation.** `amigo init`, a project config for your own
   databases, reference docs, a pip package and a Docker image.
 - **v0.3: MongoDB to Postgres.** A connector interface, and a MongoDB source

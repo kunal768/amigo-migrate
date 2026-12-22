@@ -7,7 +7,26 @@ splits the source into chunks on its key, and writes the same report the full
 pipeline produces: row counts and row hashes per chunk, the quarantine check,
 the invariants, and sample rows for the chunks that failed.
 
-## Running it
+## In the web UI
+
+Open **Verify** in the top bar. An operator picks a checker config, which of
+the server's databases to check (target or staging), the schema, and
+optionally the quarantine table and run id. The page then shows the chunk
+grid filling in as each chunk is checked, and the checks with their failing
+chunks and sample rows when it finishes. Anyone who can read runs can read
+verifications. Each start is in the audit log.
+
+The UI and API use the server's own read-only connections (`SOURCE_DSN` and
+`TARGET_READ_DSN` or `STAGING_READ_DSN`); a connection string can't be sent in
+a request. To check other databases, use the command below. As everywhere in
+the UI, values of tagged columns are shown only as descriptions.
+
+The API is `POST /api/verifications` (`config`, `db`, `target_schema`,
+`quarantine_table`, `run_id`), `GET /api/verifications` and
+`GET /api/verifications/{id}`, which returns the state, each table's chunks
+with their status, and the report.
+
+## Running it from the command line
 
     export SOURCE_DSN=postgresql://reader@source-host/app
     export TARGET_READ_DSN=postgresql://reader@target-host/app
@@ -73,5 +92,4 @@ To check a load that Amigo itself made, point it at Amigo's own table:
   with the same name on both sides (the same limits as the pipeline).
 - The source must not change while verify mode runs. Each side is read in
   one repeatable-read snapshot, but the two databases are separate snapshots.
-- Starting a verify run from the web UI and the API is not built yet; for now
-  it is a command.
+- In the UI and API, only the databases the server is configured for.

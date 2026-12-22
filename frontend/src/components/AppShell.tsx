@@ -35,6 +35,7 @@ export function AppShell() {
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
             <NavLink to="/" end className={link}>Runs</NavLink>
+            <NavLink to="/verify" className={link}>Verify</NavLink>
             <NavLink to="/audit" className={link}>Audit log</NavLink>
             {me?.roles.includes("admin") && <NavLink to="/admin" className={link}>Admin</NavLink>}
           </nav>

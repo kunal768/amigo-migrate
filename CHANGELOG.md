@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Verify mode in the web UI and API.** A Verify page where an operator
+  starts a verification on the server's own read connections, watches the
+  chunk grid fill in, and reads the checks with sample rows, tagged values
+  described. `POST /api/verifications`, `GET /api/verifications` and
+  `GET /api/verifications/{id}`; each start is audited (#1).
 - **`sample = "referenced"`** for a parent table in the checker config, with
   `referenced_by` naming the child tables and columns. A sample run then
   loads only the parent rows that the sampled child chunks point at, skips
@@ -27,7 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without limit. Runs that are loading, loaded or waiting for approval are
   never touched, each run's own row and report are kept, `--dry-run` shows
   what would go, and every prune is in the audit log (#6).
-
 - **`amigo verify`** (verify mode, from the command line). Runs the checker
   against a target that another tool loaded, with no agent and no engine, and
   prints the same report as the pipeline. Both roles must be read-only, which
