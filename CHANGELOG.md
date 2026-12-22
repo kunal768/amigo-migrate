@@ -64,9 +64,11 @@ Postgres, run Python transforms in a sandbox, measure models with
   `ghcr.io/kunal768/amigo-migrate` that runs as a non-root user with the
   project at `/project` and state in `/data`. CI builds the wheel and the
   image on every pull request and checks that the installed package serves
-  the UI and creates a project (#2). There is no sign-up: `amigo init`, the
-  README and `amigo serve` (while no user exists) say how to create the first
-  admin with `amigo admin create-user`.
+  the UI and creates a project (#2). There is no sign-up: on a new install
+  the UI shows a setup screen that creates the first admin, with every role,
+  from a one-time code that `amigo serve` prints (`GET`/`POST /api/setup`).
+  The code is hashed, works once, changes on every restart and is throttled
+  like a sign-in. `amigo admin create-user` still works without a browser.
 - **Reference docs generated from the code.** `docs/reference/` lists every
   CLI command and option, every API route with the permission it needs, and
   each role's permissions. CI fails when they are out of date (#2).

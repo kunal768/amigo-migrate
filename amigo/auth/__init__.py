@@ -3,10 +3,12 @@
 from amigo.auth.store import (
     PERMISSIONS,
     ROLES,
+    SETUP_ROLES,
     AuthError,
     AuthStore,
     LoginBlocked,
     Principal,
+    SetupCodeError,
 )
 
-__all__ = ["PERMISSIONS", "ROLES", "AuthError", "AuthStore", "LoginBlocked", "Principal"]
+__all__ = ["PERMISSIONS", "ROLES", "SETUP_ROLES", "AuthError", "AuthStore", "LoginBlocked", "Principal", "SetupCodeError"]

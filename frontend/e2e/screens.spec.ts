@@ -13,6 +13,13 @@ const PATH = (path: string, ready: (page: Page) => Promise<void>) => async (page
 
 const SHOTS: Record<string, Shot> = {
   login: { user: null, open: PATH("/login", (p) => expect(p.getByRole("button", { name: "Sign in" })).toBeVisible()) },
+  // A new install, before its first admin: the server's answer is stubbed, since the e2e server has users.
+  setup: { user: null, open: async (p) => {
+    await p.route("**/api/setup", (r) => r.fulfill({ json: { needed: true } }))
+    await p.goto("/login")
+    await expect(p.getByRole("button", { name: "Create admin and sign in" })).toBeVisible()
+    await p.waitForLoadState("networkidle")
+  } },
   runs: { user: "april", open: PATH("/", (p) => expect(p.getByText(seeds().awaiting).filter({ visible: true }).first()).toBeVisible()) },
   new_run: { user: "oscar", open: PATH("/runs/new", (p) => expect(p.getByText("What this run will check")).toBeVisible()) },
   awaiting: { user: "april", open: RUN("awaiting") },
