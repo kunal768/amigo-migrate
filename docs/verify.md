@@ -86,6 +86,17 @@ To check a load that Amigo itself made, point it at Amigo's own table:
     amigo verify --config configs/demo.toml --schema app \
       --quarantine-table amigo_meta.rejected_rows --run-id run-...
 
+## Without Python: the Go checker
+
+`amigo-check` ([checker-go](../checker-go/README.md)) is a separate implementation of the same checks
+in Go, as one binary. It takes the same options and writes the same report:
+
+    amigo-check --config configs/demo.toml --schema app \
+      --quarantine-table amigo_meta.rejected_rows --run-id run-...
+
+A test runs both checkers on the correct transforms and on every planted bug and requires their
+reports to match, so either can check the other.
+
 ## Limits
 
 - Postgres on both sides, one source table per target table, a bigint key

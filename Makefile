@@ -38,10 +38,13 @@ package: ui ## Build the wheel (with the UI inside) into dist/ and check it inst
 image: ## Build the Docker image and check it (needs Docker)
 	scripts/check_package.sh --docker
 
+go-checker: ## Build the Go checker into dist-go/amigo-check (needs Go)
+	cd checker-go && go build -o ../dist-go/amigo-check .
+
 gates: deps ## Check the seed and the API end to end (scripts/check_seed.sh, scripts/check_api.sh)
 	scripts/check_seed.sh && scripts/check_api.sh
 
 record: deps ui ## Re-record the two demo videos into docs/media/
 	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh
 
-.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image
+.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image go-checker

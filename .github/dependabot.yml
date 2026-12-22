@@ -22,3 +22,10 @@ updates:
     groups:
       ui-minor-and-patch:
         update-types: [minor, patch]
+  - package-ecosystem: gomod
+    directory: /checker-go
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
