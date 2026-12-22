@@ -1,5 +1,6 @@
-"""Cutover: the only code that renames or drops the app / app_prev / app_next
-schemas outside a run. Each operation is one transaction, and cutover and
+"""Cutover: the only code that renames or drops the live, previous and shadow
+schemas (app / app_prev / app_next in the demo) outside a run. The names come
+from the run's own config snapshot. Each operation is one transaction, and cutover and
 rollback set amigo_meta.runs.status inside that same transaction.
 
     cutover       app -> app_prev, app_next -> app         status: cut_over
@@ -13,10 +14,10 @@ from datetime import UTC, datetime
 import psycopg
 from psycopg import sql
 
+from amigo.checker.config import Config, load_config
 from amigo.engine import ledger
 from amigo.engine.connections import connect_writer
 
-LIVE, PREV, NEXT = "app", "app_prev", "app_next"
 LOCK_WAIT = "10s"
 
 
@@ -31,10 +32,11 @@ def cutover(run_id: str, approved_by: str, approved_at: datetime | None = None, 
     approved_at = approved_at or datetime.now(UTC)
     with connect_writer(db, autocommit=True) as conn, conn.transaction():
         run = ledger.get_run(conn, run_id, for_update=True)
+        LIVE, PREV, NEXT = schemas(run)
         if run.mode != "full" or run.status != "verified":
             raise CutoverError(f"run {run_id} is a {run.mode} run with status {run.status}; cutover needs a verified full run")
         _require(conn, exists=[LIVE, NEXT], absent=[PREV],
-                 hint="app_prev already exists: roll back or discard-prev the previous cutover first")
+                 hint=f"{PREV} already exists: roll back or discard-prev the previous cutover first")
         conn.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
         _rename(conn, LIVE, PREV)
         _rename(conn, NEXT, LIVE)
@@ -43,13 +45,14 @@ def cutover(run_id: str, approved_by: str, approved_at: datetime | None = None, 
 
 
 def rollback(run_id: str, db: str = "target") -> None:
-    """Swap the previous live schema back in; the rolled-back data moves to app_next."""
+    """Swap the previous live schema back in; the rolled-back data moves to the shadow schema."""
     with connect_writer(db, autocommit=True) as conn, conn.transaction():
         run = ledger.get_run(conn, run_id, for_update=True)
+        LIVE, PREV, NEXT = schemas(run)
         if run.status != "cut_over":
             raise CutoverError(f"run {run_id} is {run.status}; only a cut-over run can be rolled back")
         _require(conn, exists=[LIVE, PREV], absent=[NEXT],
-                 hint="app_next exists (a newer run is using it): finish or abandon that run first")
+                 hint=f"{NEXT} exists (a newer run is using it): finish or abandon that run first")
         conn.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
         _rename(conn, LIVE, NEXT)
         _rename(conn, PREV, LIVE)
@@ -58,9 +61,10 @@ def rollback(run_id: str, db: str = "target") -> None:
 
 
 def reject(run_id: str, db: str = "target") -> None:
-    """A person rejected the verified load: mark it rejected and drop app_next."""
+    """A person rejected the verified load: mark it rejected and drop the shadow schema."""
     with connect_writer(db, autocommit=True) as conn, conn.transaction():
         run = ledger.get_run(conn, run_id, for_update=True)
+        _, _, NEXT = schemas(run)
         if run.mode != "full" or run.status != "verified":
             raise CutoverError(f"run {run_id} is a {run.mode} run with status {run.status}; only a verified full run "
                                "can be rejected")
@@ -70,16 +74,23 @@ def reject(run_id: str, db: str = "target") -> None:
 
 
 def discard_prev(run_id: str, typed_run_id: str, db: str = "target") -> None:
-    """Drop app_prev, and with it the ability to roll back run_id.
+    """Drop the previous live schema, and with it the ability to roll back run_id.
     The caller must pass the run id exactly as the user retyped it."""
     if typed_run_id.strip() != run_id:
-        raise CutoverError("the retyped run id does not match; app_prev was not dropped")
+        raise CutoverError("the retyped run id does not match; nothing was dropped")
     with connect_writer(db, autocommit=True) as conn, conn.transaction():
         run = ledger.get_run(conn, run_id, for_update=True)
+        _, PREV, _ = schemas(run)
         if run.status != "cut_over":
-            raise CutoverError(f"run {run_id} is {run.status}; app_prev belongs to the current cut-over run only")
+            raise CutoverError(f"run {run_id} is {run.status}; {PREV} belongs to the current cut-over run only")
         _require(conn, exists=[PREV], absent=[], hint="")
         conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(PREV)))
+
+
+def schemas(run: ledger.Run) -> tuple[str, str, str]:
+    """(live, previous, shadow) schema names for a run, from the config it ran with."""
+    cfg = Config.model_validate(run.config_json) if run.config_json else load_config(run.config_path)
+    return cfg.live_schema, cfg.prev_schema, run.target_schema
 
 
 def schema_exists(conn: psycopg.Connection, name: str) -> bool:

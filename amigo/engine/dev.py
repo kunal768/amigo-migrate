@@ -9,12 +9,13 @@ from amigo.engine.connections import write_dsn
 
 
 def reset_target(cfg: Config, comment: str = "live schema before the test") -> None:
-    """Empty live `app`; no app_prev, app_next, ledger or landing tables."""
+    """An empty live schema; no previous or shadow schema, ledger or landing tables."""
+    live = cfg.live_schema
     with psycopg.connect(write_dsn("target")) as conn:
-        for schema in ("app_next", "app_prev", "amigo_meta", "amigo_landing"):
+        for schema in (cfg.target_schema, cfg.prev_schema, "amigo_meta", "amigo_landing"):
             conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-        ddl.recreate_shadow_schema(conn, cfg.target_ddl.schema_file, "app")
-        ddl.apply_file_in_schema(conn, cfg.target_ddl.indexes_file, "app")
-        ddl.apply_file_in_schema(conn, cfg.target_ddl.constraints_file, "app")
-        conn.execute(f"COMMENT ON SCHEMA app IS '{comment}'")
+        ddl.recreate_shadow_schema(conn, cfg.target_ddl.schema_file, live)
+        ddl.apply_file_in_schema(conn, cfg.target_ddl.indexes_file, live)
+        ddl.apply_file_in_schema(conn, cfg.target_ddl.constraints_file, live)
+        conn.execute(f"COMMENT ON SCHEMA {live} IS '{comment}'")
         conn.commit()

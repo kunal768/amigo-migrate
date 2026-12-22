@@ -1,0 +1,8 @@
+# Marks this folder as an Amigo project: the CLI and the server read configs/,
+# tasks/, .env and amigo.sqlite from here. `amigo init <folder>` makes a new one.
+# This repository is the demo project.
+
+[project]
+name = "demo"
+config = "demo"   # the checker config used by default: configs/demo.toml
+task = "demo"     # the task description used by default: tasks/demo.md

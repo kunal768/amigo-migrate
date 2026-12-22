@@ -1,0 +1,51 @@
+# Checker config: what "correct" means for this migration. Written by a person;
+# the agent never sees it. Reference: https://github.com/kunal768/amigo-migrate/blob/main/docs/config.md
+#
+# SQL expressions use the alias `s` for a source row and `t` for a target row.
+# Placeholders: {target} is the schema being checked, {source_tz} the zone of
+# the source's `timestamp` columns.
+#
+# This example migrates legacy.accounts into accounts. Replace it with your tables.
+
+name = "{name}"
+source_timezone = "UTC"           # zone of the source's `timestamp` columns
+target_schema = "app_next"        # the shadow schema each run loads into
+live_schema = "app"               # the schema your application reads; cutover swaps the shadow in as this
+quarantine_table = "amigo_meta.rejected_rows"
+
+[target_ddl]                      # the target's DDL, applied to the shadow schema each run
+schema_file = "../ddl/schema.sql"
+indexes_file = "../ddl/indexes.sql"
+constraints_file = "../ddl/constraints.sql"
+
+[[tables]]
+name = "accounts"                 # target table name
+source_table = "legacy.accounts"  # schema-qualified source table
+key = "id"                        # bigint key, same name on both sides
+chunk_rows = 10000                # rows per chunk
+sample = "full"                   # sample runs: "full", "edges", or "referenced" (see the docs)
+
+  [[tables.columns]]
+  name = "id"
+  type = "int"                    # text, int, numeric or timestamp
+  source = "s.id"
+  target = "t.id"
+
+  [[tables.columns]]
+  name = "email"
+  type = "text"
+  source = "s.email"
+  target = "t.email"
+  sensitive = true                # never sent to a model as a value; only described in the UI
+
+  [[tables.columns]]
+  name = "created_at"
+  type = "timestamp"
+  source = "s.created_at AT TIME ZONE '{source_tz}'"
+  target = "t.created_at"
+
+[[invariants]]
+name = "accounts_email_null_count"
+description = "the number of accounts without an email is unchanged"
+source = "SELECT count(*) FROM legacy.accounts WHERE email IS NULL"
+target = "SELECT count(*) FROM {target}.accounts WHERE email IS NULL"
