@@ -81,6 +81,7 @@ Every `source_table` must be in the same source schema.
 | `chunk_rows` | `10000` | Rows per chunk. |
 | `sample` | `edges` | What a sample run loads: `full` (every chunk, for a parent table that children look up), `edges` (the first, middle and last chunks) or `referenced` (only the rows that sampled child chunks point at). |
 | `referenced_by` | `[]` | With `sample = "referenced"`: the child tables and the source columns that hold this table's key, as `[{ table = "orders", column = "customer_id" }]`. The children must use `sample = "edges"`. |
+| `transform_languages` | `["sql"]` | The languages a transform for this table may be written in: `"sql"` and, to allow it, `"python"` (run in a Docker sandbox; see [python-transforms.md](python-transforms.md)). Say in the task description which tables may use Python. |
 
 ### `[[tables.columns]]`
 

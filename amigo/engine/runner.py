@@ -25,7 +25,7 @@ from amigo.checker.checks import ChunkOutcome, check_chunk, quarantine_key_diff,
 from amigo.checker.config import Config, Table, load_config
 from amigo.checker.report import CheckResult, Failure, KeyRange, Report
 from amigo.checker.run import connect_readonly, run_checks
-from amigo.engine import ddl, ledger
+from amigo.engine import ddl, ledger, sandbox
 from amigo.engine.connections import connect_source, connect_writer, read_dsn
 from amigo.engine.copy import copy_range
 from amigo.engine.plan import Chunk, plan_chunks
@@ -162,7 +162,8 @@ def _execute(dst: psycopg.Connection, cfg: Config, run: ledger.Run, db: str, on_
     problems: list[ChunkResult] = []
     with ChunkBatcher(on_event, run.run_id, run.mode) as batch:
         for table in cfg.tables:
-            statement = bind(run.transforms[table.name])
+            text = run.transforms[table.name]
+            statement = text if sandbox.is_python(text) else bind(text)
             problems += _run_workers(cfg, run, db, table, statement, stop, batch)
             if not stop.is_set():
                 # Chunks a just-killed session still had locked were skipped; wait for them.
@@ -307,12 +308,21 @@ def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, stateme
         try:
             with dst.transaction():  # savepoint: the chunk's data
                 landing = f"amigo_landing.{table.source_table.split('.')[1]}"
-                copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi,
-                           where=table.source_filter)
-                try:
-                    dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
-                except psycopg.Error as exc:
-                    raise _ChunkRejected(chunk, error=_one_line(exc)) from exc
+                if sandbox.is_python(statement):  # streamed from the source through the sandbox; no landing rows
+                    try:
+                        sandbox.run_chunk(src, dst, code=statement, source_table=table.source_table, key=table.key,
+                                          lo=chunk.lo, hi=chunk.hi, where=table.source_filter,
+                                          schema=run.target_schema, table=table.name,
+                                          quarantine_table=cfg.quarantine_table, run_id=run.run_id)
+                    except sandbox.SandboxError as exc:
+                        raise _ChunkRejected(chunk, error=f"python: {exc}") from exc
+                else:
+                    copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi,
+                               where=table.source_filter)
+                    try:
+                        dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
+                    except psycopg.Error as exc:
+                        raise _ChunkRejected(chunk, error=_one_line(exc)) from exc
                 rng = KeyRange(lo=chunk.lo, hi=chunk.hi)
                 outcome = check_chunk(src, dst, cfg, table, run.target_schema, run.run_id, rng)
                 if not outcome.passed:
@@ -434,8 +444,20 @@ def _check_transforms(cfg: Config, transforms: dict[str, str]) -> None:
     missing = [t.name for t in cfg.tables if t.name not in transforms]
     if missing:
         raise EngineError(f"no transform for table(s): {missing}")
-    for sql_text in transforms.values():
-        bind(sql_text)  # raises TransformError without :lo / :hi
+    for table in cfg.tables:
+        text = transforms[table.name]
+        if sandbox.is_python(text):
+            if "python" not in table.transform_languages:
+                raise EngineError(f"{table.name}: Python transforms aren't allowed for this table "
+                                  '(transform_languages in the checker config)')
+            try:
+                sandbox.check_code(text)
+            except ValueError as exc:
+                raise EngineError(f"{table.name}: {exc}") from exc
+        else:
+            if "sql" not in table.transform_languages:
+                raise EngineError(f"{table.name}: SQL transforms aren't allowed for this table")
+            bind(text)  # raises TransformError without :lo / :hi
 
 
 def _lock_destination(dst: psycopg.Connection) -> None:
