@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+Amigo is now something you can install and point at your own databases: a
+pip package and a container image, `amigo init`, and reference docs. It can
+check a migration another tool made (verify mode), read MongoDB as well as
+Postgres, run Python transforms in a sandbox, measure models with
+`amigo eval`, and check its own checker with a second implementation in Go.
+
 ### Added
 
 - **A Go version of the checker** (`checker-go/`, `amigo-check`). It reads
@@ -239,5 +247,6 @@ approves.
 - The checker verifies that first and last names join back to the full name,
   but not where the split happens.
 
-[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kunal768/amigo-migrate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kunal768/amigo-migrate/releases/tag/v0.1.0

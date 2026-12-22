@@ -331,7 +331,6 @@ Details that make it feel finished: skeleton loading states, empty states with o
 
 ## Later
 
-- A Go version of the checker, using the same config and report format.
 - Connectors for CSV and Parquet (pyarrow), DuckDB, a cloud warehouse, and REST APIs.
 - A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
 - Native model adapters (Anthropic, Bedrock, Vertex, Azure OpenAI) behind the same interface, for features the OpenAI-compatible API doesn't expose (explicit prompt-cache control, server-side fallbacks).
