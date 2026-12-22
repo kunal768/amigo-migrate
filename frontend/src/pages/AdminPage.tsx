@@ -327,10 +327,10 @@ function TagsTab() {
 
 function SettingsTab() {
   const qc = useQueryClient()
-  const settings = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<{ separation_of_duties: boolean }>("/admin/settings") })
+  const settings = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<{ separation_of_duties: boolean; reveal_roles: string[] }>("/admin/settings") })
   const conns = useQuery({ queryKey: ["admin-conns"], queryFn: () => api.get<{ name: string; host: string; port: number; database: string; user: string }[]>("/admin/connections") })
   const m = useMutation({
-    mutationFn: (v: boolean) => api.put("/admin/settings", { separation_of_duties: v }),
+    mutationFn: (v: { separation_of_duties?: boolean; reveal_roles?: string[] }) => api.put("/admin/settings", v),
     onSuccess: () => { toast.success("Setting saved"); qc.invalidateQueries({ queryKey: ["admin-settings"] }); qc.invalidateQueries({ queryKey: ["me"] }) }, onError: fail,
   })
   return (
@@ -341,8 +341,29 @@ function SettingsTab() {
           <Label htmlFor="sod" className="flex-col items-start gap-0.5 font-normal text-muted-foreground">
             When on, whoever started a run can't approve or reject it; another approver has to.
           </Label>
-          {settings.data && <Switch id="sod" label="Separation of duties" checked={settings.data.separation_of_duties} onChange={(v) => m.mutate(v)} />}
+          {settings.data && <Switch id="sod" label="Separation of duties" checked={settings.data.separation_of_duties} onChange={(v) => m.mutate({ separation_of_duties: v })} />}
         </div>
+      </section>
+      <section className="space-y-3 rounded-lg border border-border bg-card p-4" aria-labelledby="reveal-h">
+        <h2 id="reveal-h" className="font-semibold">Revealing tagged values</h2>
+        <p className="text-[13px] text-muted-foreground">
+          Roles switched on here can reveal the raw values of tagged columns in one failing sample row at a time. Each reveal is
+          recorded in the audit log. Revealed values never reach a model. Off for every role by default.
+        </p>
+        {settings.data && (
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4" data-testid="reveal-roles">
+            {ROLES.map((role) => {
+              const on = settings.data.reveal_roles.includes(role)
+              return (
+                <div key={role} className="flex items-center justify-between gap-3">
+                  <Label htmlFor={`reveal-${role}`} className="font-normal">{role}</Label>
+                  <Switch id={`reveal-${role}`} label={`${role} can reveal tagged values`} checked={on}
+                    onChange={(v) => m.mutate({ reveal_roles: v ? [...settings.data.reveal_roles, role] : settings.data.reveal_roles.filter((r) => r !== role) })} />
+                </div>
+              )
+            })}
+          </div>
+        )}
       </section>
       <section className="rounded-lg border border-border bg-card" aria-labelledby="conn-h">
         <header className="border-b border-border px-4 py-2.5">

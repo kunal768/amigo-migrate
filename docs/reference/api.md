@@ -7,7 +7,8 @@ The API lives under `/api`, on the same origin as the UI. It accepts a session c
 creates tokens). Requests that change something with a cookie need the header
 `X-Amigo-Request: 1`. The permission column says which roles may call each route
 ([roles.md](roles.md)); refused changes are written to the audit log. Values of tagged
-columns never appear in a response, for any role.
+columns never appear in a response, for any role, except from the two reveal routes, which
+answer only roles an admin has allowed to reveal and audit every call.
 
 | Method | Path | Permission | What it does |
 | --- | --- | --- | --- |
@@ -22,6 +23,8 @@ columns never appear in a response, for any role.
 | `GET` | `/api/runs/{run_id}/events` | read | The run's events as a server-sent event stream, from `after` or Last-Event-ID |
 | `GET` | `/api/runs/{run_id}/chunks` | read | Each engine run's chunks with their status and failures |
 | `GET` | `/api/runs/{run_id}/report` | read | The final check's report |
+| `POST` | `/api/runs/{run_id}/reveal` | reveal | Raw values of tagged columns in one sample row of a failed check (a role an admin allowed; audited) |
+| `POST` | `/api/verifications/{ver_id}/reveal` | reveal | Raw values of tagged columns in one sample row of a verification (a role an admin allowed; audited) |
 | `POST` | `/api/verifications` | operate | The checker alone, against a target another tool loaded, on the server's read connections |
 | `GET` | `/api/verifications` | read | Every verification, newest first |
 | `GET` | `/api/verifications/{ver_id}` | read | One verification: state, each table's chunks, and the report |
@@ -37,7 +40,7 @@ columns never appear in a response, for any role.
 | `POST` | `/api/admin/users/{username}/tokens` | admin | Create an API token for a user (shown once) |
 | `GET` | `/api/admin/tokens` | admin | API tokens (never the secrets) |
 | `DELETE` | `/api/admin/tokens/{token_id}` | admin | Revoke an API token |
-| `GET` | `/api/admin/settings` | admin | Install settings (separation of duties) |
+| `GET` | `/api/admin/settings` | admin | Install settings: separation of duties, and which roles may reveal tagged values |
 | `PUT` | `/api/admin/settings` | admin | Change an install setting |
 | `GET` | `/api/admin/connections` | admin | The configured database connections, without passwords |
 | `GET` | `/api/admin/endpoints` | admin | Model endpoints from the models file (never keys) |

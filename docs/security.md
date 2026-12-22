@@ -19,7 +19,18 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   Under `masked`, other text and timestamps are replaced with
   shape-preserving fakes, and numbers are sent as they are. Tables with
   tagged columns can only use endpoints marked `internal`.
-- **API responses never contain raw values of tagged columns,** for any role.
+- **API responses never contain raw values of tagged columns,** for any role,
+  with one exception that is off by default: **revealing a sample row.** An
+  admin can allow chosen roles to reveal the raw tagged values of one failing
+  sample row at a time, from a run's chunk failures, its final report or a
+  verification. Each reveal is a separate request that the server records in
+  the audit log (user, role, run or verification, table, columns, check and
+  key, never the values); a refused reveal is recorded too. Revealed values go
+  only to that person: nothing about the run changes, so they never reach a
+  model. Every other response stays as it was, for every role.
+
+      uv run amigo admin settings --reveal-roles approver   # or the switch on the Admin page
+      uv run amigo admin settings --reveal-roles none       # nobody (the default)
 - **Data from the database is marked untrusted** in prompts, and the model is
   told not to follow instructions inside it.
 - **Roles and separation of duties.** Amigo has four roles: `viewer` (read

@@ -13,3 +13,4 @@ back.
 | operate | operator | start runs, dry runs and verifications; resume a run |
 | decide | approver | approve (cut over), reject, and roll back |
 | admin | admin | users and API tokens, model endpoints, column tags, settings and connections |
+| reveal | none by default; an admin chooses (`reveal_roles`) | see the raw values of tagged columns in one failing sample row at a time; every reveal is audited |

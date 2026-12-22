@@ -1,7 +1,11 @@
 """What people see in API responses. Same column tiers as model prompts: a
-tagged sensitive column is only ever shown as a description, for every role.
-Quoted literals in SQL error messages can't be traced to a column, so they are
-described too. (Revealing tagged values to a role is listed under Later.)"""
+tagged sensitive column is shown as a description, for every role. Quoted
+literals in SQL error messages can't be traced to a column, so they are
+described too.
+
+The one exception is a reveal (`reveal_sample`): a role an admin has allowed to
+reveal gets the raw tagged values of one sample row, on request, and the API
+audits it. Nothing else in a response ever holds a raw tagged value."""
 
 import copy
 
@@ -67,3 +71,25 @@ def config_names(cfg: Config) -> frozenset[str]:
         names |= {c.name for c in t.columns} | {f"{cfg.target_schema}.{t.name}.{c.name}" for c in t.columns}
         names.add(t.key)
     return frozenset(names)
+
+
+def find_sample(failures: list[dict], key: int) -> dict | None:
+    for f in failures:
+        for s in f.get("samples") or []:
+            if s.get("key") == key:
+                return s
+    return None
+
+
+def reveal_sample(cfg: Config, table: str, s: dict, column: str | None) -> dict:
+    """The raw values of the tagged columns (or of one tagged column) in one sample row, both sides."""
+    tagged = _tagged(cfg, table)
+    if column is not None:
+        if column not in tagged:
+            raise ValueError(f"{table}.{column} isn't tagged sensitive; its values are already shown")
+        tagged = {column}
+    out = {"key": s.get("key"), "table": table, "columns": sorted(tagged)}
+    for side in ("source", "target"):
+        row = s.get(side)
+        out[side] = None if not isinstance(row, dict) else {c: row[c] for c in sorted(tagged) if c in row}
+    return out

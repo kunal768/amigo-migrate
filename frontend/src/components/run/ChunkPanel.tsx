@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { chunksQuery } from "@/lib/api"
-import type { ChunkRow, EngineRunChunks, Run, RunEvent } from "@/lib/types"
+import { api, chunksQuery } from "@/lib/api"
+import type { ChunkRow, EngineRunChunks, Revealed, Run, RunEvent } from "@/lib/types"
+import { useMe } from "@/components/AppShell"
 import { ChunkGrid, type ChunkGridHandle, type GridChunk } from "@/components/grid/ChunkGrid"
 import { STATUS, summarize, type Counts, type StatusCode } from "@/components/grid/grid"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -17,6 +18,7 @@ function label(r: EngineRunChunks, i: number, samples: number) {
 }
 
 export function ChunkPanel({ run, events }: { run: Run; events: RunEvent[] }) {
+  const { data: me } = useMe()
   const qc = useQueryClient()
   const { data, isLoading } = useQuery(chunksQuery(run.id))
   const runs = data ?? []
@@ -181,7 +183,8 @@ export function ChunkPanel({ run, events }: { run: Run; events: RunEvent[] }) {
           )}
           {openRow?.error && <p className="rounded-md bg-bad-soft p-2 font-mono text-[12px] text-bad">{openRow.error}</p>}
           {openRow?.failure && Object.entries(openRow.failure).map(([name, f]) => (
-            <FailureDetails key={name} name={name} f={f} sensitive={sensitive} />
+            <FailureDetails key={name} name={name} f={f} sensitive={sensitive}
+              reveal={me?.can_reveal && current ? (key) => api.post<Revealed>(`/runs/${run.id}/reveal`, { engine_run_id: current.engine_run_id, seq: openRow.seq, check: name, key }) : undefined} />
           ))}
         </DialogContent>
       </Dialog>

@@ -285,7 +285,7 @@ def test_settings_cli_turns_separation_of_duties_off_and_is_audited_like_the_ui(
     monkeypatch.setenv("AMIGO_STATE_DB", str(env.tmp / "state.sqlite"))  # the app's own state database
     assert main(["admin", "settings", "--separation-of-duties", "off"]) == 0
     assert "separation-of-duties: off" in capsys.readouterr().out
-    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {"separation_of_duties": False}
+    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {"separation_of_duties": False, "reveal_roles": []}
 
     env.script += [fenced()]
     run = wait_for(env, start(env, "solo")["id"], {"AWAITING_APPROVAL", "FAILED"})

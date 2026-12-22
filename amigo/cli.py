@@ -46,6 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
     st = admin.add_parser("settings", help="show the install's settings, or change one (audited)")
     st.add_argument("--separation-of-duties", choices=["on", "off"],
                     help="off lets the person who started a run approve it (one-person installs)")
+    st.add_argument("--reveal-roles", metavar="ROLES",
+                    help="comma-separated roles allowed to reveal raw values of tagged columns, one sample row at a "
+                         "time and audited; 'none' for nobody (the default)")
 
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
     p.add_argument("--config", help="checker config (default: the project's, from amigo.toml)")
@@ -229,8 +232,21 @@ def _admin_settings(args) -> int:
         auth.set_setting("separation_of_duties", after)
         Store(settings.state_db_path()).add_audit("local-cli", "admin", "settings_changed", None,
                                                   {"separation_of_duties": {"from": before, "to": after}})
+    if args.reveal_roles is not None:
+        from amigo.auth import AuthError
+
+        roles = [] if args.reveal_roles.strip() == "none" else [r.strip() for r in args.reveal_roles.split(",") if r.strip()]
+        before = auth.get_settings()["reveal_roles"]
+        try:
+            auth.set_setting("reveal_roles", roles)
+        except AuthError as exc:
+            print(f"amigo admin settings: {exc}", file=sys.stderr)
+            return 2
+        Store(settings.state_db_path()).add_audit("local-cli", "admin", "settings_changed", None,
+                                                  {"reveal_roles": {"from": before, "to": auth.get_settings()["reveal_roles"]}})
     current = auth.get_settings()
     print(f"separation-of-duties: {'on' if current['separation_of_duties'] else 'off'}")
+    print(f"reveal-roles: {', '.join(current['reveal_roles']) or 'none'}")
     return 0
 
 
