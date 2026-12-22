@@ -193,7 +193,7 @@ export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
           </div>
           <div className="min-w-0">
             <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Try it in a minute</h2>
-            <pre className="mt-6 overflow-x-auto rounded-xl border border-border bg-card p-5 font-mono text-[14px] leading-7"><code>{"pip install amigo-migrate\namigo init my-migration && cd my-migration\namigo serve"}</code></pre>
+            <pre tabIndex={0} aria-label="Install commands" className="mt-6 overflow-x-auto rounded-xl border border-border bg-card p-5 font-mono text-[14px] leading-7 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"><code>{"pip install amigo-migrate\namigo init my-migration\ncd my-migration\namigo serve"}</code></pre>
             <ul className="mt-5 space-y-2 text-[15px] text-muted-foreground">
               {["Set up the first admin with the code amigo serve prints", "Connect your databases and a model, and test them", "Start a dry run: staging only, production untouched"].map((t) => (
                 <li key={t} className="flex gap-2"><CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />{t}</li>
