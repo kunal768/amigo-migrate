@@ -11,11 +11,14 @@ from amigo.engine.faults import pause_in_copy
 
 
 def copy_range(
-    src: psycopg.Connection, dst: psycopg.Connection, source_table: str, landing_table: str, key: str, lo: int, hi: int
+    src: psycopg.Connection, dst: psycopg.Connection, source_table: str, landing_table: str, key: str, lo: int, hi: int,
+    where: str | None = None,
 ) -> int:
-    """COPY rows with lo <= key < hi. Returns the number of rows written."""
-    select = sql.SQL("COPY (SELECT * FROM {} WHERE {} >= {} AND {} < {}) TO STDOUT (FORMAT BINARY)").format(
-        sql.Identifier(*source_table.split(".")), sql.Identifier(key), sql.Literal(lo), sql.Identifier(key), sql.Literal(hi)
+    """COPY rows with lo <= key < hi (and `where`, a condition over the alias `s`, when given).
+    Returns the number of rows written."""
+    select = sql.SQL("COPY (SELECT s.* FROM {} AS s WHERE s.{} >= {} AND s.{} < {}{}) TO STDOUT (FORMAT BINARY)").format(
+        sql.Identifier(*source_table.split(".")), sql.Identifier(key), sql.Literal(lo), sql.Identifier(key),
+        sql.Literal(hi), sql.SQL(f" AND ({where})") if where else sql.SQL(""),
     )
     insert = sql.SQL("COPY {} FROM STDIN (FORMAT BINARY)").format(sql.Identifier(*landing_table.split(".")))
     with src.cursor() as out_cur, dst.cursor() as in_cur:

@@ -92,7 +92,7 @@ def load(
                 f"{cfg.target_schema} belongs to an unfinished run {blocking}: "
                 "resume, finalize, cut over or abandon it first"
             )
-        chunks = _plan(src, cfg, mode)
+        chunks, cfg = _plan(src, cfg, mode)
         ddl.recreate_shadow_schema(dst, cfg.target_ddl.schema_file, cfg.target_schema)
         run = ledger.Run(run_id, source_label, cfg.name, mode, cfg.target_schema,
                          workers, transforms, "loading", None, cfg.model_dump(mode="json"))
@@ -307,7 +307,8 @@ def _process_chunk(dst, src, cfg: Config, run: ledger.Run, table: Table, stateme
         try:
             with dst.transaction():  # savepoint: the chunk's data
                 landing = f"amigo_landing.{table.source_table.split('.')[1]}"
-                copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi)
+                copy_range(src, dst, table.source_table, landing, table.key, chunk.lo, chunk.hi,
+                           where=table.source_filter)
                 try:
                     dst.execute(statement, {"lo": chunk.lo, "hi": chunk.hi, "run_id": run.run_id})
                 except psycopg.Error as exc:
@@ -381,14 +382,45 @@ def _run_config(run: ledger.Run) -> Config:
     return Config.model_validate(run.config_json) if run.config_json else load_config(run.config_path)
 
 
-def _plan(src, cfg: Config, mode: str) -> list[Chunk]:
-    chunks: list[Chunk] = []
+def _plan(src, cfg: Config, mode: str) -> tuple[list[Chunk], Config]:
+    """The run's chunks, and the config the run uses: for a sample run, a table sampled by
+    reference gets a source filter (stored with the run, so resume and the checks use it too)."""
+    planned = {t.name: plan_chunks(src, t.name, t.source_table, t.key, t.chunk_rows) for t in cfg.tables}
+    if mode != "sample":
+        return [c for t in cfg.tables for c in planned[t.name]], cfg
     for t in cfg.tables:
-        planned = plan_chunks(src, t.name, t.source_table, t.key, t.chunk_rows)
-        if mode == "sample" and t.sample == "edges":
-            planned = _edges(planned)
-        chunks += planned
-    return chunks
+        if t.sample == "edges":
+            planned[t.name] = _edges(planned[t.name])
+    by_name = {t.name: t for t in cfg.tables}
+    tables = []
+    for t in cfg.tables:
+        if t.sample == "referenced":
+            where = _referenced_filter(src, t, [(by_name[r.table], r.column, planned[r.table]) for r in t.referenced_by])
+            t = t.model_copy(update={"source_filter": where})
+            planned[t.name] = [c for c in planned[t.name] if _has_rows(src, t, c)]
+        tables.append(t)
+    return [c for t in tables for c in planned[t.name]], cfg.model_copy(update={"tables": tables})
+
+
+def _referenced_filter(src, parent: Table, refs: list[tuple[Table, str, list[Chunk]]]) -> str:
+    """`s.<key> IN (...)`: the keys that the sampled chunks of each child table point at."""
+    parts = []
+    for child, column, chunks in refs:
+        ranges = " OR ".join(f"c.{_ident(src, child.key)} >= {c.lo} AND c.{_ident(src, child.key)} < {c.hi}"
+                             for c in chunks) or "false"
+        parts.append(f"SELECT c.{_ident(src, column)} FROM {_ident(src, *child.source_table.split('.'))} AS c "
+                     f"WHERE {ranges}")
+    return f"s.{_ident(src, parent.key)} IN ({' UNION '.join(parts)})"
+
+
+def _has_rows(src, table: Table, chunk: Chunk) -> bool:
+    query = (f"SELECT EXISTS (SELECT 1 FROM {_ident(src, *table.source_table.split('.'))} AS s "
+             f"WHERE s.{_ident(src, table.key)} >= %s AND s.{_ident(src, table.key)} < %s AND ({table.source_filter}))")
+    return src.execute(query, (chunk.lo, chunk.hi)).fetchone()[0]
+
+
+def _ident(conn, *names: str) -> str:
+    return sql.Identifier(*names).as_string(conn)
 
 
 def _edges(chunks: list[Chunk]) -> list[Chunk]:

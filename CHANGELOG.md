@@ -9,13 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`sample = "referenced"`** for a parent table in the checker config, with
+  `referenced_by` naming the child tables and columns. A sample run then
+  loads only the parent rows that the sampled child chunks point at, skips
+  parent chunks with none, and the checker compares exactly those rows with
+  the source. The filter is stored with the run, so a resume uses the same
+  rows (#8).
 - **A resumed run remembers its earlier attempts.** When a run is resumed
   after the process stopped, the agent gets back every finished attempt from
   the event log, compacted to the summary a long live run sends (the SQL it
   submitted and the checks that failed), so the model doesn't repeat a
   mistake it already made. The timeline shows a "Resumed with earlier
   attempts" entry (#9).
-
 - **`amigo prune --older-than <age>`** deletes the quarantined rows and chunk
   ledger rows of runs that failed, were abandoned, rejected, rolled back or
   cut over longer ago than the given age, so `amigo_meta` stops growing

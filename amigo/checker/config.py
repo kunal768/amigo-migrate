@@ -36,6 +36,13 @@ class Quarantine(BaseModel):
     orphan_condition: str  # SQL over source alias `s`; true = must be quarantined
 
 
+class Reference(BaseModel):
+    """A child table that points at this table: `column` in the child's source table holds this table's key."""
+
+    table: str  # the child's target table name, as named in this config
+    column: str  # the column in the child's source table
+
+
 class Table(BaseModel):
     name: str  # target table name; also `table_name` in the quarantine table
     source_table: str  # schema-qualified, e.g. legacy.customers
@@ -43,10 +50,25 @@ class Table(BaseModel):
     expected_ratio: float = 1.0  # target rows (loaded + quarantined) per source row
     chunk_rows: int = 10_000
     # Sample runs: "full" loads every chunk (parent tables other tables look
-    # up), "edges" loads only the first, middle and last chunks.
-    sample: Literal["full", "edges"] = "edges"
+    # up), "edges" loads only the first, middle and last chunks, and
+    # "referenced" loads only the rows that the sampled chunks of the tables in
+    # `referenced_by` point at (a parent table too large to load in full).
+    sample: Literal["full", "edges", "referenced"] = "edges"
+    referenced_by: list[Reference] = []
     columns: list[Column]
     quarantine: Quarantine | None = None
+    # Set by the engine for a sample run, never in a config file: an SQL condition over the
+    # source alias `s` that keeps only the rows the sample loads. The checker compares those
+    # rows against the same rows in the source.
+    source_filter: str | None = None
+
+    @model_validator(mode="after")
+    def _referenced_needs_references(self) -> "Table":
+        if self.sample == "referenced" and not self.referenced_by:
+            raise ValueError(f'{self.name}: sample = "referenced" needs referenced_by (the child tables and columns)')
+        if self.referenced_by and self.sample != "referenced":
+            raise ValueError(f'{self.name}: referenced_by is only used with sample = "referenced"')
+        return self
 
     @model_validator(mode="after")
     def _reads_real_source(self) -> "Table":
@@ -97,6 +119,18 @@ class Config(BaseModel):
     tables: list[Table]
     invariants: list[Invariant] = []
 
+    @model_validator(mode="after")
+    def _references_are_sampled_children(self) -> "Config":
+        by_name = {t.name: t for t in self.tables}
+        for t in self.tables:
+            for ref in t.referenced_by:
+                child = by_name.get(ref.table)
+                if child is None or child is t:
+                    raise ValueError(f"{t.name}: referenced_by names {ref.table!r}, which isn't another table here")
+                if child.sample != "edges":
+                    raise ValueError(f'{t.name}: referenced_by {ref.table!r} must use sample = "edges"')
+        return self
+
     def render(self, sql: str, target_schema: str | None = None) -> str:
         """Fill the `{target}` and `{source_tz}` placeholders in config SQL."""
         return sql.replace("{target}", target_schema or self.target_schema).replace(
@@ -110,4 +144,6 @@ def load_config(path: str | Path) -> Config:
     ddl = data.get("target_ddl", {})
     for key, value in ddl.items():
         ddl[key] = (path.parent / value).resolve()
+    if any("source_filter" in t for t in data.get("tables", [])):
+        raise ValueError("source_filter is set by the engine for sample runs; it can't be written in a config file")
     return Config.model_validate(data)
