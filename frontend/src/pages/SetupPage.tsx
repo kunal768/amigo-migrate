@@ -140,7 +140,7 @@ function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
     <div data-tour="setup-databases">
       <StepIntro title="Connect your databases" done={step.done} hint={stepHint(step)}>
         <p>Amigo reads the source, loads into staging for dry runs, and writes a shadow copy into the target that only goes live when someone approves.</p>
-        <p>Read-only connections are checked: Amigo refuses a "read-only" role that can write. <a className="text-primary underline-offset-2 hover:underline" href={`${DOCS}/getting-started.md#5-connect-your-databases-and-a-model`} target="_blank" rel="noreferrer">Which roles to create</a></p>
+        <p>Read-only connections are checked: Amigo refuses a "read-only" role that can write. <a className="text-primary underline underline-offset-2" href={`${DOCS}/getting-started.md#5-connect-your-databases-and-a-model`} target="_blank" rel="noreferrer">Which roles to create</a></p>
       </StepIntro>
       {!admin && <SlotList wanted={wanted} detail={step.detail} />}
       {admin && conns.isLoading && <Skeleton className="h-64" />}
@@ -291,7 +291,7 @@ function ModelStep({ admin }: { admin: boolean }) {
     <div data-tour="setup-model">
       <StepIntro title="Choose a model" done={step.done} hint={stepHint(step)}>
         <p>A harness is only as good as the model behind it. The model writes the transforms; it never grades its own work and never sees tagged sensitive values.</p>
-        <p>Pick the one new runs use by default. Tables with sensitive columns can only use a model marked internal. <a className="text-primary underline-offset-2 hover:underline" href={`${DOCS}/models.md`} target="_blank" rel="noreferrer">Which models work well</a></p>
+        <p>Pick the one new runs use by default. Tables with sensitive columns can only use a model marked internal. <a className="text-primary underline underline-offset-2" href={`${DOCS}/models.md`} target="_blank" rel="noreferrer">Which models work well</a></p>
       </StepIntro>
       {!admin && <p className="text-[14px] text-muted-foreground">An admin chooses the model.</p>}
       {admin && eps.isLoading && <Skeleton className="h-48" />}
@@ -439,7 +439,7 @@ function TablesStep({ data }: { data: Onboarding }) {
           The checker config lists each table, its key, how source columns map to target columns, and the rules that must hold (an invariant,
           such as "order totals match"). It lives in <code className="font-mono text-[13px]">configs/{d.config}.toml</code> in your project.
         </p>
-        <p>It's the checker's contract, not a prompt, so it's written by a person and reviewed like code. <a className="text-primary underline-offset-2 hover:underline" href={`${DOCS}/config.md`} target="_blank" rel="noreferrer">How to write one</a></p>
+        <p>It's the checker's contract, not a prompt, so it's written by a person and reviewed like code. <a className="text-primary underline underline-offset-2" href={`${DOCS}/config.md`} target="_blank" rel="noreferrer">How to write one</a></p>
       </StepIntro>
       {d.error && (
         <div role="alert" className="rounded-lg border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-3 text-[13px]">
@@ -464,7 +464,7 @@ function TablesStep({ data }: { data: Onboarding }) {
         </ul>
       )}
       <p className="mt-4 text-[13px] text-muted-foreground">
-        Mark columns that hold personal data as sensitive in <Link to="/admin/tags" className="text-primary underline-offset-2 hover:underline">Admin, Tags</Link>. Their values never reach a model.
+        Mark columns that hold personal data as sensitive in <Link to="/admin/tags" className="text-primary underline underline-offset-2">Admin, Tags</Link>. Their values never reach a model.
       </p>
     </div>
   )

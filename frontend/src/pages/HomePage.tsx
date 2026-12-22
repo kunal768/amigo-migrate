@@ -156,7 +156,7 @@ export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
               className="w-full" loading="lazy" />
             <figcaption className="border-t border-border px-5 py-3 text-[14px] text-muted-foreground">
               A run waiting for approval. Each square is a chunk that was loaded and checked.{" "}
-              <a href={DEMO_URL} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">Watch a caught mistake in the demo</a>.
+              <a href={DEMO_URL} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">Watch a caught mistake in the demo</a>.
             </figcaption>
           </figure>
         </section>
@@ -179,7 +179,7 @@ export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
         </section>
 
         <section className="mx-auto grid max-w-6xl gap-10 px-5 py-20 lg:grid-cols-2">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Works with what you have</h2>
             <ul className="mt-6 flex flex-wrap gap-2">
               {WORKS_WITH.map((w) => (
@@ -191,7 +191,7 @@ export function HomePage({ signedIn = false }: { signedIn?: boolean }) {
               endpoint you mark as internal.
             </p>
           </div>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Try it in a minute</h2>
             <pre className="mt-6 overflow-x-auto rounded-xl border border-border bg-card p-5 font-mono text-[14px] leading-7"><code>{"pip install amigo-migrate\namigo init my-migration && cd my-migration\namigo serve"}</code></pre>
             <ul className="mt-5 space-y-2 text-[15px] text-muted-foreground">
