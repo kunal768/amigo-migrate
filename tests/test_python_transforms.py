@@ -205,13 +205,14 @@ def sandboxed(body: str, timeout_s: float = 20, **limits):
     lim = sandbox.Limits(timeout_s=timeout_s, **limits)
     with psycopg.connect(settings.source_dsn(), autocommit=True) as src, \
             psycopg.connect(settings.staging_dsn()) as dst:
-        dst.execute("CREATE TEMP TABLE out (id bigint, first_name text)")
+        dst.execute("CREATE SCHEMA IF NOT EXISTS amigo_sandbox_test")
+        dst.execute("CREATE TABLE amigo_sandbox_test.out (id bigint, first_name text)")
         try:
             return sandbox.run_chunk(src, dst, code=code, source_table="legacy.customers", key="id", lo=1, hi=51,
-                                     where=None, schema="pg_temp", table="out",
+                                     where=None, schema="amigo_sandbox_test", table="out",
                                      quarantine_table="amigo_meta.rejected_rows", run_id="t", limits=lim)
         finally:
-            dst.rollback()
+            dst.rollback()  # the schema and table were made in this transaction: nothing stays
 
 
 @needs_docker
