@@ -276,3 +276,18 @@ What broke:
 - Gate, at `AMIGO_SEED_SCALE=0.1`: ruff pass; `make test` 486 passed (4 min 24 s; 474 before plus
   the 12 new bench tests); `make test-ui` 18 passed; `make e2e` 113 passed (3.8 min); `go test ./...`
   ok (cached: no Go changes); mkdocs strict pass. No screens changed in this milestone.
+
+### Milestone 2 follow-up
+
+- `seed/pagila/` (untracked, Dec 22) was diffed against `bench/` before deleting it. Covered:
+  target DDL and Mongo DDL (identical but for header comments), `dirty.sql` = `bad_rows.sql` (same
+  17 changes), `to_mongo.py` = `build.py` (same documents and payment order; now streamed),
+  `load_source.sh` = `pagila/load.sh` (now pinned by commit and SHA-256), `create_mongo_live.sh` =
+  `live_schema`. `create_target_db.sh` made a separate `pagila` database with the same lockdown
+  `seed/roles.sh` gives `amigo` (including the default-privileges grant to `amigo_reader`); bench
+  uses `amigo` by decision (above). Nothing uncovered, so it was deleted.
+- `.env` got the `SOURCE_MONGODB_URI` line from `.env.example` (the reader password there matches);
+  the login checks as read-only on `pagila`.
+- The nightly workflow now loads chinook and pagila-mongo (which loads pagila) after the API gate
+  and runs `make bench-reference` on the full-size seed; its last step also stops MongoDB
+  (`--profile mongo`). Not run on GitHub: nothing is pushed.
