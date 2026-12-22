@@ -1,0 +1,50 @@
+{
+  "name": "drafted: legacy -> app",
+  "source_timezone": "America/New_York",
+  "tables": [
+    {
+      "name": "customers", "source_table": "legacy.customers", "key": "id", "sample": "full",
+      "why": "parent table: orders look customers up, so it loads first and in full",
+      "columns": [
+        {"name": "id", "type": "int", "source": "s.id", "target": "t.id", "why": "the key carries over"},
+        {"name": "full_name", "type": "text", "source": "s.full_name",
+         "target": "concat_ws(' ', nullif(t.first_name, ''), nullif(t.last_name, ''))",
+         "why": "first and last name joined back must give the source name"},
+        {"name": "email", "type": "text", "source": "s.email", "target": "t.email", "sensitive": true,
+         "why": "emails carry over; NULL stays NULL"},
+        {"name": "phone", "type": "text", "source": "s.phone", "target": "t.phone",
+         "why": "phones carry over"},
+        {"name": "created_at", "type": "timestamp", "source": "s.created_at AT TIME ZONE '{source_tz}'",
+         "target": "t.created_at", "why": "local New York times become instants"}
+      ]
+    },
+    {
+      "name": "orders", "source_table": "legacy.orders", "key": "id", "sample": "edges",
+      "why": "child table: one row per source order",
+      "quarantine": {"reason": "orphan_customer_id",
+                     "orphan_condition": "s.customer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id) OR s.customer_id IS NULL",
+                     "why": "the profile shows orders whose customer doesn't exist"},
+      "columns": [
+        {"name": "id", "type": "int", "source": "s.id", "target": "t.id", "why": "the key carries over"},
+        {"name": "customer_id", "type": "int", "source": "s.customer_id", "target": "t.customer_id",
+         "why": "the owner carries over"},
+        {"name": "amount", "type": "numeric", "scale": 2, "source": "btrim(s.amount)::numeric",
+         "target": "t.amount_cents::numeric / 100", "why": "text dollars become integer cents, exactly"},
+        {"name": "status", "type": "text", "source": "(ARRAY['pending', 'paid', 'shipped', 'cancelled'])[s.status]",
+         "target": "t.status::text", "why": "status codes 1-4 become names"},
+        {"name": "placed_at", "type": "timestamp", "source": "s.placed_at AT TIME ZONE '{source_tz}'",
+         "target": "t.placed_at", "why": "local New York times become instants"}
+      ]
+    }
+  ],
+  "invariants": [
+    {"name": "drafted_cents_total", "description": "money survives",
+     "source": "SELECT sum(btrim(s.amount)::numeric * 100) FROM legacy.orders s WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)",
+     "target": "SELECT sum(amount_cents) FROM {target}.orders", "why": "a lost or rounded cent shows up"},
+    {"name": "drafted_orders_have_customers", "description": "no orphan loaded",
+     "target": "SELECT count(*) FROM {target}.orders o WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.id = o.customer_id)",
+     "expected": 0, "why": "orphans go to quarantine, never to the target"}
+  ],
+  "task": "Migrate legacy.customers and legacy.orders to app.\n\nCustomers: split full_name on the first space into first_name and last_name. Convert created_at from New York local time to an instant.\n\nOrders: amount is text dollars; store whole cents in amount_cents. Quarantine orders whose customer doesn't exist (reason orphan_customer_id).\n",
+  "open_questions": ["Should an order with no customer_id at all be quarantined, or loaded with a NULL customer?"]
+}

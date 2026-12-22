@@ -6,19 +6,20 @@ Every command reads the project folder ([config.md](../config.md)).
 
 ```text
 usage: amigo [-h] [--version] [--debug]
-             {init,serve,admin,profile,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
+             {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,profile,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
+  {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
     admin               local administration (needs access to the state database)
     profile             profile the source: counts, NULL rates, keys, likely foreign keys (no
                         model)
+    draft               a model drafts the migration contract (checker config and task) for review
     run                 start an orchestrated run: the agent writes the transforms
     load                start a new run with hand-written transforms
     resume              finish an interrupted run
@@ -126,6 +127,34 @@ options:
   --schema SCHEMA       a Postgres source schema (repeatable)
   --mongodb DATABASE    a MongoDB source database, instead of Postgres
   --json                print the whole profile, not a summary
+```
+
+## amigo draft
+
+```text
+usage: amigo draft [-h] --goal GOAL [--name NAME] [--endpoint ENDPOINT] [--schema SCHEMA]
+                   [--mongodb DATABASE] [--target-schema TARGET_SCHEMA] [--target-ddl FOLDER]
+                   [--models MODELS] [--max-cost MAX_COST] [--force]
+
+Profile the source, then ask a model endpoint to draft the whole contract: a checker config with a
+one-line why on every item, a task description for the transform model, and open questions. Writes
+configs/<name>.draft.toml and tasks/<name>.draft.md. A person reviews the draft before a run uses
+it.
+
+options:
+  -h, --help            show this help message and exit
+  --goal GOAL           what to migrate, in plain English ("Move customers ... into app")
+  --name NAME           draft name (default: the source schema or database)
+  --endpoint ENDPOINT   model endpoint from the models file (default: its default_endpoint)
+  --schema SCHEMA       the Postgres source schema (default: the project config's)
+  --mongodb DATABASE    a MongoDB source database, instead of Postgres
+  --target-schema TARGET_SCHEMA
+                        the live target schema (default app)
+  --target-ddl FOLDER   folder with the target's schema.sql, indexes.sql and constraints.sql
+                        (default: the project config's, when its live schema is --target-schema)
+  --models MODELS       model endpoints (default: configs/models.toml in the project)
+  --max-cost MAX_COST   drafting budget in USD (default 2.00)
+  --force               replace an existing draft of that name
 ```
 
 ## amigo run

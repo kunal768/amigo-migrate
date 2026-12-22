@@ -12,9 +12,9 @@ target_schema = "app_next"
 quarantine_table = "amigo_meta.rejected_rows"
 
 [target_ddl]
-schema_file = "ddl/schema.sql"
-indexes_file = "ddl/indexes.sql"
-constraints_file = "ddl/constraints.sql"
+schema_file = "../../datasets/demo-planted/ddl/schema.sql"
+indexes_file = "../../datasets/demo-planted/ddl/indexes.sql"
+constraints_file = "../../datasets/demo-planted/ddl/constraints.sql"
 
 # ------------------------------------------------------------------ customers
 [[tables]]

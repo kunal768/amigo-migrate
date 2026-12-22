@@ -10,7 +10,7 @@ checks its SHA-256, and loads it into the compose source as the schema `chinook`
 and connects to a database of its own (`DROP DATABASE`, `CREATE DATABASE`, `\c chinook`); `load.sh`
 drops those three lines and runs the rest with `search_path = chinook`. Then it plants the bad rows
 below, grants `amigo_reader` SELECT, and creates the empty live target schema `chinook_app` on staging
-and target from `bench/reference/chinook/ddl/`. It runs in about 3 seconds and can be rerun. The
+and target from `bench/datasets/chinook/ddl/`. It runs in about 3 seconds and can be rerun. The
 upstream data is not committed.
 
 License: `LICENSE` is the upstream `LICENSE.md` at that tag (MIT, copyright Luis Rocha).

@@ -32,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`amigo draft --goal "..."`** and **`POST /api/drafts`** (operator and up, audited): a model drafts
+  the whole contract from the source schema, the target schema, the source profile and a goal. It
+  writes `configs/<name>.draft.toml` (every item with a one-line `why`, plus open questions) and
+  `tasks/<name>.draft.md`. The draft is validated against the checker's config model; on errors the
+  model gets them back once and one more try. Columns that read tagged or personal-looking source
+  columns are always tagged. Tokens and cost are recorded; `--max-cost` (default $2.00) caps it. See
+  [docs/drafting.md](docs/drafting.md).
+- **A stripped profile for endpoints not marked `internal`**: tagged and personal-looking columns go
+  with name and type only, and top values not at all. Tagged columns are stripped for every endpoint.
+  The personal-looking name patterns now live in one place, `amigo/personal.py`.
 - **Switch the source between PostgreSQL and MongoDB on the Setup page** (`PUT /api/setup/source`,
   admin only, audited). Only the `[source]` table of the checker config changes; switching clears the
   saved source login.
@@ -44,12 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read-only login, with no model: row counts, NULL rates, distinct counts, min and max of numbers and
   dates, text lengths and shapes, key candidates, catalog and likely foreign keys with orphan counts,
   MongoDB field paths with type counts, and suggested invariants. Large tables are sampled and say so.
-  No raw values unless an admin turns on `profile-top-values`, and then only for internal endpoints.
+  No text values by default (the min and max of numbers and dates are real values). Top values only
+  when an admin turns on `profile-top-values`. Before a profile reaches a model, tagged columns are cut
+  to name and type; for non-internal endpoints personal-looking columns are too, and top values are
+  removed.
   Saved in the project's `profiles/` folder ([docs/profile.md](docs/profile.md)).
 - **MigrationBench datasets** (`bench/`): demo-planted, Pagila, Chinook and a MongoDB collection
   built from Pagila, each loaded into the compose databases with one command (`make bench-load`;
   downloads pinned by commit and SHA-256, upstream data not committed), with planted bad rows and a
   hidden reference contract whose hand-written transforms pass every check (`make bench-reference`).
+  Each dataset's task description and target DDL live under `bench/datasets/<name>/`; `bench/reference/`
+  holds only the answer key (checker config and transforms), and nothing in it reaches a prompt.
 
 ### Fixed
 

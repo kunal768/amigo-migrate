@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Loads Pagila into the compose source as the schema `pagila`, from scratch: downloads it (fetch.sh),
 # plants the bad rows (bad_rows.sql), gives amigo_reader SELECT, and rebuilds the live target schema
-# pagila_app (empty) on staging and target from bench/reference/pagila/ddl.
+# pagila_app (empty) on staging and target from bench/datasets/pagila/ddl.
 #
 #   bench/datasets/pagila/load.sh
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +18,7 @@ on_db source < "$here/bad_rows.sql"
 # (Amigo's read-only check refuses the source then): grant_reader revokes it.
 grant_reader pagila
 on_db source -c "ANALYZE" >/dev/null
-live_schema pagila_app "$REPO/bench/reference/pagila/ddl"
+live_schema pagila_app "$REPO/bench/datasets/pagila/ddl"
 
 echo "pagila loaded in $(( $(date +%s) - start )) s. Rows:"
 counts pagila

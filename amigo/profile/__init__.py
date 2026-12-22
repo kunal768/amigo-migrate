@@ -10,7 +10,8 @@ dates, length range and counts of empty, padded, number-like and not-lowercase v
 candidates, catalog foreign keys, likely foreign keys (name match plus value overlap), MongoDB field
 paths with type counts, and suggested invariants.
 
-No raw values by default. With the admin setting `profile_top_values` on, low-cardinality columns get
+No text values by default (numbers and dates keep their min and max, which are real values). With the
+admin setting `profile_top_values` on, low-cardinality columns get
 their top values, never for tagged columns or columns whose names look personal; the profile then says
 `raw_values: true`, and amigo/orchestrator/feedback.py lets it reach only internal endpoints.
 """
@@ -24,12 +25,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from amigo.personal import looks_personal
+
 SCHEMA_VERSION = 1
 NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,99}$")
-# Column names that never get top values, tagged or not.
-PERSONAL = re.compile(r"(e_?mail|phone|fax|mobile|password|passwd|pwd|secret|token|ssn|social|passport|"
-                      r"card|iban|account|birth|dob|salary|address|street|postal|zip|name|ip_?addr|"
-                      r"latitude|longitude|picture|photo)", re.IGNORECASE)
 
 
 class ProfileError(RuntimeError):
@@ -74,7 +73,7 @@ def build_profile(source: ProfileSource, top_values: bool = False, hide: set[tup
 
     def allowed(table: str, column: str) -> bool:
         """May this column get top values? Never a tagged one, never one whose name looks personal."""
-        return (table, column) not in hide and not PERSONAL.search(column.rsplit(".", 1)[-1])
+        return (table, column) not in hide and not looks_personal(column)
     if source.kind == "postgres":
         if not source.schemas:
             raise ProfileError("no schema to profile: name one with --schema")

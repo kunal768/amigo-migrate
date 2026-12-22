@@ -1,6 +1,6 @@
 # MigrationBench reference contract for pagila-mongo: the MongoDB collection pagila.customers (built
 # from Pagila by bench/datasets/pagila-mongo/build.py) -> pagila_mongo_app.customers and .payments.
-# Hidden from the transform agent: it sees task.md only. docs/mongodb.md describes document paths.
+# Hidden from the transform agent: it sees bench/datasets/pagila-mongo/task.md only. docs/mongodb.md describes document paths.
 # First written for the real-data test (docs/findings/real-data-test-2026-12.md).
 #
 # Document tables can't have quarantine rules, and their invariants can only compare with a fixed
@@ -16,9 +16,9 @@ kind = "mongodb"
 database = "pagila"
 
 [target_ddl]
-schema_file = "ddl/schema.sql"
-indexes_file = "ddl/indexes.sql"
-constraints_file = "ddl/constraints.sql"
+schema_file = "../../datasets/pagila-mongo/ddl/schema.sql"
+indexes_file = "../../datasets/pagila-mongo/ddl/indexes.sql"
+constraints_file = "../../datasets/pagila-mongo/ddl/constraints.sql"
 
 # ---------------------------------------------------- customers: one row per document
 [[tables]]

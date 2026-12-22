@@ -22,10 +22,12 @@ DOWNLOADED = ["pagila", "chinook"]
 @pytest.mark.parametrize("dataset", DATASETS)
 def test_reference_contract_is_complete(dataset):
     ref = BENCH / "reference" / dataset
+    data = BENCH / "datasets" / dataset
     cfg = load_config(ref / "config.toml")
-    assert (ref / "task.md").read_text().strip()
+    assert (data / "task.md").read_text().strip()
+    assert sorted(p.name for p in ref.iterdir()) == ["config.toml", "transforms"], "only the hidden answer key"
     for name in ("schema_file", "indexes_file", "constraints_file"):
-        assert (ref / getattr(cfg.target_ddl, name)).resolve().is_relative_to(ref), "DDL lives with the contract"
+        assert getattr(cfg.target_ddl, name).resolve().is_relative_to(data / "ddl"), "the target DDL is the dataset's"
     shadow = cfg.target_schema
     for table in cfg.tables:
         sql = (ref / "transforms" / f"{table.name}.sql").read_text()
@@ -55,13 +57,14 @@ def test_downloads_are_pinned(dataset):
 def test_demo_planted_reference_matches_the_demo():
     """The demo reference is a copy of the demo's config, task, DDL and correct transforms."""
     ref = BENCH / "reference" / "demo-planted"
+    data = BENCH / "datasets" / "demo-planted"
     paths = {"schema": "target_schema", "indexes": "target_indexes", "constraints": "target_constraints"}
     config = (REPO / "configs" / "demo.toml").read_text()
     for short, seed in paths.items():
-        config = config.replace(f'"../seed/{seed}.sql"', f'"ddl/{short}.sql"')
-        assert (ref / "ddl" / f"{short}.sql").read_text() == (REPO / "seed" / f"{seed}.sql").read_text()
+        config = config.replace(f'"../seed/{seed}.sql"', f'"../../datasets/demo-planted/ddl/{short}.sql"')
+        assert (data / "ddl" / f"{short}.sql").read_text() == (REPO / "seed" / f"{seed}.sql").read_text()
     assert (ref / "config.toml").read_text() == config
-    assert (ref / "task.md").read_text() == (REPO / "tasks" / "demo.md").read_text()
+    assert (data / "task.md").read_text() == (REPO / "tasks" / "demo.md").read_text()
     for table in ("customers", "orders"):
         correct = REPO / "tests" / "planted_bugs" / f"correct.{table}.sql"
         assert (ref / "transforms" / f"{table}.sql").read_text() == correct.read_text()

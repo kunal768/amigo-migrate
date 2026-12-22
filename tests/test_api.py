@@ -113,6 +113,7 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("GET", "/api/evaluations/eval-nope", None, "read"),
     ("POST", "/api/runs", {"config": "nope"}, "operate"),
     ("POST", "/api/profile", {"config": "nope"}, "operate"),
+    ("POST", "/api/drafts", {"name": "Bad Name", "goal": "g"}, "operate"),
     ("GET", "/api/profile?name=nope", None, "read"),
     ("POST", f"/api/runs/{RUN}/resume", None, "operate"),
     ("POST", f"/api/runs/{RUN}/approve", {"confirm": RUN}, "decide"),

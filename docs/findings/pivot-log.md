@@ -377,3 +377,68 @@ What broke:
   mkdocs strict pass; `gen_reference.py --check` pass. The first `make test` had 2 failures (the two
   settings dicts above) and ruff 5 errors (import order, `check=` on `subprocess.run` in the new
   tests); both were fixed and `make test` rerun. No screens changed.
+
+## Milestone 4: the drafter (branch `pivot/m4-drafter`)
+
+CLAUDE.md first: the diff was shown and approved with five changes (the drafter's raw-value rule allows
+only the min and max of columns that are neither tagged nor personal-looking; nothing under
+`bench/reference/` reaches a prompt; only an approver removes a drafted sensitive tag, audited; the
+personal-looking patterns live in `amigo/personal.py`; "(enforced from milestone 5)" goes once
+milestone 5 lands). Then:
+
+- **Stripped profile** in `feedback.profile_for_model(profile, internal, tagged)`: tagged columns go
+  with name and type only to every endpoint; personal-looking columns too, for endpoints not marked
+  `internal`; top values never go to those. Foreign keys, likely foreign keys and suggested invariants
+  that touch a hidden column are dropped with it. `amigo/personal.py` holds the one pattern list, with
+  a key exclusion (`address_id`, `customerId` are keys, not personal data; the first version stripped
+  them). The profile docs now say "no text values": min and max of numbers and dates are real values.
+- **`amigo/drafter/`**: builds the prompt through `feedback.render_draft_prompt`, calls the endpoint
+  through `amigo/models/`, parses a JSON draft, moves each item's `why` aside, validates against
+  `Config`, checks that the tables and keys it names exist, and forces a sensitive tag on any column
+  that reads a tagged or personal-looking source column. On errors it sends them back once (field and
+  message only) and tries once more. It does no file I/O and imports only `amigo/checker/config.py`
+  from the checker. `amigo/drafts.py` gathers the inputs and writes the files; the CLI (`amigo draft`)
+  and the API (`POST /api/drafts`, operator and up) use it, both audited.
+- **Stub model**: `/draft/valid/`, `/draft/invalid/` and `/draft/retry/` routes serve
+  `tests/fixtures/draft_demo.json` (as is, broken, or broken until the retry message arrives).
+- **Tests** (`tests/test_drafter.py`, 16; 3 more in `test_profile.py`; 1 in `test_feedback.py`):
+  a valid draft, one retry with errors only and a byte-identical prefix, refusal after two failures
+  with the cost, the budget checked before each call, drafted tags as a floor, the import and no-file-I/O
+  rules, no source value in a drafter prompt other than allowed min and max, no reference-contract
+  expression or invariant in any prompt (four datasets), nothing in `amigo/` reading `bench/`, a drafted
+  config's expressions never in the transform model's prompt, the CLI and API paths with their audit.
+
+Decisions, with reasons:
+
+- **`task.md` and the target DDL moved from `bench/reference/<d>/` to `bench/datasets/<d>/`.** The task
+  description is exactly what the transform model is given, and the target DDL reaches every prompt
+  as the target schema. Left under `reference/`, "nothing under `bench/reference/` reaches any prompt"
+  would be false on day one. `reference/<d>/` now holds only `config.toml` and `transforms/`, and a
+  test checks that.
+- **Enum labels and CHECK-constraint literals count as schema, not source values**, in the drafter's
+  leak test. They come from the catalog through `read_schema`, which the transform model already sees.
+- **Row-count suggestions in the profile no longer carry SQL.** The leak test caught the profiler's
+  `SELECT count(*) FROM pagila.customer`, which is word for word a Pagila reference invariant. A
+  suggestion now says the table and its row count; the model writes the invariant.
+- **The draft prompt's example expression** was `t.amount_cents / 100.0`, which is a reference mapping.
+  The reference test caught it; the prompt now describes the rule in words.
+- **The retry never echoes the failed draft.** It would put drafted mapping expressions in a prompt;
+  a drafted config counts as a `configs/` file. The model gets its own prompt again and the errors.
+- **The drafter has its own cost cap**: it may not import `amigo/agent/budget.py`. It checks the
+  worst case (prompt at four characters a token, plus the full output allowance) before each call.
+- **`POST /api/drafts` is synchronous.** A draft is one or two calls; the review screen may need it
+  queued.
+- **"name" is a personal-looking pattern**, so `category.name` and
+  `language.name` lose their stats for non-internal endpoints. Over-stripping is the safe side.
+- **Removing a drafted tag**: nothing can remove one yet (drafts are not editable through the API);
+  milestone 5's review screen adds approver-only removal with an audit entry.
+
+What broke at the gate: ruff flagged the `pagila` fixture import in `tests/test_drafter.py` as a
+redefinition (F811, a pytest fixture used as a parameter) and one import order; marked and fixed.
+
+Gate, at `AMIGO_SEED_SCALE=0.1`: ruff pass; `make test` 524 passed (4 min 24 s; 502 before, plus 22);
+`make test-ui` 18 passed; `make e2e` 113 passed (3.6 min); `go test ./...` ok; mkdocs strict pass;
+`gen_reference.py --check` pass. No screens changed.
+
+Hosted-model Pagila draft (the milestone's comparison with the reference): not run yet; it needs a
+paid key, which is asked for first.

@@ -9,7 +9,7 @@ v3.1.0 rather than 4.x: Pagila 4 needs PostgreSQL 18, and the compose databases 
 downloads `pagila-schema.sql` and `pagila-data.sql` (3 MB) into `bench/.cache/pagila/`, checks their
 SHA-256, loads them into the compose source as the schema `pagila`, plants the bad rows below, grants
 `amigo_reader` SELECT on the schema, and creates the empty live target schema `pagila_app` on staging
-and target from `bench/reference/pagila/ddl/`. It runs in about 5 seconds and can be rerun: it drops
+and target from `bench/datasets/pagila/ddl/`. It runs in about 5 seconds and can be rerun: it drops
 and rebuilds everything it made. The upstream data is not committed.
 
 License: `LICENSE` is the upstream `LICENSE.txt` at that tag (copyright Devrim Gündüz, MIT-style

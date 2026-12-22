@@ -7,7 +7,7 @@ address nested as an object and the customer's payments embedded as an array.
 
 loads Pagila first (`../pagila/load.sh`, with its bad rows), starts the compose MongoDB (profile
 `mongo`) if it isn't running, builds the collection with `build.py`, and creates the empty live target
-schema `pagila_mongo_app` on staging and target from `bench/reference/pagila-mongo/ddl/`. `build.py`
+schema `pagila_mongo_app` on staging and target from `bench/datasets/pagila-mongo/ddl/`. `build.py`
 reads Pagila with `SOURCE_DSN` (read-only) and writes with `MONGODB_ADMIN_URI` (default: the compose
 admin user). It streams both queries and inserts in batches of 100. The whole load runs in about
 5 seconds. `amigo_reader` can read the database `pagila` already (`seed/mongo_roles.js`).

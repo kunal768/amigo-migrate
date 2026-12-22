@@ -1,5 +1,5 @@
 # MigrationBench reference contract for Pagila: pagila.* in the source -> pagila_app.* in the target.
-# Hidden from the transform agent: it sees task.md only. The source is Pagila v3.1.0 plus the bad rows
+# Hidden from the transform agent: it sees bench/datasets/pagila/task.md only. The source is Pagila v3.1.0 plus the bad rows
 # in bench/datasets/pagila/bad_rows.sql. First written for the real-data test
 # (docs/findings/real-data-test-2026-12.md).
 #
@@ -13,9 +13,9 @@ live_schema = "pagila_app"
 quarantine_table = "amigo_meta.rejected_rows"
 
 [target_ddl]
-schema_file = "ddl/schema.sql"
-indexes_file = "ddl/indexes.sql"
-constraints_file = "ddl/constraints.sql"
+schema_file = "../../datasets/pagila/ddl/schema.sql"
+indexes_file = "../../datasets/pagila/ddl/indexes.sql"
+constraints_file = "../../datasets/pagila/ddl/constraints.sql"
 
 # ------------------------------------------------------------------ countries
 [[tables]]

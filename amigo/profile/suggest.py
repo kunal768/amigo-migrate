@@ -1,9 +1,9 @@
 """Suggested invariants from a profile: row counts that must match, sums of money-like columns, counts per
 value of status-like columns, and foreign keys that must hold.
 
-Each suggestion carries a source query (Postgres) or a fixed expected number (MongoDB, whose invariants
-compare with a value; only when the collection wasn't sampled), and a one-line reason. Queries name
-columns, never values.
+Each suggestion carries a kind, the table and columns, and a one-line reason; money sums and per-value
+counts on Postgres also carry a source query, and MongoDB row counts a fixed expected number (its
+invariants compare with a value). Queries name columns, never values.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def postgres_invariants(tables: list[dict], likely_fks: list[dict]) -> list[dict
     for t in tables:
         name = _q(t["name"])
         out.append({"name": f"{t['name']}.row_count", "kind": "row_count", "table": t["name"],
-                    "source": f"SELECT count(*) FROM {name}",
+                    "rows": t["row_count"],
                     "reason": "every row is loaded or quarantined, so counts must add up"})
         for c in t["columns"]:
             col = _q(c["name"])

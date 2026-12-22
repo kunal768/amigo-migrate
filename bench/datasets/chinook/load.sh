@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Loads Chinook into the compose source as the schema `chinook`, from scratch: downloads it (fetch.sh),
 # plants the bad rows (bad_rows.sql), gives amigo_reader SELECT, and rebuilds the live target schema
-# chinook_app (empty) on staging and target from bench/reference/chinook/ddl.
+# chinook_app (empty) on staging and target from bench/datasets/chinook/ddl.
 #
 #   bench/datasets/chinook/load.sh
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +18,7 @@ on_db source -c "DROP SCHEMA IF EXISTS chinook CASCADE; CREATE SCHEMA chinook;"
 on_db source < "$here/bad_rows.sql"
 grant_reader chinook
 on_db source -c "ANALYZE" >/dev/null
-live_schema chinook_app "$REPO/bench/reference/chinook/ddl"
+live_schema chinook_app "$REPO/bench/datasets/chinook/ddl"
 
 echo "chinook loaded in $(( $(date +%s) - start )) s. Rows:"
 counts chinook

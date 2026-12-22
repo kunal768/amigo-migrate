@@ -8,7 +8,7 @@ created, at `AMIGO_SEED_SCALE` (1 by default: about 100,000 customers and 1,000,
 
 reloads it from scratch without recreating the volume: it drops the schema `legacy`, reruns the two
 seed files at that scale, grants `amigo_reader` SELECT, and recreates the empty live schema `app`
-on staging and target from `bench/reference/demo-planted/ddl/`. Nothing is downloaded and there is no
+on staging and target from `bench/datasets/demo-planted/ddl/`. Nothing is downloaded and there is no
 `fetch.sh`: the generator is in the repo and deterministic (same scale, same rows). At scale 0.1 it
 runs in about 2 seconds: 9,896 customers and 100,032 orders.
 
@@ -26,6 +26,6 @@ The seven planted transform bugs in `tests/planted_bugs/` (a dropped NULL email,
 New York times read as UTC, amounts rounded to dollars, orphans loaded, orphans dropped silently, a
 chunk-boundary off-by-one) are each caught by this contract; `tests/test_planted_bugs.py` checks it.
 
-The reference contract is a copy of `configs/demo.toml`, `tasks/demo.md`, the seed's target DDL and
+The reference contract (`config.toml`, `transforms/`) and this folder's `task.md` and `ddl/` are copies of `configs/demo.toml`, `tasks/demo.md`, the seed's target DDL and
 the correct transforms; `tests/test_bench_reference.py` fails if a copy drifts. 14 checks: 1 foreign
 key, row count, content hash and quarantine for each table, and 7 invariants.

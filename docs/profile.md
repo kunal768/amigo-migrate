@@ -39,19 +39,28 @@ Across tables:
   are found there. Each has its orphan count: rows that point at no parent, which a contract must
   quarantine or fix.
 - **Suggested invariants:** row counts that must match, sums of money-like columns, counts per value of
-  status-like columns, and the foreign keys above. Postgres suggestions carry a source query; MongoDB
-  ones a fixed expected number.
+  status-like columns, and the foreign keys above. Money sums and per-value counts on Postgres carry a
+  source query, and MongoDB row counts a fixed expected number.
 
-## No raw values
+## No text values, and what a model sees
 
-A profile holds no value of a text column, and no value of any column beyond the min and max of numbers
-and dates. `tests/test_profile.py` looks for every source text value in the default profile of the demo
-and of Pagila, and fails if one appears.
+A default profile holds no value of a text column. It does hold real values of other columns: the min
+and max of every number and date column, which are values from the source. `tests/test_profile.py`
+looks for every source text value in the default profile of the demo and of Pagila, and fails if one
+appears.
 
 With the admin setting `profile-top-values` on, low-cardinality columns (20 values or fewer) also list
 their ten most common values, never for tagged columns or for columns whose names look personal (email,
-phone, name, address and the like). The profile then says `raw_values: true`, and it reaches only model
-endpoints marked `internal`: for any other, the top values are removed first
-(`amigo/orchestrator/feedback.py`).
+phone, name, address, birth date and the like; the one list is `amigo/personal.py`). The profile then
+says `raw_values: true`.
+
+A profile reaches a model only through `amigo/orchestrator/feedback.py`, which strips it first:
+
+- **Tagged columns**, for every endpoint, keep their name and type only: no NULL rate, min, max,
+  distinct count, length or shape stats, and no top values. Foreign keys and suggested invariants on
+  them are dropped.
+- **Personal-looking columns** are stripped the same way for any endpoint not marked `internal`.
+- **Top values** go to `internal` endpoints only.
+- **Other columns keep their stats**, including the min and max of numbers and dates.
 
     uv run amigo admin settings --profile-top-values on

@@ -1,5 +1,5 @@
 # MigrationBench reference contract for Chinook: chinook.* in the source -> chinook_app.* in the target.
-# Hidden from the transform agent: it sees task.md only. The source is Chinook v1.4.5 plus the bad rows
+# Hidden from the transform agent: it sees bench/datasets/chinook/task.md only. The source is Chinook v1.4.5 plus the bad rows
 # in bench/datasets/chinook/bad_rows.sql.
 #
 # Tracks get their genre's name by looking up genres, which load first (sample = "full"); invoice
@@ -12,9 +12,9 @@ live_schema = "chinook_app"
 quarantine_table = "amigo_meta.rejected_rows"
 
 [target_ddl]
-schema_file = "ddl/schema.sql"
-indexes_file = "ddl/indexes.sql"
-constraints_file = "ddl/constraints.sql"
+schema_file = "../../datasets/chinook/ddl/schema.sql"
+indexes_file = "../../datasets/chinook/ddl/indexes.sql"
+constraints_file = "../../datasets/chinook/ddl/constraints.sql"
 
 # ---------------------------------------------------------------- genres
 [[tables]]

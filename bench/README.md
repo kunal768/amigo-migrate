@@ -16,14 +16,15 @@ messy text and types), so a contract that copies columns blindly fails.
 ## Layout
 
 - `datasets/<name>/`: `load.sh` loads the dataset into the compose source from scratch (one command,
-  safe to rerun) and creates the empty live target schema on staging and target. Downloaded datasets
+  safe to rerun) and creates the empty live target schema on staging and target from `ddl/` (the
+  target schema). `task.md` is the task description a model under test is given. Downloaded datasets
   also have `fetch.sh` (pinned to a commit, every file checked against its SHA-256), `bad_rows.sql`
   and the upstream `LICENSE`. Downloads go to `bench/.cache/` (git-ignored); no upstream data is
   committed.
-- `reference/<name>/`: the hidden reference contract: `config.toml` (the checker config, the
-  definition of correct), `task.md` (the task description a model is given), `ddl/` (the target
-  schema) and `transforms/` (hand-written transforms that pass every check). A model under test sees
-  the source schema, the target schema and `task.md`, never `config.toml` or `transforms/`.
+- `reference/<name>/`: the hidden answer key, which never reaches any prompt (CLAUDE.md):
+  `config.toml` (the checker config, the definition of correct) and `transforms/` (hand-written
+  transforms that pass every check). A model under test sees the source schema, the target schema
+  and `datasets/<name>/task.md`, never anything under `reference/`.
 - `check_reference.py`: runs a dataset's reference transforms through the real chunk engine (full
   load into staging), then the final check, prints the checks and timings as JSON, and rejects the
   load to free the shadow schema.

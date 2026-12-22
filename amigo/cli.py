@@ -11,6 +11,7 @@ an engine run.
 import argparse
 import json
 import os
+import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -44,6 +45,8 @@ def known_error(exc: Exception) -> str | None:
     from amigo.agent.budget import BudgetExceeded
     from amigo.checker.verify import VerifyRefused
     from amigo.cutover import CutoverError
+    from amigo.drafter import DraftError
+    from amigo.drafts import DraftRefused
     from amigo.engine.runner import EngineError
     from amigo.engine.transform import TransformError
     from amigo.models.base import ModelError
@@ -64,7 +67,7 @@ def known_error(exc: Exception) -> str | None:
     if isinstance(exc, FileNotFoundError):
         return f"no such file: {exc.filename or first}"
     if isinstance(exc, (EngineError, CutoverError, RunRefused, VerifyRefused, TransformError, InvalidTransition,
-                        ProfileError)):
+                        ProfileError, DraftError, DraftRefused)):
         return first + (". amigo status <run_id> shows a run." if isinstance(exc, (EngineError, CutoverError)) else "")
     if isinstance(exc, (BudgetExceeded, ModelError)):
         return f"{type(exc).__name__}: {first}"
@@ -113,6 +116,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--schema", action="append", metavar="SCHEMA", help="a Postgres source schema (repeatable)")
     p.add_argument("--mongodb", metavar="DATABASE", help="a MongoDB source database, instead of Postgres")
     p.add_argument("--json", action="store_true", help="print the whole profile, not a summary")
+
+    p = sub.add_parser("draft", help="a model drafts the migration contract (checker config and task) for review",
+                       description="Profile the source, then ask a model endpoint to draft the whole contract: "
+                                   "a checker config with a one-line why on every item, a task description for "
+                                   "the transform model, and open questions. Writes configs/<name>.draft.toml "
+                                   "and tasks/<name>.draft.md. A person reviews the draft before a run uses it.")
+    p.add_argument("--goal", required=True, help='what to migrate, in plain English ("Move customers ... into app")')
+    p.add_argument("--name", help="draft name (default: the source schema or database)")
+    p.add_argument("--endpoint", help="model endpoint from the models file (default: its default_endpoint)")
+    p.add_argument("--schema", metavar="SCHEMA", help="the Postgres source schema (default: the project config's)")
+    p.add_argument("--mongodb", metavar="DATABASE", help="a MongoDB source database, instead of Postgres")
+    p.add_argument("--target-schema", default="app", help="the live target schema (default app)")
+    p.add_argument("--target-ddl", metavar="FOLDER",
+                   help="folder with the target's schema.sql, indexes.sql and constraints.sql (default: the "
+                        "project config's, when its live schema is --target-schema)")
+    p.add_argument("--models", help="model endpoints (default: configs/models.toml in the project)")
+    p.add_argument("--max-cost", type=float, default=2.0, help="drafting budget in USD (default 2.00)")
+    p.add_argument("--force", action="store_true", help="replace an existing draft of that name")
 
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
     p.add_argument("--config", help="checker config (default: the project's, from amigo.toml)")
@@ -732,6 +753,64 @@ def cmd_profile(args) -> int:
     return 0
 
 
+def cmd_draft(args) -> int:
+    from amigo import drafts, profile, settings
+    from amigo.auth import AuthStore
+    from amigo.checker.config import load_config
+    from amigo.drafter import DraftError, draft
+    from amigo.models import load_endpoints
+    from amigo.models.openai_compat import OpenAICompatibleClient
+    from amigo.orchestrator.store import Store
+
+    project_cfg = load_config(settings.default_config()) if settings.default_config().is_file() else None
+    if args.mongodb:
+        source = profile.ProfileSource("mongodb", database=args.mongodb)
+    elif args.schema:
+        source = profile.ProfileSource("postgres", schemas=[args.schema])
+    elif project_cfg:
+        source = profile.source_from_config(project_cfg)
+    else:
+        raise drafts.DraftRefused("no source: name one with --schema or --mongodb")
+    if args.target_ddl:
+        ddl = drafts.ddl_from_folder(Path(args.target_ddl))
+    elif project_cfg and project_cfg.live_schema == args.target_schema:
+        ddl = {k: Path(getattr(project_cfg.target_ddl, k)) for k in drafts.DDL_FILES}
+    else:
+        raise drafts.DraftRefused(f"no target DDL for {args.target_schema}: pass --target-ddl FOLDER")
+    models = load_endpoints(args.models)
+    endpoint = models.endpoints.get(args.endpoint or models.default_endpoint)
+    if endpoint is None:
+        raise drafts.DraftRefused(f"no endpoint {args.endpoint!r} in {args.models}")
+    name = args.name or re.sub(r"[^a-z0-9_]", "_", (source.database or source.schemas[0]).lower())
+    configs_dir, tasks_dir = settings.configs_dir(), settings.tasks_dir()
+    tagged = profile.hidden_columns(project_cfg) if project_cfg else set()
+    top = AuthStore(settings.state_db_path()).get_settings()["profile_top_values"]
+    store = Store(settings.state_db_path())
+    inputs = drafts.gather(args.goal, source, args.target_schema, drafts.relative_ddl(ddl, configs_dir), tagged, top)
+    try:
+        result = draft(inputs, OpenAICompatibleClient(endpoint), endpoint, max_cost_usd=args.max_cost)
+    except DraftError as exc:
+        store.add_audit("local-cli", "operator", "draft_failed", None,
+                        {"name": name, "endpoint": endpoint.name, "errors": exc.errors[:20], **exc.usage, "via": "cli"})
+        for e in exc.errors[:20]:
+            print(f"  {e}", file=sys.stderr)
+        raise
+    config_path, task_path = drafts.write(result, name, configs_dir, tasks_dir,
+                                          drafts.header(args.goal, endpoint, result), force=args.force)
+    store.add_audit("local-cli", "operator", "drafted", None,
+                    {"name": name, "endpoint": endpoint.name, "attempts": result.attempts,
+                     "tables": len(result.config.tables), "open_questions": len(result.open_questions),
+                     "forced_tags": result.forced_tags, **result.usage, "via": "cli"})
+    u = result.usage
+    print(f"amigo draft: {len(result.config.tables)} tables, {len(result.config.invariants)} invariants, "
+          f"{len(result.open_questions)} open questions, in {result.attempts} attempt(s); "
+          f"{u['input_tokens']} + {u['output_tokens']} tokens, ${u['cost_usd']:.4f}.\n"
+          f"  {config_path}\n  {task_path}", file=sys.stderr)
+    for q in result.open_questions:
+        print(f"  open question: {q}", file=sys.stderr)
+    return 0
+
+
 def cmd_status(args) -> int:
     if args.run_id.startswith("mig-"):
         orch = _orchestrator()
@@ -757,7 +836,7 @@ def _engine_status(args) -> int:
 COMMANDS = {
     "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon, "reject": cmd_reject,
     "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
-    "profile": cmd_profile,
+    "profile": cmd_profile, "draft": cmd_draft,
 }
 
 if __name__ == "__main__":

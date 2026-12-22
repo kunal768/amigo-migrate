@@ -222,8 +222,10 @@ def test_top_values_skip_tagged_and_personal_columns():
     assert "top_values" not in column(orders, "status")  # tagged (here, by hand): never
     p = profile.build_profile(profile.ProfileSource("postgres", schemas=["legacy"]), top_values=True)
     assert "top_values" in column(tables(p)["legacy.orders"], "status")
-    assert profile.PERSONAL.search("email") and profile.PERSONAL.search("phone_number")
-    assert not profile.PERSONAL.search("status")
+    from amigo.personal import looks_personal
+
+    assert looks_personal("email") and looks_personal("phone_number") and looks_personal("customer.email")
+    assert not looks_personal("status") and not looks_personal("customer.id")
 
 
 def test_feedback_sends_top_values_to_internal_endpoints_only():
@@ -236,6 +238,66 @@ def test_feedback_sends_top_values_to_internal_endpoints_only():
         assert "profiled_at" not in shown and "seconds" not in shown  # the same source gives the same text
     assert "top_values" not in feedback.render_profile(p, internal=False)
     assert p["raw_values"] is True and any("top_values" in c for t in p["tables"] for c in t["columns"])  # untouched
+
+
+def prompt_profile(text: str) -> dict:
+    """The profile as a prompt carries it: the JSON inside the untrusted_data fence."""
+    body = text.split("\n", 1)[1].rsplit("\n", 1)[0]
+    return json.loads(body)
+
+
+# A numeric, a date and a low-cardinality enum column, tagged by hand.
+TAGGED = {("pagila.payment", "amount"), ("pagila.rental", "rental_date"), ("pagila.film", "rating")}
+
+
+def hidden_entries(p: dict, tagged: set) -> list[tuple[str, str, dict]]:
+    from amigo.personal import looks_personal
+
+    out = []
+    for t in p["tables"]:
+        entries = [(c["name"], c) for c in t["columns"]] if "columns" in t else list(t["fields"].items())
+        out += [(t["name"], n, e) for n, e in entries if (t["name"], n) in tagged or looks_personal(n)]
+    return out
+
+
+def test_no_stat_of_a_tagged_or_personal_column_reaches_a_non_internal_prompt(pagila):
+    full = profile.build_profile(profile.ProfileSource("postgres", schemas=["pagila"]), top_values=True)
+    before = hidden_entries(full, TAGGED)  # the control: unstripped, these columns have stats
+    assert all(len(entry) > 2 for _, _, entry in before)
+    shown = prompt_profile(feedback.render_profile(full, internal=False, tagged=TAGGED))
+    hidden = hidden_entries(shown, TAGGED)
+    assert {(t, c) for t, c, _ in hidden} >= TAGGED | {("pagila.customer", "email"), ("pagila.staff", "password")}
+    for table, col, entry in hidden:
+        assert set(entry) <= {"name", "type"}, (table, col, entry)
+    for fk in shown["likely_foreign_keys"]:
+        assert (fk["table"], fk["column"]) not in TAGGED
+    for inv in shown["suggested_invariants"]:
+        assert (inv["table"], inv.get("column")) not in TAGGED, inv
+    assert "top_values" not in json.dumps(shown)
+    film = tables(shown)["pagila.film"]
+    assert column(film, "rental_rate")["min"] is not None  # other columns keep their stats
+    assert column(tables(shown)["pagila.rental"], "return_date")["min"] is not None
+    # Tagged columns are stripped for internal endpoints too; personal-looking ones are not.
+    inside = prompt_profile(feedback.render_profile(full, internal=True, tagged=TAGGED))
+    assert set(column(tables(inside)["pagila.payment"], "amount")) <= {"name", "type"}
+    assert "nulls" in column(tables(inside)["pagila.customer"], "email")
+
+
+def test_the_stripped_profile_holds_no_text_value_and_no_min_or_max_of_tagged_columns(pagila):
+    """The leak test on what a non-internal endpoint gets: no source text value, and no min or max of a
+    tagged numeric or date column, by structure and by value."""
+    full = profile.build_profile(profile.ProfileSource("postgres", schemas=["pagila"]), top_values=True)
+    shown = prompt_profile(feedback.render_profile(full, internal=False, tagged=TAGGED))
+    assert leaked_values(shown, ["pagila"]) == []
+    for table, col in (("pagila.payment", "amount"), ("pagila.rental", "rental_date")):
+        entry = column(tables(shown)[table], col)
+        assert "min" not in entry and "max" not in entry
+    text = json.dumps(shown)
+    lo, hi = source_q("SELECT min(rental_date)::text, max(rental_date)::text FROM pagila.rental")[0]
+    others = {str(c.get(k)) for t in shown["tables"] for c in t["columns"] for k in ("min", "max")}
+    for value in (lo, hi):
+        if value not in others:  # the same instant as another column's min would be that column's, not a leak
+            assert value not in text
 
 
 # ------------------------------------------------------------------ MongoDB
@@ -295,6 +357,16 @@ def test_mongodb_profile_holds_no_raw_string(shop):
     assert leaked == set()
     [with_values] = mongo_profile.profile_database(shop, top_values=True)
     assert (candidate_strings({"t": [with_values]}) - paths) & strings  # the control: top values do show
+
+
+def test_mongodb_tagged_and_personal_paths_are_stripped(shop):
+    [orders] = mongo_profile.profile_database(shop, top_values=True)
+    shown = feedback.profile_for_model({"tables": [orders]}, internal=False, tagged={("orders", "total")})
+    f = shown["tables"][0]["fields"]
+    assert f["total"] == {"types": ["double", "string"]}
+    assert set(f["customer.email"]) == {"types"} and set(f["customer.name"]) == {"types"}
+    assert "top_values" not in json.dumps(shown)
+    assert "min" in f["items[].qty"]  # other paths keep their stats
 
 
 def test_build_profile_reads_mongodb_through_the_read_only_connector(shop, monkeypatch):

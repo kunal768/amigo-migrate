@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from amigo.checker.config import Config
 from amigo.checker.report import MAX_KEY, MIN_KEY, Report
+from amigo.personal import looks_personal
 
 Policy = Literal["schema_only", "masked", "raw"]
 POLICIES: tuple[Policy, ...] = ("schema_only", "masked", "raw")
@@ -335,28 +336,124 @@ def render_prefix(task_text: str, source_schema: dict, target_schema: dict) -> s
 
 
 PROFILE_VOLATILE = ("profiled_at", "seconds")  # change on every profile; kept out of prompts
+KEPT_WHEN_STRIPPED = ("name", "type")
 
 
-def profile_for_model(profile: dict, internal: bool) -> dict:
-    """A source profile (amigo/profile/) as a model may see it. Top values (raw values of low-cardinality
-    columns, present only when an admin turned profile_top_values on) go to internal endpoints only; for
-    any other endpoint they are removed. The time it was taken is dropped either way, so the same source
-    gives the same text."""
+def profile_for_model(profile: dict, internal: bool, tagged: set[tuple[str, str]] = frozenset()) -> dict:
+    """A source profile (amigo/profile/) as a model may see it (CLAUDE.md).
+
+    A tagged column (`tagged`: (table, source column or document path) pairs) keeps its name and type
+    only, for every endpoint: no NULL rate, min, max, distinct count, length or shape stats, no top
+    values; foreign keys and suggested invariants on it are dropped. For an endpoint not marked
+    internal, personal-looking columns (amigo/personal.py) are stripped the same way, and no column keeps
+    top values. Other columns keep their stats. Either way the profile's timestamp and duration are
+    dropped, so the same source gives the same text."""
     out = json.loads(json.dumps(profile, default=str))
     for key in PROFILE_VOLATILE:
         out.pop(key, None)
+
+    def hidden(table: str, column: str) -> bool:
+        return (table, column) in tagged or (not internal and looks_personal(column))
+
+    for table in out.get("tables", []):
+        name = table["name"]
+        if "columns" in table:
+            for i, col in enumerate(table["columns"]):
+                if hidden(name, col["name"]):
+                    table["columns"][i] = {k: col[k] for k in KEPT_WHEN_STRIPPED if k in col}
+                elif not internal:
+                    col.pop("top_values", None)
+        for path, f in list(table.get("fields", {}).items()):
+            if hidden(name, path):
+                table["fields"][path] = {"types": sorted(f.get("types", {}))}
+            elif not internal:
+                f.pop("top_values", None)
+        if "foreign_keys" in table:
+            table["foreign_keys"] = [fk for fk in table["foreign_keys"]
+                                     if not any(hidden(name, c) for c in fk["columns"])]
+    out["likely_foreign_keys"] = [fk for fk in out.get("likely_foreign_keys", [])
+                                  if not hidden(fk["table"], fk["column"])]
+    out["suggested_invariants"] = [i for i in out.get("suggested_invariants", [])
+                                   if not any(hidden(i["table"], c) for c in
+                                              [i.get("column"), i.get("path"), *i.get("columns", [])] if c)]
     if not internal:
-        for table in out.get("tables", []):
-            entries = table.get("columns") or list(table.get("fields", {}).values())
-            for entry in entries:
-                entry.pop("top_values", None)
         out["raw_values"] = False
     return out
 
 
-def render_profile(profile: dict, internal: bool) -> str:
+def render_profile(profile: dict, internal: bool, tagged: set[tuple[str, str]] = frozenset()) -> str:
     """The profile for a prompt, after profile_for_model, fenced as data from the database."""
-    return untrusted("source profile", profile_for_model(profile, internal))
+    return untrusted("source profile", profile_for_model(profile, internal, tagged))
+
+
+# ============================================================ the contract drafter (amigo/drafter/)
+
+DRAFT_SYSTEM = """You draft a data migration contract for Amigo. A person reviews and approves it; then a
+separate model, which never sees the checker config, writes the transforms, and Amigo's checker proves
+the result against the config.
+
+Answer with one JSON object in a ```json fence, and nothing else:
+
+{
+  "name": "<source> -> <target>",
+  "source_timezone": "<IANA zone of the source's timestamp-without-zone columns, e.g. UTC>",
+  "tables": [{
+    "name": "<target table>", "source_table": "<schema.table, or the collection>", "key": "<bigint key column>",
+    "chunk_rows": 10000, "sample": "full | edges",
+    "why": "<one line>",
+    "columns": [{"name": "<target column>", "type": "text | int | numeric | timestamp",
+                 "source": "<SQL over alias s>", "target": "<SQL over alias t>",
+                 "scale": 2, "sensitive": false, "why": "<one line>"}],
+    "quarantine": {"reason": "<snake_case code>", "orphan_condition": "<SQL over s; true = quarantine>",
+                   "why": "<one line>"}
+  }],
+  "invariants": [{"name": "<snake_case>", "description": "<one line>",
+                  "source": "<SQL over the source>", "target": "<SQL over {target}.<table>>",
+                  "why": "<one line>"}],
+  "task": "<the task description for the transform model, in Markdown>",
+  "open_questions": ["<a question for the person, where the goal or the data leave a choice open>"]
+}
+
+Rules:
+- Every table, column, quarantine and invariant has a "why": one line, saying what it guards against.
+- Columns compare a source expression with a target expression after normalizing by type: compare
+  money as numeric with scale 2 in the source's unit (a target in cents divides by 100), timestamps as
+  instants.
+- A table that loads before another and is looked up by it gets "sample": "full"; others "edges".
+- Source rows that must not load (orphans, impossible values) get a quarantine rule. A NULL rule means
+  load the row. Invariants: row counts, money sums, counts per status, foreign keys that must hold;
+  an invariant with "expected" instead of "source" compares the target with a fixed value.
+- Tag "sensitive": true on columns that hold personal data (emails, phones, names, addresses,
+  passwords, payment details, birth dates). A key column can't be sensitive.
+- The task says, table by table, what each target column is and which rows go to quarantine, in plain
+  words, so the transform model can write one SQL statement per table. It reads amigo_landing.<source
+  table> one chunk at a time (`<key> >= :lo AND <key> < :hi`), writes <target schema>_next.<table>, and
+  records quarantined rows in amigo_meta.rejected_rows (run_id = :run_id, table_name, source_key, reason)
+  in the same statement. Do not copy the config's SQL into the task.
+- Use only tables and columns that the schemas below have. The profile has counts and shapes, never
+  values; where it is not enough to decide, ask in open_questions."""
+
+
+def render_draft_prompt(goal: str, source_schema: dict, target_schema: dict | None, profile: dict,
+                        internal: bool, tagged: set[tuple[str, str]] = frozenset(),
+                        target_name: str = "app") -> list[tuple[str, str]]:
+    """The drafter's conversation: (role, text) pairs. The same inputs give the same text, byte for byte,
+    on every attempt. The profile is stripped for the endpoint (profile_for_model)."""
+    target = (untrusted("target schema", target_schema) if target_schema else
+              "There is no target schema yet: propose table and column names.")
+    return [("system", DRAFT_SYSTEM), ("user", "\n\n".join([
+        "# Goal", goal.strip(),
+        f"# Target schema: {target_name} (transforms write {target_name}_next)", target,
+        "# Source schema, as read from the database catalog", untrusted("source schema", source_schema),
+        "# Source profile", render_profile(profile, internal, tagged),
+    ]))]
+
+
+def render_draft_retry(errors: list[str]) -> str:
+    """The second and last attempt: what was wrong, never the draft itself or a value from it."""
+    listed = "\n".join(f"- {e[:MAX_SQL_LINE_CHARS]}" for e in errors[:20])
+    return ("Your draft did not validate:\n" + listed +
+            "\n\nSend the whole draft again, as one JSON object in a ```json fence, with these fixed.")
 
 
 def first_attempt_text(tables: list[str]) -> str:

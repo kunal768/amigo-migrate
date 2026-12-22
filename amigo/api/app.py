@@ -173,6 +173,18 @@ class ProfileBody(BaseModel):
     mongodb: str | None = None        # a MongoDB source database
 
 
+class DraftBody(BaseModel):
+    """A drafted contract: the goal in plain English, and where to draft from and for."""
+
+    name: str
+    goal: str
+    endpoint: str | None = None       # default: the models file's default_endpoint
+    schema_name: str | None = None    # Postgres source schema; default: the project config's
+    mongodb: str | None = None        # a MongoDB source database instead
+    target_schema: str = "app"        # the live target schema; its DDL comes from the project config
+    force: bool = False
+
+
 class RevealBody(BaseModel):
     """One sample row of a failed check. With engine_run_id and seq, the sample is in that chunk's
     failure; without them, in the run's final report. `column` limits the reveal to one tagged column."""
@@ -744,6 +756,57 @@ def create_app(
         if found is None:
             raise HTTPException(404, "no profile yet: POST /api/profile or amigo profile")
         return {"profile": found, "saved": profile.saved(profiles_dir)}
+
+    @app.post("/api/drafts")
+    def create_draft(body: DraftBody, ctx=Depends(require("operate"))):
+        """A model drafts the contract: configs/<name>.draft.toml and tasks/<name>.draft.md. The target
+        DDL is the project config's (its live schema must be target_schema). A draft is for review: no run
+        uses it until a person approves it."""
+        from amigo import drafts, profile
+        from amigo.drafter import DraftError, draft
+
+        who, role = ctx
+        if not drafts.NAME.match(body.name):
+            raise HTTPException(400, "invalid draft name: lower-case letters, digits and _")
+        if not body.goal.strip() or len(body.goal) > 4000:
+            raise HTTPException(400, "give a goal of at most 4,000 characters")
+        names = [n for n in (body.schema_name, body.mongodb, body.target_schema) if n]
+        if any(not SOURCE_NAME.match(n) for n in names) or (body.schema_name and body.mongodb):
+            raise HTTPException(400, "invalid schema or database name (give schema_name or mongodb, not both)")
+        config_file = configs_dir / f"{settings.project().get('config', 'migration')}.toml"
+        project_cfg = load_config(config_file) if config_file.is_file() else None
+        if project_cfg is None or project_cfg.live_schema != body.target_schema:
+            raise HTTPException(400, f"no target DDL for {body.target_schema}: the project config's live schema "
+                                     "must be the target (or use amigo draft --target-ddl)")
+        if body.mongodb:
+            source = profile.ProfileSource("mongodb", database=body.mongodb)
+        elif body.schema_name:
+            source = profile.ProfileSource("postgres", schemas=[body.schema_name])
+        else:
+            source = profile.source_from_config(project_cfg)
+        models = load_endpoints(models_path)
+        endpoint = models.endpoints.get(body.endpoint or models.default_endpoint)
+        if endpoint is None:
+            raise HTTPException(404, "unknown endpoint")
+        ddl = drafts.relative_ddl({k: getattr(project_cfg.target_ddl, k) for k in drafts.DDL_FILES}, configs_dir)
+        try:
+            inputs = drafts.gather(body.goal, source, body.target_schema, ddl, profile.hidden_columns(project_cfg),
+                                   auth.get_settings()["profile_top_values"])
+            result = draft(inputs, (client_factory or OpenAICompatibleClient)(endpoint), endpoint,
+                           max_cost_usd=models.budgets.max_cost_usd)
+            config_path, task_path = drafts.write(result, body.name, configs_dir, tasks_dir,
+                                                  drafts.header(body.goal, endpoint, result), force=body.force)
+        except DraftError as exc:
+            audit(who, role, "draft_failed", name=body.name, endpoint=endpoint.name, errors=exc.errors[:20], **exc.usage)
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors[:20], "usage": exc.usage}) from None
+        except (drafts.DraftRefused, profile.ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "drafted", name=body.name, endpoint=endpoint.name, attempts=result.attempts,
+              tables=len(result.config.tables), open_questions=len(result.open_questions),
+              forced_tags=result.forced_tags, **result.usage)
+        return {"name": body.name, "config": config_path.name, "task": task_path.name, "attempts": result.attempts,
+                "tables": [t.name for t in result.config.tables], "invariants": len(result.config.invariants),
+                "open_questions": result.open_questions, "forced_tags": result.forced_tags, "usage": result.usage}
 
     @app.post("/api/verifications", status_code=202)
     def start_verification(body: StartVerifyBody, ctx=Depends(require("operate"))):

@@ -14,7 +14,7 @@ cat "$REPO/seed/source/01_schema.sql" "$REPO/seed/source/02_seed.sql" |
   compose exec -T -e PGOPTIONS="-c client_min_messages=warning -c amigo.seed_scale=${AMIGO_SEED_SCALE:-1}" \
     source psql -U postgres -d amigo -v ON_ERROR_STOP=1 -q >/dev/null
 grant_reader legacy
-live_schema app "$REPO/bench/reference/demo-planted/ddl"
+live_schema app "$REPO/bench/datasets/demo-planted/ddl"
 
 echo "demo-planted loaded in $(( $(date +%s) - start )) s (scale ${AMIGO_SEED_SCALE:-1}). Rows:"
 counts legacy
