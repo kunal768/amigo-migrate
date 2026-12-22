@@ -466,3 +466,51 @@ What the run showed, fixed on this branch with tests:
 
 Where the prompt goes: profile 39,000 characters (28,000 as compact JSON), source schema 12,600 (seven
 of its 22 tables are `payment_p2022_*` partitions), target schema 3,100, instructions 2,900.
+
+Second run, approved at $0.50 for one call plus a retry: `max_output_tokens` raised to 16,384 in the
+scratch models file. One call: 27,765 input tokens, 9,689 output tokens, `finish_reason` `stop`,
+**$0.1524**, 56 s. Valid on the first attempt: 6 tables, 15 invariants, 7 open questions. **Both runs:
+$0.2898.**
+
+Comparison with the hidden reference (`bench/reference/pagila/config.toml`, unchanged). The draft saw
+the goal, the schemas and the stripped profile only:
+
+| | Reference | Draft | Found |
+| --- | --- | --- | --- |
+| Tables (target name and source table) | 6 | 6, the same | 6 / 6 |
+| Keys | 6 | 6, the same | 6 / 6 |
+| Column mappings (non-key) | 29 | 29 | 25 the same expression, 2 the same check written differently (`active` as 0/1 instead of text, `created_on` with `to_char` instead of `::text`), 2 missing a rule |
+| Quarantine rules | 2 | 2 | 2 / 2, the same condition (`orphan_customer` vs `orphan_customer_id` as the reason name) |
+| Transformation rules | cents, lowercase email, empty strings to NULL, names in `initcap` | cents, lowercase email | 2 / 4 |
+| Invariants | 14 | 15 | 7 / 14 |
+| Sensitive tags | 4 | 13 | 4 / 4, plus 9 more |
+
+- **Rules missed.** Empty `line2`, `postal_code` and `phone` to NULL: the draft keeps them and asks
+  (open question 5). Names to `initcap`: nothing in the goal or the stripped profile says the target
+  wants it (`first_name` and `last_name` are personal-looking, so their shape stats are cut).
+- **Invariants found:** payment total (in dollars, the reference compares cents), payment count,
+  payments' customers exist, customer count, active count (same SQL), rental count, rentals'
+  customers exist. **Missed:** customers without an address kept with NULL fields, NULL email count,
+  empty email count, emails lowercase, customers per country, no empty strings in addresses, no
+  rental returned before it was rented. **Extra:** row counts for countries, cities and addresses,
+  open rentals, three foreign-key checks (cities, addresses, customers' addresses), and payments whose
+  rental was quarantined.
+- **Tags:** the four reference tags (`addresses.line1`, `addresses.phone`, `customers.email`,
+  `customers.address_line1`) are all there. The model also tagged `line2`, `district`, `postal_code`,
+  `first_name`, `last_name`, `city`, `country`; Amigo forced two more, `countries.name` and
+  `cities.name`, because their target column is called `name`, one of the personal-looking patterns.
+  Over-tagging is the safe side but costs something: a table with tagged columns may only go to
+  `internal` endpoints. The note Amigo adds to a forced tag said "personal-looking source column" for
+  these, which was wrong (they read `country` and `city`); it now says which source column, or that
+  the column's own name looks personal.
+- **Open questions** were to the point: the two `active` flags, the 6 orphan payments' amounts, rentals
+  returned before they were rented, email casing, empty strings, the tables with no target, and
+  payments dated before the first rental.
+- **Key columns** (`country_id`, ...) are not in the draft's column lists; the reference lists them.
+  The checker matches rows on `key` either way.
+- The `amount_cents` mapping is word for word the reference's (`s.amount` against
+  `t.amount_cents / 100.0`). The prompt holds no reference expression (tested); it is the natural way
+  to compare cents with dollars, and Pagila is a public dataset the model may know.
+
+The draft, the scratch models file and the comparison script are in the session's scratch folder, not
+the repo.

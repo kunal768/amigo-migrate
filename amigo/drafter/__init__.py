@@ -208,12 +208,13 @@ def _force_tags(tables: list, inputs: DraftInputs, reasons: dict) -> list[str]:
             if not isinstance(c, dict) or c.get("sensitive") or c.get("name") == t.get("key"):
                 continue
             cols = _source_columns(t, c, inputs.source_kind)
-            if any((t.get("source_table"), col) in inputs.tagged or looks_personal(col) for col in cols) \
-                    or looks_personal(str(c.get("name", ""))):
+            reads = [col for col in cols if (t.get("source_table"), col) in inputs.tagged or looks_personal(col)]
+            if reads or looks_personal(str(c.get("name", ""))):
                 c["sensitive"] = True
                 where = f"tables.{t.get('name')}.columns.{c.get('name')}"
-                reasons[where] = (reasons.get(where, "") + " (tagged sensitive by Amigo: tagged or personal-looking"
-                                  " source column)").strip()
+                why = (f"it reads {', '.join(reads)}, a tagged or personal-looking source column" if reads
+                       else "its name looks personal")
+                reasons[where] = (reasons.get(where, "") + f" (tagged sensitive by Amigo: {why})").strip()
                 forced.append(where)
     return forced
 
