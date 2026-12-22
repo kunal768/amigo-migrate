@@ -178,7 +178,7 @@ Admins tag sensitive columns in the checker config (`sensitive = true`). A table
 - Connections are read-only in the API (host, database and role; never passwords). Changing a connection means editing `.env` and restarting.
 - Every action goes into the audit log with the user, their role, the run and the time.
 
-**Data visibility for people.** API responses follow the same column tiers as model prompts: tagged sensitive columns appear only as descriptions (length, character classes, non-ASCII count) in reports, chunk details and failure samples, for every role. Quoted literals in SQL error messages are described the same way.
+**Data visibility for people.** API responses follow the same column tiers as model prompts: tagged sensitive columns appear only as descriptions (length, character classes, non-ASCII count) in reports, chunk details and failure samples, for every role. Quoted literals in SQL error messages are described the same way. An admin can allow chosen roles to reveal the raw tagged values of one failing sample row at a time (`reveal_roles`, empty by default); every reveal is audited, and revealed values never reach a model.
 
 **Config snapshot per run.** When a run starts, the checker config, the endpoint config and the task text it will use are snapshotted and stored on the run with a SHA-256 hash. The run uses only the snapshot from then on, including on resume, and the engine stores the checker config it ran with in its ledger. Admin edits apply to later runs only. The hash is shown in `GET /api/runs/{id}` and in the audit log.
 
@@ -323,7 +323,7 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - The prompt prefix (system prompt, tool definitions, schemas, task description) contains nothing that changes per run or per attempt. A test checks that it is byte-identical across attempts.
 - Every user action goes into the audit log with the user and role (M4).
 - The API lives under `/api` and is same-origin with the UI; never add CORS. Cookie-authenticated mutating requests require `X-Amigo-Request: 1`.
-- API responses never contain a raw value of a tagged column, for any role. A test must fail if one does.
+- API responses never contain a raw value of a tagged column, for any role. A test must fail if one does. The one exception is the reveal endpoints (`POST /api/runs/{id}/reveal`, `POST /api/verifications/{id}/reveal`): they return one sample row's tagged values only to a role an admin listed in `reveal_roles` (empty by default), audit every reveal and refusal, and change nothing a model can see.
 - A run uses only the config snapshot taken when it started (checker config, endpoint, task), including on resume.
 - The stub model server is reachable only through test-only or demo-only endpoint configs (`tests/fixtures/`, `demo/`), never `configs/models.toml`. Only stub endpoints (`stub = true`) can run the sabotage demo.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
@@ -335,6 +335,5 @@ Details that make it feel finished: skeleton loading states, empty states with o
 - Connectors for CSV and Parquet (pyarrow), DuckDB, a cloud warehouse, and REST APIs.
 - A second model that writes the expected column mapping without seeing the agent's transform, so the agent is checked against something it didn't write.
 - Native model adapters (Anthropic, Bedrock, Vertex, Azure OpenAI) behind the same interface, for features the OpenAI-compatible API doesn't expose (explicit prompt-cache control, server-side fallbacks).
-- Revealing tagged values to people: an admin-granted permission that lets a specific role see raw values of tagged columns in the API and UI, with every reveal audited.
 - Single sign-on with OIDC, mapping identity-provider groups to Amigo roles.
 - Live migrations: after the chunked full load, replay changes from the source's write-ahead log (CDC) until the target catches up, then cut over. The chunk ledger and shadow schema already fit this design.

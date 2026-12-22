@@ -38,6 +38,8 @@ def _permission(route) -> str:
         for cell in dep.call.__closure__ or ():
             if isinstance(cell.cell_contents, str) and cell.cell_contents in PERMISSIONS:
                 return cell.cell_contents
+    if route.path.endswith("/reveal"):
+        return "reveal"
     return "none" if route.path == "/api/auth/login" else "signed in"
 
 
@@ -61,7 +63,8 @@ The API lives under `/api`, on the same origin as the UI. It accepts a session c
 creates tokens). Requests that change something with a cookie need the header
 `X-Amigo-Request: 1`. The permission column says which roles may call each route
 ([roles.md](roles.md)); refused changes are written to the audit log. Values of tagged
-columns never appear in a response, for any role.
+columns never appear in a response, for any role, except from the two reveal routes, which
+answer only roles an admin has allowed to reveal and audit every call.
 
 | Method | Path | Permission | What it does |
 | --- | --- | --- | --- |
@@ -77,6 +80,8 @@ def roles() -> str:
         "admin": "users and API tokens, model endpoints, column tags, settings and connections",
     }
     lines = [f"| {p} | {', '.join(roles_of[p])} | {what.get(p, '')} |" for p in PERMISSIONS]
+    lines.append("| reveal | none by default; an admin chooses (`reveal_roles`) | see the raw values of tagged "
+                 "columns in one failing sample row at a time; every reveal is audited |")
     return HEADER + """# Roles and permissions
 
 A user has one or more roles. Roles don't include each other: an admin who

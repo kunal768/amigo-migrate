@@ -108,7 +108,7 @@ export function SensitiveValue({ value }: { value: unknown }) {
         <Lock className="size-3" aria-label="Sensitive column" />
         {String(value)}
       </TooltipTrigger>
-      <TooltipContent className="max-w-64">Sensitive column: an admin has tagged it, so its values are never shown to anyone or sent to a model. You see its length and kinds of characters instead.</TooltipContent>
+      <TooltipContent className="max-w-64">Sensitive column: an admin has tagged it, so its values are never sent to a model and are shown as their length and kinds of characters. A role an admin allows can reveal one row at a time, and each reveal is recorded in the audit log.</TooltipContent>
     </Tooltip>
   )
 }

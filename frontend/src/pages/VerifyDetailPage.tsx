@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query"
 import { CheckCircle2, ChevronLeft, XCircle } from "lucide-react"
 import { api } from "@/lib/api"
 import { exactTime, keyRange, num, relativeTime } from "@/lib/format"
-import type { CheckResult } from "@/lib/types"
+import type { CheckResult, Revealed } from "@/lib/types"
+import { useMe } from "@/components/AppShell"
 import { changed, code, isFinal, type Verification, type VerifyChunk } from "@/lib/verify"
 import { ChunkGrid, type ChunkGridHandle, type GridChunk } from "@/components/grid/ChunkGrid"
 import { FailureDetails } from "@/components/run/Samples"
@@ -98,6 +99,7 @@ function Grids({ v }: { v: Verification }) {
 }
 
 function Checks({ v }: { v: Verification }) {
+  const { data: me } = useMe()
   const report = v.report!
   const [open, setOpen] = useState<CheckResult | null>(null)
   return (
@@ -128,7 +130,8 @@ function Checks({ v }: { v: Verification }) {
           </DialogHeader>
           <div className="space-y-2">
             {open?.failures.map((f, i) => (
-              <FailureDetails key={i} name={open.name} f={f} sensitive={(open.table && v.sensitive_columns?.[open.table]) || []} />
+              <FailureDetails key={i} name={open.name} f={f} sensitive={(open.table && v.sensitive_columns?.[open.table]) || []}
+                reveal={me?.can_reveal ? (key) => api.post<Revealed>(`/verifications/${v.id}/reveal`, { check: open.name, key }) : undefined} />
             ))}
             {!!open?.failures_not_shown && <p className="text-[12px] text-muted-foreground">{num(open.failures_not_shown)} more not shown.</p>}
           </div>

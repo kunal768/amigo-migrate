@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Revealing tagged values, one sample row at a time.** An admin can allow
+  chosen roles to reveal the raw values of tagged columns in a failing sample
+  row (Admin > Settings, or `amigo admin settings --reveal-roles`). Off by
+  default. Each reveal is a separate request, recorded in the audit log with
+  the user, role, table, columns, check and key, never the values; refusals
+  are recorded too. Revealed values never reach a model, and every other
+  response is unchanged (#11).
 - **`amigo eval`: an evaluation suite for model endpoints.** Runs one
   endpoint against `evals/demo.toml` (the demo migration from scratch, and a
   repair of each of the seven planted bugs), several times per task, as dry

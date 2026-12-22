@@ -11,6 +11,7 @@ export interface Me {
   username: string
   roles: string[]
   via: "session" | "token"
+  can_reveal: boolean // an admin allowed one of this user's roles to reveal tagged values
   settings: { separation_of_duties: boolean }
 }
 
@@ -114,4 +115,13 @@ export interface Report {
   checks_passed: number
   checks_total: number
   checks: CheckResult[]
+}
+
+/** One sample row's raw tagged values, from a reveal (only for roles an admin allowed; audited). */
+export interface Revealed {
+  key: number
+  table: string
+  columns: string[]
+  source: Record<string, unknown> | null
+  target: Record<string, unknown> | null
 }

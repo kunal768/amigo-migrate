@@ -90,12 +90,14 @@ options:
 ### amigo admin settings
 
 ```text
-usage: amigo admin settings [-h] [--separation-of-duties {on,off}]
+usage: amigo admin settings [-h] [--separation-of-duties {on,off}] [--reveal-roles ROLES]
 
 options:
   -h, --help            show this help message and exit
   --separation-of-duties {on,off}
                         off lets the person who started a run approve it (one-person installs)
+  --reveal-roles ROLES  comma-separated roles allowed to reveal raw values of tagged columns, one
+                        sample row at a time and audited; 'none' for nobody (the default)
 ```
 
 ## amigo run

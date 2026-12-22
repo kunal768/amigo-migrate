@@ -127,7 +127,18 @@ class NewTokenBody(BaseModel):
 
 
 class SettingsBody(BaseModel):
-    separation_of_duties: bool
+    separation_of_duties: bool | None = None
+    reveal_roles: list[str] | None = None  # roles allowed to reveal tagged values; [] for nobody
+
+
+class RevealBody(BaseModel):
+    """One sample row of a failed check. With engine_run_id and seq, the sample is in that chunk's
+    failure; without them, in the run's final report. `column` limits the reveal to one tagged column."""
+    check: str
+    key: int
+    engine_run_id: str | None = None
+    seq: int | None = None
+    column: str | None = None
 
 
 class ColumnTagBody(BaseModel):
@@ -248,8 +259,10 @@ def create_app(
     @app.get("/api/me")
     def me(who: Principal = Depends(principal)):
         """The signed-in user and their roles."""
+        current = auth.get_settings()
         return {"username": who.username, "roles": sorted(who.roles), "via": who.via,
-                "settings": {"separation_of_duties": auth.get_settings()["separation_of_duties"]}}
+                "can_reveal": who.reveal_role(current["reveal_roles"]) is not None,
+                "settings": {"separation_of_duties": current["separation_of_duties"]}}
 
     # ------------------------------------------------------------ runs
 
@@ -414,6 +427,74 @@ def create_app(
         run = get_run_or_404(run_id)
         rep = _ledger_report(run["load_run_id"]) if run["load_run_id"] else None
         return {"run_id": run_id, "load_run_id": run["load_run_id"], "report": visibility.report(run_config(run), rep)}
+
+    # ------------------------------------------------------------ revealing tagged values
+
+    def reveal_principal(request: Request, who: Principal) -> str:
+        """The role that lets `who` reveal, or a 403 (audited) when no admin has granted it to any of theirs."""
+        role = who.reveal_role(auth.get_settings()["reveal_roles"])
+        if role is None:
+            audit(who, ",".join(sorted(who.roles)), "denied", request.path_params.get("run_id"),
+                  permission="reveal", method=request.method, path=request.url.path)
+            raise HTTPException(403, "revealing tagged values needs a role an admin has allowed to reveal")
+        return role
+
+    def revealed(who: Principal, role: str, run_id: str | None, cfg: Config, table: str, sample: dict | None,
+                 body, **where) -> dict:
+        if sample is None:
+            raise HTTPException(404, f"no sample row with key {body.key} in {body.check}")
+        try:
+            out = visibility.reveal_sample(cfg, table, sample, body.column)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if not out["columns"]:
+            raise HTTPException(400, f"{table} has no tagged columns")
+        # The audit names what was revealed, never the values.
+        audit(who, role, "revealed", run_id, table=table, columns=out["columns"], key=body.key, check=body.check, **where)
+        return out
+
+    @app.post("/api/runs/{run_id}/reveal")
+    def reveal_run_sample(run_id: str, body: RevealBody, request: Request, who: Principal = Depends(principal)):
+        """Raw values of tagged columns in one sample row of a failed check (a role an admin allowed; audited)."""
+        role = reveal_principal(request, who)
+        run = get_run_or_404(run_id)
+        cfg = run_config(run)
+        if body.engine_run_id is not None:
+            if body.seq is None:
+                raise HTTPException(400, "seq is required with engine_run_id")
+            if body.engine_run_id in run["sample_run_ids"]:
+                db = "staging"
+            elif body.engine_run_id == run["load_run_id"]:
+                db = "target"
+            else:
+                raise HTTPException(404, f"{body.engine_run_id} is not one of this run's loads")
+            with connect_reader(db) as conn:
+                row = conn.execute("SELECT table_name, failure FROM amigo_meta.chunks WHERE run_id = %s AND seq = %s "
+                                   "AND failure ? %s", (body.engine_run_id, body.seq, body.check)).fetchone()
+            if row is None:
+                raise HTTPException(404, f"no failure {body.check} in chunk {body.seq}")
+            table, failure = row
+            return revealed(who, role, run_id, cfg, table, visibility.find_sample([failure[body.check]], body.key),
+                            body, engine_run_id=body.engine_run_id, seq=body.seq)
+        rep = _ledger_report(run["load_run_id"]) if run["load_run_id"] else None
+        check = next((c for c in (rep or {}).get("checks", []) if c.get("name") == body.check), None)
+        if check is None:
+            raise HTTPException(404, f"no check {body.check} in this run's final report")
+        return revealed(who, role, run_id, cfg, check.get("table"), visibility.find_sample(check.get("failures", []), body.key),
+                        body, report="final")
+
+    @app.post("/api/verifications/{ver_id}/reveal")
+    def reveal_verification_sample(ver_id: str, body: RevealBody, request: Request,
+                                   who: Principal = Depends(principal)):
+        """Raw values of tagged columns in one sample row of a verification (a role an admin allowed; audited)."""
+        role = reveal_principal(request, who)
+        v = get_verification_or_404(ver_id)
+        cfg = Config.model_validate(v["snapshot"])
+        check = next((c for c in (v["report"] or {}).get("checks", []) if c.get("name") == body.check), None)
+        if check is None:
+            raise HTTPException(404, f"no check {body.check} in this verification's report")
+        return revealed(who, role, None, cfg, check.get("table"), visibility.find_sample(check.get("failures", []), body.key),
+                        body, verification=ver_id)
 
     # ------------------------------------------------------------ verify mode
 
@@ -600,17 +681,25 @@ def create_app(
 
     @app.get("/api/admin/settings")
     def get_settings(_=Depends(require("admin"))):
-        """Install settings (separation of duties)."""
+        """Install settings: separation of duties, and which roles may reveal tagged values."""
         return auth.get_settings()
 
     @app.put("/api/admin/settings")
     def put_settings(body: SettingsBody, ctx=Depends(require("admin"))):
         """Change an install setting."""
         who, role = ctx
-        before = auth.get_settings()["separation_of_duties"]
-        auth.set_setting("separation_of_duties", body.separation_of_duties)
-        audit(who, role, "settings_changed", separation_of_duties={"from": before, "to": body.separation_of_duties})
-        return auth.get_settings()
+        before = auth.get_settings()
+        changes = body.model_dump(exclude_none=True)
+        if not changes:
+            raise HTTPException(400, "nothing to change")
+        try:
+            for key, value in changes.items():
+                auth.set_setting(key, value)
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+        after = auth.get_settings()
+        audit(who, role, "settings_changed", **{k: {"from": before[k], "to": after[k]} for k in changes})
+        return after
 
     @app.get("/api/admin/connections")
     def connections(_=Depends(require("admin"))):

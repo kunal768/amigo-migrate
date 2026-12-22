@@ -2,7 +2,8 @@ import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { CheckCircle2, ChevronRight, XCircle } from "lucide-react"
 import { api, chunksQuery } from "@/lib/api"
-import type { CheckResult, EngineRunChunks, Failure, Report, Run } from "@/lib/types"
+import type { CheckResult, EngineRunChunks, Failure, Report, Revealed, Run } from "@/lib/types"
+import { useMe } from "@/components/AppShell"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { FailureDetails } from "./Samples"
 import { num } from "@/lib/format"
@@ -41,6 +42,7 @@ function fromChunks(runs: EngineRunChunks[]): { rows: Row[]; scope: string } | n
 }
 
 export function ChecksPanel({ run }: { run: Run }) {
+  const { data: me } = useMe()
   const report = useQuery({
     queryKey: ["report", run.id, run.state],
     queryFn: () => api.get<{ report: Report | null }>(`/runs/${run.id}/report`),
@@ -97,7 +99,8 @@ export function ChecksPanel({ run }: { run: Run }) {
             <DialogDescription>Where it failed, with sample rows from both sides. Values of sensitive columns are described, never shown.</DialogDescription>
           </DialogHeader>
           {open?.failures.map((f, i) => (
-            <FailureDetails key={i} name={open.name} f={f} sensitive={open.table ? run.sensitive_columns[open.table] ?? [] : []} />
+            <FailureDetails key={i} name={open.name} f={f} sensitive={open.table ? run.sensitive_columns[open.table] ?? [] : []}
+              reveal={me?.can_reveal ? (key) => api.post<Revealed>(`/runs/${run.id}/reveal`, { check: open.name, key }) : undefined} />
           ))}
         </DialogContent>
       </Dialog>

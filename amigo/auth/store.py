@@ -67,7 +67,9 @@ CREATE INDEX IF NOT EXISTS login_attempts_user ON login_attempts (username, ts);
 CREATE INDEX IF NOT EXISTS login_attempts_client ON login_attempts (client, ts);
 """
 
-DEFAULT_SETTINGS = {"separation_of_duties": True}
+# reveal_roles: the roles an admin has allowed to reveal raw values of tagged columns, one sample row at a
+# time, each reveal audited. Empty by default: nobody can.
+DEFAULT_SETTINGS = {"separation_of_duties": True, "reveal_roles": []}
 
 
 class AuthError(Exception):
@@ -86,6 +88,11 @@ class Principal:
     roles: frozenset[str]
     via: str  # "session" | "token"
     token_id: str = field(default="", compare=False)
+
+    def reveal_role(self, reveal_roles: list[str]) -> str | None:
+        """The role that lets this user reveal tagged values (an admin grants it to roles), or None."""
+        allowed = set(reveal_roles) & self.roles
+        return min(allowed, key=ROLES.index) if allowed else None
 
     def acting_role(self, permission: str) -> str | None:
         """The role that grants `permission` (for the audit log), or None."""
@@ -260,5 +267,11 @@ class AuthStore:
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise AuthError(f"unknown setting {key!r}")
+        if key == "reveal_roles":
+            if not isinstance(value, list) or set(value) - set(ROLES):
+                raise AuthError(f"reveal_roles must be a list of roles from {ROLES}")
+            value = sorted(set(value), key=ROLES.index)
+        elif key == "separation_of_duties" and not isinstance(value, bool):
+            raise AuthError("separation_of_duties must be true or false")
         self._q("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (key, json.dumps(value)))

@@ -16,7 +16,7 @@ Rules for the coding agent working on Amigo. The full spec is in `PLAN.md`.
 - The prompt prefix (system prompt, tool definitions, schemas, task description) contains nothing that changes per run or per attempt. A test checks that it is byte-identical across attempts.
 - Every user action goes into the audit log with the user and role (M4).
 - The API lives under `/api` and is same-origin with the UI; never add CORS. Cookie-authenticated mutating requests require `X-Amigo-Request: 1`.
-- API responses never contain a raw value of a tagged column, for any role. A test must fail if one does.
+- API responses never contain a raw value of a tagged column, for any role. A test must fail if one does. The one exception is the reveal endpoints (`POST /api/runs/{id}/reveal`, `POST /api/verifications/{id}/reveal`): they return one sample row's tagged values only to a role an admin listed in `reveal_roles` (empty by default), audit every reveal and refusal, and change nothing a model can see.
 - A run uses only the config snapshot taken when it started (checker config, endpoint, task), including on resume.
 - The stub model server is reachable only through test-only or demo-only endpoint configs (`tests/fixtures/`, `demo/`), never `configs/models.toml`. Only stub endpoints (`stub = true`) can run the sabotage demo.
 - Keep secrets in `.env` (not committed). Commit a `.env.example`.
