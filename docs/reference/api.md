@@ -13,6 +13,8 @@ answer only roles an admin has allowed to reveal and audit every call.
 | Method | Path | Permission | What it does |
 | --- | --- | --- | --- |
 | `POST` | `/api/auth/login` | none | Sign in with a username and password; sets the session cookie |
+| `GET` | `/api/setup` | none | Whether the install still needs its first admin (no user exists yet) |
+| `POST` | `/api/setup` | none | Create the first admin, with every role, using the one-time code amigo serve printed; signs them in |
 | `POST` | `/api/auth/logout` | signed in | End the current session |
 | `GET` | `/api/me` | signed in | The signed-in user and their roles |
 | `POST` | `/api/runs` | operate | Start a migration run (the agent writes the transforms) |

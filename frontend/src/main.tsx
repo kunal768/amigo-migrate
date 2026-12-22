@@ -7,6 +7,7 @@ import "./index.css"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AppShell, useMe } from "@/components/AppShell"
 import { LoginPage } from "@/pages/LoginPage"
+import { HomePage } from "@/pages/HomePage"
 import { RunDetailPage } from "@/pages/RunDetailPage"
 import { RunsPage } from "@/pages/RunsPage"
 import { NewRunPage } from "@/pages/NewRunPage"
@@ -29,7 +30,11 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   const me = useMe()
   const loc = useLocation()
   if (me.isLoading) return null
-  if (me.isError) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
+  if (me.isError) {
+    // Signed out: the front page introduces Amigo; any other page goes to sign-in and comes back after.
+    if (loc.pathname === "/") return <HomePage />
+    return <Navigate to="/login" state={{ from: loc.pathname }} replace />
+  }
   return children
 }
 

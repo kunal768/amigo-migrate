@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from amigo import settings
 from amigo.api import configs as config_edit
 from amigo.api import visibility
-from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal
+from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal, SetupCodeError
 from amigo.checker.config import Config
 from amigo.cutover import CutoverError
 from amigo.engine.connections import connect_reader
@@ -77,6 +77,12 @@ class RunWorker:
 
 
 class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+class SetupBody(BaseModel):
+    code: str
     username: str
     password: str
 
@@ -243,6 +249,36 @@ def create_app(
             audit(body.username, "-", "login_failed", client=client)
             raise HTTPException(401, "invalid username or password") from None
         audit(who, ",".join(sorted(who.roles)), "login", client=client)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", secure=settings.cookie_secure(),
+                            max_age=12 * 3600, path="/api")
+        return {"username": who.username, "roles": sorted(who.roles)}
+
+    @app.get("/api/setup")
+    def setup_status():
+        """Whether the install still needs its first admin (no user exists yet)."""
+        return {"needed": auth.needs_setup()}
+
+    @app.post("/api/setup")
+    def setup(body: SetupBody, request: Request, response: Response):
+        """Create the first admin, with every role, using the one-time code amigo serve printed; signs them in."""
+        client = client_address(request)
+        if request.headers.get(CSRF_HEADER) != "1":  # no session yet, but a cross-site form must still fail
+            raise HTTPException(403, "requests must send X-Amigo-Request: 1")
+        if not auth.needs_setup():
+            raise HTTPException(409, "setup is already done; sign in instead")
+        try:
+            who, token = auth.complete_setup(body.code, body.username, body.password, client)
+        except LoginBlocked as exc:
+            audit("(setup)", "-", "setup_blocked", reason=exc.reason, client=client)
+            status = 423 if "locked" in exc.reason else 429
+            return JSONResponse({"detail": exc.reason}, status, headers={"Retry-After": str(exc.retry_after)})
+        except SetupCodeError as exc:
+            audit("(setup)", "-", "setup_failed", client=client)
+            raise HTTPException(409 if "already done" in str(exc) else 403, str(exc)) from None
+        except AuthError as exc:  # the password rules, said the same way as on the Admin page
+            raise HTTPException(400, str(exc)) from None
+        audit(who, ",".join(sorted(who.roles)), "user_created", username=who.username, roles=sorted(who.roles),
+              via="setup screen", client=client)
         response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", secure=settings.cookie_secure(),
                             max_age=12 * 3600, path="/api")
         return {"username": who.username, "roles": sorted(who.roles)}

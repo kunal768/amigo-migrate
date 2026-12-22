@@ -46,6 +46,15 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
       uv run amigo admin create-user --username you --role viewer --role operator --role approver --role admin
       uv run amigo admin settings --separation-of-duties off
 
+- **The first admin.** There is no sign-up. While no user exists, `amigo
+  serve` prints a one-time setup code (12 characters, about 59 bits) and the
+  UI shows a setup screen that asks for it. Only someone who can read the
+  server's output can create the first admin, who gets every role. The code
+  is stored only as a hash, works once, is replaced on every restart, and
+  stops working as soon as any user exists (including one made with `amigo
+  admin create-user`). Tries are throttled and locked out like sign-ins, and
+  failures and the creation are in the audit log.
+
 - **Every user action is in the audit log** with the user and role,
   including refused actions.
 - **Sign-in.** Passwords are hashed with scrypt and must be at least 12

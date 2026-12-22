@@ -184,10 +184,9 @@ Next, in {folder}:
   1. cp .env.example .env, and fill in the connection strings (read-only roles for reading).
   2. Describe your tables in configs/migration.toml and the target's DDL in ddl/.
   3. Write every rule the config checks into tasks/migration.md.
-  4. amigo admin create-user --username <you> --role admin --role operator --role approver --role viewer
+  4. amigo serve, open http://127.0.0.1:8000 and create the first admin with the setup code it prints
      (there is no sign-up: this first admin adds everyone else on the Admin page)
-  5. amigo serve, and sign in at http://127.0.0.1:8000
-  6. amigo run --dry-run   (a sample run in staging; the target isn't touched)""")
+  5. amigo run --dry-run   (a sample run in staging; the target isn't touched)""")
     return 0
 
 
@@ -212,7 +211,7 @@ def cmd_serve(args) -> int:
     if warning := bind_warning(args.host):
         logging.getLogger("amigo.api").warning(warning)
         print(f"WARNING: {warning}", file=sys.stderr)
-    if hint := first_user_hint():
+    if hint := first_user_hint(args.host, args.port):
         print(hint, file=sys.stderr)
     uvicorn.run(create_app(), host=args.host, port=args.port)
     return 0
@@ -223,15 +222,21 @@ FIRST_USER_COMMAND = (
 )
 
 
-def first_user_hint() -> str | None:
-    """What to run when nobody can sign in yet: there is no sign-up, so the first admin comes from here."""
+def first_user_hint(host: str = "127.0.0.1", port: int = 8000) -> str | None:
+    """While no user exists: a new one-time setup code for the setup screen, and how to use it.
+
+    There is no sign-up. The code is printed here, so only someone who can see the server's output (its
+    terminal, or the container's logs) can create the first admin. Each start prints a new one.
+    """
     from amigo import settings
     from amigo.auth import AuthStore
 
-    if AuthStore(settings.state_db_path()).list_users():
+    code = AuthStore(settings.state_db_path()).new_setup_code()
+    if code is None:
         return None
-    return ("No users yet, so nobody can sign in. Create the first admin (it can add the others on the "
-            f"Admin page):\n  {FIRST_USER_COMMAND}")
+    shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    return (f"No users yet. Open http://{shown}:{port} and enter this one-time setup code to create the first "
+            f"admin:\n\n    {code}\n\nOr create it here instead:\n  {FIRST_USER_COMMAND}")
 
 
 def cmd_admin(args) -> int:

@@ -40,7 +40,7 @@ def _permission(route) -> str:
                 return cell.cell_contents
     if route.path.endswith("/reveal"):
         return "reveal"
-    return "none" if route.path == "/api/auth/login" else "signed in"
+    return "none" if route.path in ("/api/auth/login", "/api/setup") else "signed in"
 
 
 def api() -> str:

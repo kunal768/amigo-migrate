@@ -63,9 +63,20 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     client   TEXT NOT NULL,
     success  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS setup_code (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),  -- at most one: the code amigo serve printed last
+    code_hash  TEXT NOT NULL,                       -- sha256; the code itself is never stored
+    created_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS login_attempts_user ON login_attempts (username, ts);
 CREATE INDEX IF NOT EXISTS login_attempts_client ON login_attempts (client, ts);
 """
+
+# The first admin, from the setup screen, gets every role: one person setting up their own install.
+SETUP_ROLES = list(ROLES)
+SETUP_USERNAME_KEY = "(setup)"  # login_attempts name for setup tries, so they are throttled like logins
+# No 0/O or 1/I/L, so a code read off a terminal is typed right the first time.
+SETUP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 # reveal_roles: the roles an admin has allowed to reveal raw values of tagged columns, one sample row at a
 # time, each reveal audited. Empty by default: nobody can.
@@ -74,6 +85,10 @@ DEFAULT_SETTINGS = {"separation_of_duties": True, "reveal_roles": []}
 
 class AuthError(Exception):
     pass
+
+
+class SetupCodeError(AuthError):
+    """The setup code didn't match, or setup is already done."""
 
 
 class LoginBlocked(AuthError):
@@ -122,6 +137,11 @@ def verify_password(password: str, stored: str) -> bool:
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(digest, base64.b64decode(expected))
+
+
+def _normal_code(code: str) -> str:
+    """A setup code as typed: case, spaces and dashes don't matter."""
+    return "".join(ch for ch in code.upper() if ch.isalnum())
 
 
 def _token_hash(token: str) -> str:
@@ -257,6 +277,63 @@ class AuthStore:
         return [dict(r) for r in self._q(
             "SELECT id, username, kind, name, created_at, expires_at, last_used_at, revoked_at FROM tokens "
             "WHERE kind = 'api' ORDER BY created_at DESC")]
+
+    # ------------------------------------------------------------------ first-run setup
+
+    def needs_setup(self) -> bool:
+        """True while no user exists: nobody can sign in, and the setup screen is shown instead."""
+        return not self._q("SELECT 1 FROM users LIMIT 1")
+
+    def new_setup_code(self) -> str | None:
+        """A new one-time code for the setup screen, replacing any earlier one; None once a user exists.
+
+        `amigo serve` prints it, so only someone who can see the server's output can create the first admin.
+        """
+        if not self.needs_setup():
+            self._q("DELETE FROM setup_code")
+            return None
+        code = "-".join("".join(secrets.choice(SETUP_ALPHABET) for _ in range(4)) for _ in range(3))
+        self._q("INSERT INTO setup_code (id, code_hash, created_at) VALUES (1, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET code_hash = excluded.code_hash, created_at = excluded.created_at",
+                (_token_hash(_normal_code(code)), self.clock()))
+        return code
+
+    def complete_setup(self, code: str, username: str, password: str, client: str) -> tuple[Principal, str]:
+        """Create the first admin (every role) with the code amigo serve printed, and sign them in.
+
+        Tries are throttled and locked out like logins. The code works once: it is deleted with the user's
+        creation, in one transaction, so two tries at once can't both succeed.
+        """
+        self._check_throttle(SETUP_USERNAME_KEY, client)
+        self._check_roles(SETUP_ROLES)
+        username = username.strip()
+        if not username:
+            raise AuthError("choose a username")
+        check_password_rules(username, password)
+        password_hash = hash_password(password)
+        with self._lock:
+            conn = self._conn
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                has_users = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+                row = conn.execute("SELECT code_hash FROM setup_code WHERE id = 1").fetchone()
+                ok = (not has_users and row is not None
+                      and hmac.compare_digest(row["code_hash"], _token_hash(_normal_code(code))))
+                conn.execute("INSERT INTO login_attempts (ts, username, client, success) VALUES (?, ?, ?, ?)",
+                             (self.clock(), SETUP_USERNAME_KEY, client, int(ok)))
+                if ok:
+                    conn.execute("INSERT INTO users (username, password_hash, roles, created_at) VALUES (?, ?, ?, ?)",
+                                 (username, password_hash, json.dumps(sorted(SETUP_ROLES)), self.clock()))
+                    conn.execute("DELETE FROM setup_code")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        if has_users:
+            raise SetupCodeError("setup is already done; sign in instead")
+        if not ok:
+            raise SetupCodeError("that isn't the setup code amigo serve printed (restarting it prints a new one)")
+        return self.login(username, password, client)
 
     # ------------------------------------------------------------------ settings
 
