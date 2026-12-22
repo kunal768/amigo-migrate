@@ -93,20 +93,21 @@ The **Setup** page (also in the top bar) walks an admin through what a run
 needs. Until it's done, the Runs page shows a checklist and **New run** stays
 off, with the reason shown.
 
-1. **Databases.** Each connection has a card: enter the host, port, database,
-   user and password, or paste a connection URL, then **Save and test**.
+1. **Databases.** Amigo reads from PostgreSQL or MongoDB and writes to
+   PostgreSQL. It needs three databases, which can live on one server:
 
-   | Connection | Used for | Role |
+   | Database | What it's for | Logins |
    | --- | --- | --- |
-   | Source | reading the data you migrate | read-only |
-   | Staging | dry runs and sample loads | can create schemas |
-   | Staging (read-only) | the checker reading staging | read-only |
-   | Target (read-only) | the checker and the agent reading the target | read-only |
-   | Target (read-write) | loading the shadow copy and the cutover | can create schemas |
+   | Source | the data you migrate; Amigo only reads it | one, read-only |
+   | Staging | dry runs: a sample is loaded and checked here | a loader (can create schemas) and a checker (read-only) |
+   | Target | where the data ends up, as a shadow copy until approval | a loader (can create schemas) and a checker (read-only) |
 
-   The test checks that a read-only role really can't write, and refuses one
-   that can. A MongoDB source has its own card when the checker config says
-   `[source] kind = "mongodb"`.
+   Staging and the target have two logins so that the checker reads through
+   one that can't write: a mistake in a transform can't change what the
+   checker sees. For each database, enter the server once and the user and
+   password of each login (or paste connection URLs), then **Save and test**.
+   The test refuses a "read-only" login that can write. The source card is a
+   MongoDB one when the checker config says `[source] kind = "mongodb"`.
 2. **Model.** Pick the endpoint new runs use. **Test** sends it one short
    request and says whether it answered and whether it made a tool call. Add
    a model with a preset (Ollama, vLLM or another server you run, Claude, or

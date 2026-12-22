@@ -36,6 +36,7 @@ test("signed out, the front page introduces Amigo and leads to sign-in or, on a 
   await page.goto("/")
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Let AI write the migration")
   await expect(page.getByRole("link", { name: "Read the docs" })).toHaveAttribute("href", /getting-started/)
+  await expect(page.getByTestId("works-with")).toContainText(/Reads from\s*PostgreSQL\s*MongoDB/)
   // The section links scroll the page and stay on it.
   await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Why" }).click()
   await expect(page.getByRole("heading", { name: "Why Amigo" })).toBeInViewport()
