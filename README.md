@@ -73,12 +73,15 @@ runs as a container image (both from v0.2.0):
       --role admin --role operator --role approver --role viewer
     amigo serve        # then sign in at http://127.0.0.1:8000
 
-    docker run -p 8000:8000 -v "$PWD/my-migration:/project" \
-      -v amigo-data:/data ghcr.io/kunal768/amigo-migrate
-    # the first admin, in the same volumes:
+Or with Docker, from the folder that holds `my-migration`:
+
+    # the first admin, kept in the amigo-data volume
     docker run --rm -it -v "$PWD/my-migration:/project" -v amigo-data:/data \
       ghcr.io/kunal768/amigo-migrate amigo admin create-user --username you \
       --role admin --role operator --role approver --role viewer
+    # then the server; sign in at http://127.0.0.1:8000
+    docker run -p 8000:8000 -v "$PWD/my-migration:/project" \
+      -v amigo-data:/data ghcr.io/kunal768/amigo-migrate
 
 There is no sign-up page: the first admin is created on the command line,
 and adds everyone else, with their roles, on the Admin page. The image reads
