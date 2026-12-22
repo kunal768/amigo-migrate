@@ -69,13 +69,21 @@ runs as a container image (both from v0.2.0):
 
     pip install amigo-migrate
     amigo init my-migration && cd my-migration
-    amigo serve
+    amigo admin create-user --username you \
+      --role admin --role operator --role approver --role viewer
+    amigo serve        # then sign in at http://127.0.0.1:8000
 
     docker run -p 8000:8000 -v "$PWD/my-migration:/project" \
       -v amigo-data:/data ghcr.io/kunal768/amigo-migrate
+    # the first admin, in the same volumes:
+    docker run --rm -it -v "$PWD/my-migration:/project" -v amigo-data:/data \
+      ghcr.io/kunal768/amigo-migrate amigo admin create-user --username you \
+      --role admin --role operator --role approver --role viewer
 
-The image reads the project mounted at `/project` and keeps runs, events and
-the audit log in the `/data` volume. Every command, API route and role is
+There is no sign-up page: the first admin is created on the command line,
+and adds everyone else, with their roles, on the Admin page. The image reads
+the project mounted at `/project` and keeps runs, events and the audit log in
+the `/data` volume. Every command, API route and role is
 listed in [docs/reference](docs/reference/), generated from the code.
 
 ## How it works
