@@ -10,6 +10,7 @@ export interface Onboarding {
     title: string
     done: boolean
     detail: Record<string, unknown>
+    problems?: Record<string, string> // connections whose last test failed, with what it said
   }[]
 }
 
@@ -23,6 +24,11 @@ export function stepHint(step: Onboarding["steps"][number]): string {
   const d = step.detail
   switch (step.id) {
     case "connections": {
+      const problems = Object.entries(step.problems ?? {})
+      if (problems.length) {
+        const [name, message] = problems[0]
+        return `${SLOT_NAMES[name] ?? name} failed its last test: ${message}`
+      }
       const missing = Object.entries(d).filter(([, ok]) => !ok).map(([name]) => SLOT_NAMES[name] ?? name)
       return missing.length ? `Still to connect: ${missing.join(", ")}.` : "All databases are connected."
     }

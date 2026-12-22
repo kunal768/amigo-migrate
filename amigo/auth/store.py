@@ -357,6 +357,17 @@ class AuthStore:
         self._q("INSERT INTO settings (key, value) VALUES ('models_tested', ?) "
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tested),))
 
+    def connection_tests(self) -> dict:
+        """The last Test of each saved connection: {slot: {"fingerprint", "ok", "message"}}. The
+        fingerprint is a hash of the connection string, so a result only counts for what was tested."""
+        rows = self._q("SELECT value FROM settings WHERE key = 'connection_tests'")
+        return json.loads(rows[0]["value"]) if rows else {}
+
+    def record_connection_test(self, slot: str, fingerprint: str, ok: bool, message: str) -> None:
+        tests = self.connection_tests() | {slot: {"fingerprint": fingerprint, "ok": ok, "message": message}}
+        self._q("INSERT INTO settings (key, value) VALUES ('connection_tests', ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tests),))
+
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise AuthError(f"unknown setting {key!r}")

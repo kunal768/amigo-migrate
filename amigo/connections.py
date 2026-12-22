@@ -8,6 +8,7 @@ connection is the one exception to living here: it belongs to amigo/engine
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -114,6 +115,12 @@ def save(slot: Slot, values: dict) -> dict:
     return describe(slot)
 
 
+def fingerprint(env: str) -> str | None:
+    """A hash of the saved connection string: test results are kept per string, never the string."""
+    dsn = os.environ.get(env)
+    return hashlib.sha256(dsn.encode()).hexdigest()[:16] if dsn else None
+
+
 def test(slot: Slot, values: dict | None = None) -> dict:
     """Try the connection (the form's values if given, else the saved one) and say what it can do."""
     if values and any(values.get(k) for k in ("url", "host")):
@@ -138,7 +145,11 @@ def test_postgres(dsn: str, *, read_only: bool) -> dict:
                 try:
                     assert_select_only(conn, "this role")
                 except VerifyRefused as exc:
-                    return {"ok": False, "message": f"Connected, but {str(exc).removeprefix('this role: ')}"}
+                    hint = (" Run REVOKE CREATE ON SCHEMA public FROM PUBLIC; as the database owner if every role "
+                            "may create in public (the default before PostgreSQL 15, and in some dumps)."
+                            if "CREATE on schema" in str(exc) else "")
+                    return {"ok": False, "not_read_only": True,
+                            "message": f"Connected, but {str(exc).removeprefix('this role: ')}{hint}"}
                 return {"ok": True, "message": f"Connected to PostgreSQL {version}. The role is read-only."}
             can_create = conn.execute("SELECT has_database_privilege(current_database(), 'CREATE')").fetchone()[0]
             if not can_create:

@@ -157,3 +157,65 @@ def test_the_default_model_can_be_changed(fresh):
     assert steps(fresh)["model"]["detail"]["default_endpoint"] == "other"
     assert fresh.client.put("/api/admin/default-endpoint", json={"name": "nope"},
                             headers=admin(fresh)).status_code == 400
+
+
+def connect_all(e, **overrides):
+    for slot, key in (("source", "SOURCE_DSN"), ("staging", "STAGING_DSN"), ("staging_read", "STAGING_READ_DSN"),
+                      ("target_read", "TARGET_READ_DSN"), ("target_write", "TARGET_WRITE_DSN")):
+        url = overrides.get(slot, e.saved_env[key])
+        assert e.client.put(f"/api/admin/connections/{slot}", json={"url": url}, headers=admin(e)).status_code == 200
+
+
+def test_a_failed_test_of_a_saved_connection_keeps_the_step_open_until_it_passes(fresh):
+    # Found on real data: Pagila's dump grants CREATE on public to everyone, Test refused the source
+    # login, and the checklist still said the databases were done.
+    connect_all(fresh, source=fresh.saved_env["STAGING_DSN"])  # a "read-only" source that can write
+    assert steps(fresh)["connections"]["done"]  # saved, not tested yet
+    result = fresh.client.post("/api/admin/connections/source/test", headers=admin(fresh)).json()
+    assert not result["ok"] and result["not_read_only"]
+    s = steps(fresh)["connections"]
+    assert not s["done"] and s["detail"]["source"] is False and "not read-only" in s["problems"]["source"]
+    # Testing the form's values without saving changes nothing; saving a fixed login and testing it does.
+    fresh.client.post("/api/admin/connections/source/test", json={"url": fresh.saved_env["SOURCE_DSN"]},
+                      headers=admin(fresh))
+    assert not steps(fresh)["connections"]["done"]
+    connect_all(fresh)
+    assert steps(fresh)["connections"]["done"]  # a new connection string: the old failure no longer applies
+    assert fresh.client.post("/api/admin/connections/source/test", headers=admin(fresh)).json()["ok"]
+    assert steps(fresh)["connections"]["problems"] == {}
+
+
+def test_a_run_is_refused_when_a_read_only_login_can_write(fresh):
+    connect_all(fresh, target_read=fresh.saved_env["TARGET_WRITE_DSN"])
+    r = fresh.client.post("/api/runs", json={"config": "demo", "task": "demo", "dry_run": True},
+                          headers=fresh.as_("oscar"))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["missing"] == ["Target (read-only)"] and "not read-only" in r.json()["detail"]["message"]
+    assert fresh.client.get("/api/runs", headers=fresh.as_("vera")).json() == []
+    assert "not read-only" in steps(fresh)["connections"]["problems"]["target_read"]  # and the checklist says so
+
+
+def test_the_row_estimate_counts_a_partitioned_table_s_partitions(fresh):
+    import psycopg
+
+    from amigo.api.app import _estimated_rows
+
+    dsn = fresh.saved_env["STAGING_DSN"]
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS estimate_test CASCADE")
+        conn.execute("CREATE SCHEMA estimate_test")
+        conn.execute("CREATE TABLE estimate_test.payment (id int, paid date) PARTITION BY RANGE (paid)")
+        conn.execute("CREATE TABLE estimate_test.p1 PARTITION OF estimate_test.payment "
+                     "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')")
+        conn.execute("CREATE TABLE estimate_test.p2 PARTITION OF estimate_test.payment "
+                     "FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')")
+        conn.execute("CREATE TABLE estimate_test.plain (id int)")
+        conn.execute("INSERT INTO estimate_test.payment SELECT g, date '2026-01-01' + (g % 59) FROM generate_series(1, 5900) g")
+        conn.execute("INSERT INTO estimate_test.plain SELECT generate_series(1, 300)")
+        conn.execute("ANALYZE estimate_test.p1, estimate_test.p2, estimate_test.plain")
+    try:
+        est = _estimated_rows(["estimate_test.payment", "estimate_test.plain", "estimate_test.missing"], dsn)
+        assert est == {"estimate_test.payment": 5900, "estimate_test.plain": 300}
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("DROP SCHEMA estimate_test CASCADE")

@@ -163,6 +163,15 @@ Postgres, run Python transforms in a sandbox, measure models with
 
 ### Fixed
 
+- **A read-only login that could write was only caught once.** After the
+  Setup page's Test refused a "read-only" source login (the Pagila sample
+  database's dump lets every role create in `public`), the checklist still
+  said the databases were done, and runs didn't check again. The checklist
+  now goes by the last Test of each saved connection and shows what failed,
+  and every run and verification checks the read-only logins at the start
+  and refuses one that can write. Found while testing on real data.
+- **New run showed 0 rows for a partitioned source table.** The estimate
+  now adds up the table's partitions.
 - **Saving an endpoint on the Admin page always failed** with "unknown
   endpoint field(s)". The page sends back every field it reads, and the rate-limit
   fields added with the hosted endpoints weren't on the API's list of editable
