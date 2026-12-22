@@ -184,7 +184,10 @@ Next, in {folder}:
   1. cp .env.example .env, and fill in the connection strings (read-only roles for reading).
   2. Describe your tables in configs/migration.toml and the target's DDL in ddl/.
   3. Write every rule the config checks into tasks/migration.md.
-  4. amigo run --dry-run   (a sample run in staging; the target isn't touched)""")
+  4. amigo admin create-user --username <you> --role admin --role operator --role approver --role viewer
+     (there is no sign-up: this first admin adds everyone else on the Admin page)
+  5. amigo serve, and sign in at http://127.0.0.1:8000
+  6. amigo run --dry-run   (a sample run in staging; the target isn't touched)""")
     return 0
 
 
@@ -209,8 +212,26 @@ def cmd_serve(args) -> int:
     if warning := bind_warning(args.host):
         logging.getLogger("amigo.api").warning(warning)
         print(f"WARNING: {warning}", file=sys.stderr)
+    if hint := first_user_hint():
+        print(hint, file=sys.stderr)
     uvicorn.run(create_app(), host=args.host, port=args.port)
     return 0
+
+
+FIRST_USER_COMMAND = (
+    "amigo admin create-user --username <you> --role admin --role operator --role approver --role viewer"
+)
+
+
+def first_user_hint() -> str | None:
+    """What to run when nobody can sign in yet: there is no sign-up, so the first admin comes from here."""
+    from amigo import settings
+    from amigo.auth import AuthStore
+
+    if AuthStore(settings.state_db_path()).list_users():
+        return None
+    return ("No users yet, so nobody can sign in. Create the first admin (it can add the others on the "
+            f"Admin page):\n  {FIRST_USER_COMMAND}")
 
 
 def cmd_admin(args) -> int:

@@ -31,7 +31,19 @@ def test_init_writes_a_project_whose_files_load(tmp_path, capsys):
     assert load_endpoints(folder / "configs" / "models.toml").default_endpoint == "local-ollama"
     assert 'name = "shop"' in (folder / "amigo.toml").read_text()
     assert ".env" in (folder / ".gitignore").read_text().split()
-    assert "amigo run --dry-run" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "amigo run --dry-run" in out
+    assert "amigo admin create-user" in out  # there is no sign-up, so init says how the first admin is made
+
+
+def test_serve_says_how_to_create_the_first_admin_until_one_exists(tmp_path, monkeypatch):
+    from amigo.auth import AuthStore
+    from amigo.cli import first_user_hint
+
+    monkeypatch.setenv("AMIGO_STATE_DB", str(tmp_path / "state.sqlite"))
+    assert "amigo admin create-user" in first_user_hint()
+    AuthStore(tmp_path / "state.sqlite").create_user("ana", "a long enough passphrase", ["admin"])
+    assert first_user_hint() is None
 
 
 def test_init_never_overwrites(tmp_path):
