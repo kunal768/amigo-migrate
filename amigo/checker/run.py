@@ -56,7 +56,7 @@ def run_checks(
     started = datetime.now(UTC)
     checks: list[CheckResult] = []
     for table in cfg.tables:
-        table_ranges = (ranges or {}).get(table.name) or plan_ranges(src, table)
+        table_ranges = (ranges or {}).get(table.name) or plan_ranges(src, table, cfg)
         checks += check_table(src, tgt, cfg, table, schema, run_id, table_ranges, on_chunk)
     checks += [invariant_result(src, tgt, cfg, inv, schema) for inv in cfg.invariants]
     passed = sum(c.passed for c in checks)
@@ -89,8 +89,13 @@ def check_table(
         outcomes.append(check_chunk(src, tgt, cfg, table, schema, run_id, rng))
         if on_chunk:
             on_chunk(table.name, i, outcomes[-1])
-    whole_src = source_digest(src, cfg, table, WHOLE_TABLE, with_rows=False)
-    whole_tgt = target_digest(tgt, cfg, table, schema, run_id, WHOLE_TABLE, with_rows=False)
+    if cfg.source.kind == "mongodb":
+        from amigo.checker import documents
+
+        whole_src, whole_tgt = documents.whole_table(src, tgt, cfg, table, schema, run_id)
+    else:
+        whole_src = source_digest(src, cfg, table, WHOLE_TABLE, with_rows=False)
+        whole_tgt = target_digest(tgt, cfg, table, schema, run_id, WHOLE_TABLE, with_rows=False)
 
     row_count = _result(
         table, "row_count", outcomes, [o.row_count for o in outcomes],

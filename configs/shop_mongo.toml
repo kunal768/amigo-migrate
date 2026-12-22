@@ -1,0 +1,110 @@
+# The MongoDB demo: shop.orders documents -> the shop schema in Postgres (orders and order_items).
+# Synthetic data only (scripts/seed_mongo.py). docs/mongodb.md explains the source and the document paths.
+name = "shop: MongoDB orders -> shop"
+source_timezone = "UTC"
+target_schema = "shop_next"
+live_schema = "shop"
+
+[source]
+kind = "mongodb"
+database = "shop"
+
+[target_ddl]
+schema_file = "../seed/shop/schema.sql"
+indexes_file = "../seed/shop/indexes.sql"
+constraints_file = "../seed/shop/constraints.sql"
+
+# ---------------------------------------------------------------- orders: one row per document
+[[tables]]
+name = "orders"
+source_table = "orders"     # the collection
+key = "_id"
+target_key = "id"
+chunk_rows = 500
+sample = "edges"
+
+  [[tables.columns]]
+  name = "id"
+  type = "int"
+  source = "_id"
+  target = "t.id"
+
+  [[tables.columns]]
+  name = "customer_name"
+  type = "text"
+  source = "customer.name"
+  target = "t.customer_name"
+
+  [[tables.columns]]
+  name = "customer_email"
+  type = "text"
+  source = "customer.email"
+  target = "t.customer_email"
+
+  [[tables.columns]]
+  name = "status"
+  type = "text"
+  source = "status"
+  target = "t.status"
+
+  [[tables.columns]]
+  name = "placed_at"
+  type = "timestamp"
+  source = "placed_at"
+  target = "t.placed_at"
+
+  [[tables.columns]]
+  name = "total"
+  type = "numeric"
+  source = "total"
+  target = "t.total_cents / 100.0"
+
+# ------------------------------------------------- order_items: one row per element of `items`
+[[tables]]
+name = "order_items"
+source_table = "orders"
+key = "_id"
+rows = "items"              # each element of the items array is one target row
+target_key = "order_id"     # the target column that holds the document's _id
+chunk_rows = 500
+sample = "edges"
+expected_ratio = 1.0
+
+  [[tables.columns]]
+  name = "order_id"
+  type = "int"
+  source = "_id"
+  target = "t.order_id"
+
+  [[tables.columns]]
+  name = "line"
+  type = "int"
+  source = "items.#"         # the element's position in the array, from 0
+  target = "t.line"
+
+  [[tables.columns]]
+  name = "sku"
+  type = "text"
+  source = "items.sku"
+  target = "t.sku"
+
+  [[tables.columns]]
+  name = "qty"
+  type = "int"
+  source = "items.qty"
+  target = "t.qty"
+
+  [[tables.columns]]
+  name = "price"
+  type = "numeric"
+  source = "items.price"
+  target = "t.price_cents / 100.0"
+
+[[invariants]]
+name = "items_belong_to_orders"
+description = "every order_items.order_id exists in orders"
+target = """
+  SELECT count(*) FROM {target}.order_items i
+  WHERE NOT EXISTS (SELECT 1 FROM {target}.orders o WHERE o.id = i.order_id)
+"""
+expected = 0

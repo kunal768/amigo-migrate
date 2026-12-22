@@ -203,13 +203,16 @@ def sandboxed(body: str, timeout_s: float = 20, **limits):
     """Run a Python transform over customers ids 1..50 in the real Docker sandbox."""
     code = f"{MARKER}\nimport os, socket, subprocess, sys, time\ndef transform(rows):\n{body}\n"
     lim = sandbox.Limits(timeout_s=timeout_s, **limits)
+    from amigo.connectors.postgres import PostgresSource
+
+    table = load_config(REPO / "configs" / "demo.toml").tables[0]
     with psycopg.connect(settings.source_dsn(), autocommit=True) as src, \
             psycopg.connect(settings.staging_dsn()) as dst:
         dst.execute("CREATE SCHEMA IF NOT EXISTS amigo_sandbox_test")
         dst.execute("CREATE TABLE amigo_sandbox_test.out (id bigint, first_name text)")
         try:
-            return sandbox.run_chunk(src, dst, code=code, source_table="legacy.customers", key="id", lo=1, hi=51,
-                                     where=None, schema="amigo_sandbox_test", table="out",
+            return sandbox.run_chunk(dst, code=code, rows=PostgresSource(src).iter_rows(table, 1, 51),
+                                     schema="amigo_sandbox_test", table="out",
                                      quarantine_table="amigo_meta.rejected_rows", run_id="t", limits=lim)
         finally:
             dst.rollback()  # the schema and table were made in this transaction: nothing stays

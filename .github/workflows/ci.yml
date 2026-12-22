@@ -59,7 +59,14 @@ jobs:
       # A smaller seed (about 10,000 customers and 100,000 orders). The full
       # ~1.1M-row suite runs locally: make test.
       AMIGO_SEED_SCALE: "0.1"
+      # tests/test_mongodb.py runs against this real server here (mongomock elsewhere).
+      AMIGO_TEST_MONGODB_URI: mongodb://localhost:27017
     services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'" --health-interval 2s --health-timeout 5s --health-retries 30
       source:
         image: postgres:17
         env: { POSTGRES_DB: amigo, POSTGRES_PASSWORD: amigo_admin }

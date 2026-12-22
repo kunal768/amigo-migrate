@@ -33,12 +33,13 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 import psycopg
 from psycopg import sql
 
-from amigo.engine.connections import connect_source
 from amigo.engine.transform import check_code, is_python  # noqa: F401  (re-exported for the engine)
 
 
@@ -140,17 +141,16 @@ class ChunkLoad:
     rejected: int = 0
 
 
-def run_chunk(src: psycopg.Connection, dst: psycopg.Connection, *, code: str, source_table: str, key: str,
-              lo: int, hi: int, where: str | None, schema: str, table: str, quarantine_table: str, run_id: str,
+def run_chunk(dst: psycopg.Connection, *, code: str, rows: Iterator[dict[str, Any]], schema: str, table: str,
+              quarantine_table: str, run_id: str, names: frozenset[str] = frozenset(),
               limits: Limits | None = None, command: list[str] | None = None) -> ChunkLoad:
     """Transform one chunk in the sandbox and load its rows into `schema.table` (and its rejects into the
-    quarantine table) on `dst`, inside the caller's transaction. `command` replaces the Docker command
-    (tests of the streaming protocol only; the engine never sets it)."""
+    quarantine table) on `dst`, inside the caller's transaction. `rows` streams the chunk's source rows
+    (from the source connector, on its own connection). `names` are column names that may stay quoted in
+    error messages. `command` replaces the Docker command (tests of the streaming protocol only)."""
     limits = limits or Limits()
     columns = target_columns(dst, schema, table)
-    described = src.execute(sql.SQL("SELECT * FROM {} AS s WHERE false").format(
-        sql.Identifier(*source_table.split(".")))).description or []
-    names = frozenset(columns) | frozenset(d.name for d in described)  # quoted names stay in error messages
+    names = frozenset(columns) | names  # quoted names stay in error messages
     name = f"amigo-sandbox-{uuid.uuid4().hex[:12]}"
     proc = subprocess.Popen(command or docker_command(name, limits), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
@@ -169,19 +169,11 @@ def run_chunk(src: psycopg.Connection, dst: psycopg.Connection, *, code: str, so
     writer_error: list[BaseException] = []
 
     def feed() -> None:
-        """Source rows -> the sandbox, from a server-side cursor (never the whole chunk in memory)."""
-        query = sql.SQL("SELECT s.* FROM {} AS s WHERE s.{} >= %s AND s.{} < %s{} ORDER BY s.{}").format(
-            sql.Identifier(*source_table.split(".")), sql.Identifier(key), sql.Identifier(key),
-            sql.SQL(f" AND ({where})") if where else sql.SQL(""), sql.Identifier(key))
+        """Source rows -> the sandbox, as the connector streams them (never the whole chunk in memory)."""
         try:
             proc.stdin.write(json.dumps({"code": code}) + "\n")
-            with connect_source() as reader, reader.transaction(), \
-                    reader.cursor(name=f"amigo_sandbox_{uuid.uuid4().hex[:8]}") as cur:
-                cur.itersize = 2000
-                cur.execute(query, (lo, hi))
-                cols = [d.name for d in cur.description]
-                for row in cur:
-                    proc.stdin.write(json.dumps(dict(zip(cols, row)), default=_json_default, ensure_ascii=False) + "\n")
+            for row in rows:
+                proc.stdin.write(json.dumps(row, default=_json_default, ensure_ascii=False) + "\n")
         except (BrokenPipeError, ValueError):  # the sandbox stopped reading: its own error explains why
             pass
         except BaseException as exc:  # noqa: BLE001  (reported after the sandbox exits)
