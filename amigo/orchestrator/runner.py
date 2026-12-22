@@ -414,6 +414,7 @@ class Orchestrator:
             on_event=lambda type_, payload: self._event(run_id, self.store.get_run(run_id)["state"],
                                                         payload.get("attempt", 0), type_, payload),
             use_tools=bool(run["use_tools"]),
+            python_tables=[t.name for t in cfg.tables if "python" in t.transform_languages],
         )
         agent.start(feedback.render_prefix(snap["task"], schemas["source"], schemas["target"]))
         return _Ctx(run_id, cfg, tables, agent, budget, exposure, budgets.get("workers", 4), snap.get("first_attempt"))

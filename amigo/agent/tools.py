@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from amigo.engine.transform import TransformError, validate
+from amigo.engine.transform import MARKER, TransformError, check_code, is_python, validate
 from amigo.models import ToolCall, ToolSpec
 
 
@@ -31,9 +31,26 @@ class SubmitTransformArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     table: str
     sql: str
+    language: Literal["sql", "python"] = "sql"  # offered only when the run allows Python for some table
+
+    def text(self) -> str:
+        """The stored transform: Python code always starts with the marker line."""
+        return as_python(self.sql) if self.language == "python" else self.sql
 
 
-def tool_specs(tables: list[str]) -> list[ToolSpec]:
+def as_python(code: str) -> str:
+    return code if is_python(code) else f"{MARKER}\n{code.lstrip()}"
+
+
+def tool_specs(tables: list[str], python_tables: list[str] | None = None) -> list[ToolSpec]:
+    submit = {"table": {"type": "string", "enum": list(tables)}, "sql": {"type": "string"}}
+    description = ("Submit the SQL transform for one target table. One INSERT statement that reads "
+                   "amigo_landing.<source table> restricted to `id >= :lo AND id < :hi` and writes "
+                   "app_next.<table>. Call once per table; a later call replaces an earlier one.")
+    if python_tables:
+        submit["language"] = {"type": "string", "enum": ["sql", "python"]}
+        description += (f" For {', '.join(python_tables)} you may set language to python and put the Python "
+                        "module (defining transform(rows)) in `sql` instead.")
     return [
         ToolSpec(
             name="read_schema",
@@ -43,17 +60,15 @@ def tool_specs(tables: list[str]) -> list[ToolSpec]:
         ),
         ToolSpec(
             name="submit_transform",
-            description=("Submit the SQL transform for one target table. One INSERT statement that reads "
-                         "amigo_landing.<source table> restricted to `id >= :lo AND id < :hi` and writes "
-                         "app_next.<table>. Call once per table; a later call replaces an earlier one."),
+            description=description,
             parameters={"type": "object", "additionalProperties": False, "required": ["table", "sql"],
-                        "properties": {"table": {"type": "string", "enum": list(tables)},
-                                       "sql": {"type": "string"}}},
+                        "properties": submit},
         ),
     ]
 
 
-def parse_call(call: ToolCall, tables: list[str]) -> ReadSchemaArgs | SubmitTransformArgs:
+def parse_call(call: ToolCall, tables: list[str],
+               python_tables: list[str] | None = None) -> ReadSchemaArgs | SubmitTransformArgs:
     """Validate one tool call against its schema. Raises Malformed or Rejected."""
     try:
         raw = json.loads(call.arguments or "{}")
@@ -70,13 +85,21 @@ def parse_call(call: ToolCall, tables: list[str]) -> ReadSchemaArgs | SubmitTran
         problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in exc.errors())
         raise Malformed(f"{call.name}: {problems}") from exc
     if isinstance(args, SubmitTransformArgs):
-        check_submission(args.table, args.sql, tables)
+        check_submission(args.table, args.text(), tables, python_tables)
     return args
 
 
-def check_submission(table: str, sql: str, tables: list[str]) -> None:
+def check_submission(table: str, sql: str, tables: list[str], python_tables: list[str] | None = None) -> None:
     if table not in tables:
         raise Malformed(f"unknown table {table!r}; expected one of {tables}")
+    if is_python(sql):
+        if table not in (python_tables or []):
+            raise Rejected(f"Python transforms aren't allowed for {table}; submit SQL")
+        try:
+            check_code(sql)
+        except ValueError as exc:
+            raise Rejected(str(exc)) from exc
+        return
     if (n := count_statements(sql)) != 1:
         raise Rejected(f"the transform for {table} has {n} SQL statements; submit exactly one statement per table. "
                        "Every write for a table (including quarantine rows) goes in that one statement, "

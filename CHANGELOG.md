@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Python transforms in a Docker sandbox.** A table whose checker config
+  sets `transform_languages = ["sql", "python"]` can be transformed by a
+  Python function, `transform(rows)`, that yields target rows or
+  `reject(key, reason)`. Each chunk runs in a new container with no network,
+  a read-only filesystem, no capabilities, a non-root user and limits on
+  memory, CPU, processes and time. Rows stream in and out as JSON lines and
+  load with `COPY`; the checker checks the result like any SQL transform.
+  The agent is offered Python only for tables that allow it
+  (docs/python-transforms.md) (#4).
 - **Revealing tagged values, one sample row at a time.** An admin can allow
   chosen roles to reveal the raw values of tagged columns in a failing sample
   row (Admin > Settings, or `amigo admin settings --reveal-roles`). Off by

@@ -57,6 +57,9 @@ class Table(BaseModel):
     referenced_by: list[Reference] = []
     columns: list[Column]
     quarantine: Quarantine | None = None
+    # Which languages a transform for this table may be written in. "python" runs in the Docker sandbox
+    # (amigo/engine/sandbox.py); the engine refuses a Python transform for a table that doesn't list it.
+    transform_languages: list[Literal["sql", "python"]] = ["sql"]
     # Set by the engine for a sample run, never in a config file: an SQL condition over the
     # source alias `s` that keeps only the rows the sample loads. The checker compares those
     # rows against the same rows in the source.
