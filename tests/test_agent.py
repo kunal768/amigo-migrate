@@ -295,3 +295,19 @@ def test_endpoint_rejected_calls_count_toward_the_malformed_limit():
     agent, fake, _ = make([rejected] * 3 + [submit_all()])
     result = agent.attempt(1, "go")
     assert result.failure == "malformed" and len(fake.requests) == 3
+
+
+# ============================================================ attempts restored after a restart (#9)
+
+
+def test_restored_attempts_appear_as_summaries_that_follow_later_failures():
+    agent, fake, events = make([submit_all()])
+    agent.restore(1, {"customers": SQL["customers"]}, ["agent:malformed"])
+    agent.restore(2, SQL, [])
+    agent.record_failure(["orders.row_count"])  # attempt 2 failed after the restart
+    assert agent.attempt(3, "attempt 3 feedback").failure is None
+    sent = [m.content for m in fake.requests[0].messages]
+    assert sent[2] == "Summary of attempt 1: failed ['agent:malformed']"
+    assert sent[3] == "Summary of attempt 2: failed ['orders.row_count']"
+    assert sent[4] == "attempt 3 feedback"
+    assert not [p for t, p in events if t == "context_compacted"]  # already compact: not compacted again

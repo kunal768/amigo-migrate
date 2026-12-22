@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { login, openRun, seeds } from "./helpers"
 
-const TIMELINE_TYPES = ["run_created", "state", "attempt_finished", "model_call", "malformed_call", "checks_failed", "final_check"]
+const TIMELINE_TYPES = ["run_created", "state", "attempt_finished", "model_call", "malformed_call", "checks_failed", "final_check", "history_restored"]
 
 test("the timeline shows no chunk events", async ({ page }) => {
   await login(page, "vera")

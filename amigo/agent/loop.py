@@ -90,6 +90,7 @@ class _Attempt:
     transforms: dict[str, str] = field(default_factory=dict)
     failed_checks: list[str] = field(default_factory=list)
     summary: str | None = None
+    restored: bool = False  # rebuilt after a restart: only its summary exists, never its messages
 
 
 class Agent:
@@ -122,8 +123,17 @@ class Agent:
     def messages(self) -> list[Message]:
         out = list(self.prefix)
         for a in self.attempts:
-            out += [Message("user", a.summary)] if a.summary else a.messages
+            if a.restored:  # rendered now, so a failure recorded after the restart is in it
+                out.append(Message("user", self.summarize(a.number, a.transforms, a.failed_checks)))
+            else:
+                out += [Message("user", a.summary)] if a.summary else a.messages
         return out
+
+    def restore(self, number: int, transforms: dict[str, str] | None, failed_checks: list[str]) -> None:
+        """Put back an attempt from before a restart, compacted to its summary: the same text a long
+        live run sends for an older attempt. The model's own messages were never stored, so they
+        can't come back, but what it tried and what failed does."""
+        self.attempts.append(_Attempt(number, [], dict(transforms or {}), list(failed_checks), restored=True))
 
     def record_failure(self, failed_checks: list[str]) -> None:
         """After the checks: remember which ones failed, for summaries."""
@@ -141,7 +151,7 @@ class Agent:
         for a in self.attempts[:-1]:
             if self._estimate_tokens(messages) <= self.budget.context_limit_tokens:
                 break
-            if a.summary is None:
+            if a.summary is None and not a.restored:
                 a.summary = self.summarize(a.number, a.transforms, a.failed_checks)
                 self.emit("context_compacted", {"attempt": a.number})
                 messages = self.messages()

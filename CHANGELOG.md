@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A resumed run remembers its earlier attempts.** When a run is resumed
+  after the process stopped, the agent gets back every finished attempt from
+  the event log, compacted to the summary a long live run sends (the SQL it
+  submitted and the checks that failed), so the model doesn't repeat a
+  mistake it already made. The timeline shows a "Resumed with earlier
+  attempts" entry (#9).
+
 - **`amigo prune --older-than <age>`** deletes the quarantined rows and chunk
   ledger rows of runs that failed, were abandoned, rejected, rolled back or
   cut over longer ago than the given age, so `amigo_meta` stops growing

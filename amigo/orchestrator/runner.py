@@ -135,6 +135,7 @@ class Orchestrator:
     def run(self, run_id: str) -> dict:
         """Drive the run until it fails or waits for approval. Returns the run row."""
         ctx = self._context(run_id)
+        self._restore_history(ctx)
         try:
             self._drive(ctx)
         except BudgetExceeded as exc:
@@ -207,6 +208,30 @@ class Orchestrator:
                     findings_text = self._findings_text(ctx, attempt, feedback.findings_from_report(report),
                                                         from_engine=False)
                     state = self._retry_or_fail(ctx, attempt, "FINAL_CHECK", findings_text)
+
+    def _restore_history(self, ctx: "_Ctx") -> None:
+        """After a restart, give the agent back the attempts it made before, from the event log.
+
+        Each finished attempt comes back as its summary: the SQL it submitted and the checks that
+        failed (or why it produced no usable submission). An attempt that was cut off before it
+        finished left nothing to restore; the run starts the next one as before."""
+        events = self.store.events(ctx.run_id)
+        finished = [e for e in events if e["type"] == "attempt_finished"]
+        if not finished:
+            return
+        failed: dict[int, list[str]] = {}
+        for e in events:
+            if e["type"] == "checks_failed":
+                failed.setdefault(e["attempt"], []).extend(e["payload"]["checks"])
+        restored = []
+        for e in finished:
+            n, payload = e["attempt"], e["payload"]
+            checks = sorted(set(failed.get(n, []))) or (
+                [f"agent:{payload['failure']}"] if payload.get("failure") else [])
+            ctx.agent.restore(n, payload.get("transforms"), checks)
+            restored.append({"attempt": n, "failed": checks})
+        self._event(ctx.run_id, self.store.get_run(ctx.run_id)["state"], finished[-1]["attempt"],
+                    "history_restored", {"attempts": restored})
 
     # ------------------------------------------------------------------ engine steps
 

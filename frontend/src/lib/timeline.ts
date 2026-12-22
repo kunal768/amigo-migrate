@@ -9,6 +9,7 @@ export const TIMELINE_TYPES = new Set([
   "malformed_call",
   "checks_failed",
   "final_check",
+  "history_restored",
 ])
 
 export function timelineEvents(events: RunEvent[]): RunEvent[] {
