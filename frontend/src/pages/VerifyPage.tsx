@@ -8,6 +8,7 @@ import type { Verification } from "@/lib/verify"
 import { useMe } from "@/components/AppShell"
 import { Gate } from "@/components/Gate"
 import { PageHeader, Select } from "@/components/form"
+import { SetupChecklist } from "@/components/setup/SetupChecklist"
 import { ScrollRegion } from "@/components/ScrollRegion"
 import { VerifyBadge } from "@/components/VerifyBadge"
 import { Button } from "@/components/ui/button"
@@ -25,6 +26,7 @@ export function VerifyPage() {
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-4 px-4 py-4">
       <PageHeader title="Verify" description="Check a migration that another tool loaded: the same chunk checks and report, with no agent, no writes and no cutover." />
+      <SetupChecklist />
       <StartForm canStart={canStart} />
       {list.isLoading && <Skeleton className="h-24" />}
       {!list.isLoading && rows.length === 0 && (

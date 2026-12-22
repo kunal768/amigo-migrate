@@ -42,7 +42,8 @@ There is no sign-up page. On a new install, while no account exists yet:
    (`docker logs <container>` if it runs in the background).
 2. In the browser, choose **Set up Amigo**, enter the code, and choose a
    username and a password of at least 12 characters.
-3. You are signed in as the first admin, with every role.
+3. You are signed in as the first admin, with every role, and Amigo opens the
+   **Setup** page.
 
 The code is how Amigo knows that the person creating the first admin is the
 one who started the server. It works once, and each start of `amigo serve`
@@ -86,14 +87,50 @@ Roles don't include each other, and by default the person who started a run
 can't approve it. [Security](security.md) explains separation of duties and
 how a one-person install turns it off.
 
-## 5. Your first dry run
+## 5. Connect your databases and a model
 
-1. Copy `.env.example` to `.env` and fill in the connection strings. Use
-   read-only roles for reading.
-2. Describe your tables in `configs/migration.toml` and the target's DDL in
+The **Setup** page (also in the top bar) walks an admin through what a run
+needs. Until it's done, the Runs page shows a checklist and **New run** stays
+off, with the reason shown.
+
+1. **Databases.** Each connection has a card: enter the host, port, database,
+   user and password, or paste a connection URL, then **Save and test**.
+
+   | Connection | Used for | Role |
+   | --- | --- | --- |
+   | Source | reading the data you migrate | read-only |
+   | Staging | dry runs and sample loads | can create schemas |
+   | Staging (read-only) | the checker reading staging | read-only |
+   | Target (read-only) | the checker and the agent reading the target | read-only |
+   | Target (read-write) | loading the shadow copy and the cutover | can create schemas |
+
+   The test checks that a read-only role really can't write, and refuses one
+   that can. A MongoDB source has its own card when the checker config says
+   `[source] kind = "mongodb"`.
+2. **Model.** Pick the endpoint new runs use. **Test** sends it one short
+   request and says whether it answered and whether it made a tool call. Add
+   a model with a preset (Ollama, vLLM or another server you run, Claude, or
+   another hosted API) and paste its API key if it needs one. Tables with
+   sensitive columns only run on a model marked internal.
+3. **Tables.** Shows the tables in `configs/migration.toml`, or the error that
+   stops the file from loading. [Checker configs](config.md) says how to
+   write one.
+4. **First run.** Starts a dry run.
+
+Everything is saved in the project's `.env` (connections and API keys, file
+mode 600) and `configs/models.toml`. Passwords and keys are never shown again,
+and each change is in the audit log without them. Editing `.env` by hand and
+restarting `amigo serve` still works.
+
+The first time you open the Runs page, a short tour shows where everything
+is. Replay it any time from **Help** (the ? icon in the top bar).
+
+## 6. Your first dry run
+
+1. Describe your tables in `configs/migration.toml` and the target's DDL in
    `ddl/`.
-3. Write every rule the config checks into `tasks/migration.md`.
-4. Start a dry run from the **New run** page, or run `amigo run --dry-run`. A
+2. Write every rule the config checks into `tasks/migration.md`.
+3. Start a dry run from the **New run** page, or run `amigo run --dry-run`. A
    dry run loads a sample into staging and checks it; the target isn't touched.
 
 To see the whole flow first on sample data, try [the demo](demo.md).

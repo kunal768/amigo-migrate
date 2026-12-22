@@ -338,8 +338,24 @@ class AuthStore:
     # ------------------------------------------------------------------ settings
 
     def get_settings(self) -> dict:
-        stored = {r["key"]: json.loads(r["value"]) for r in self._q("SELECT key, value FROM settings")}
+        stored = {r["key"]: json.loads(r["value"]) for r in self._q("SELECT key, value FROM settings")
+                  if r["key"] in DEFAULT_SETTINGS}
         return DEFAULT_SETTINGS | stored
+
+    def tested_models(self) -> dict:
+        """Endpoints whose last Test on the setup page passed, with the model and URL that were tested."""
+        rows = self._q("SELECT value FROM settings WHERE key = 'models_tested'")
+        return json.loads(rows[0]["value"]) if rows else {}
+
+    def mark_model_tested(self, name: str, fingerprint: dict | None) -> None:
+        """Record (or, with None, forget) a passing Test of one endpoint."""
+        tested = self.tested_models()
+        if fingerprint is None:
+            tested.pop(name, None)
+        else:
+            tested[name] = fingerprint
+        self._q("INSERT INTO settings (key, value) VALUES ('models_tested', ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tested),))
 
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:

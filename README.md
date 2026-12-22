@@ -81,7 +81,12 @@ page. There is no sign-up; the code means only the person who started the
 server can create the first admin. You do this once per install, not per run.
 On a machine with no browser, `amigo admin create-user --username you --role
 admin --role operator --role approver --role viewer` does the same.
-[Getting started](docs/getting-started.md) walks through it step by step.
+
+Amigo then opens the **Setup** page: connect the source, staging and target
+databases (each with a Test button that also checks read-only roles really
+can't write), choose and test a model, and check the tables. New run stays off
+until that's done. [Getting started](docs/getting-started.md) walks through it
+step by step.
 
 Or with Docker, from the folder that holds `my-migration`:
 

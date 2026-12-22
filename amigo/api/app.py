@@ -8,6 +8,7 @@ cookie (UI). Cookie-authenticated mutating requests must also send
 
 import json
 import logging
+import os
 import queue
 import re
 import threading
@@ -18,17 +19,20 @@ from pathlib import Path
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel, Field
 
-from amigo import settings
+from amigo import connections, settings
 from amigo.api import configs as config_edit
 from amigo.api import visibility
 from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal, SetupCodeError
 from amigo.checker.config import Config
 from amigo.cutover import CutoverError
+from amigo.engine import writer_setup
 from amigo.engine.connections import connect_reader
+from amigo.envfile import EnvFileError, set_values
 from amigo.models.endpoints import load_endpoints
+from amigo.models.openai_compat import OpenAICompatibleClient
+from amigo.models.probe import probe
 from amigo.orchestrator import verification
 from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
 from amigo.orchestrator.states import STOPS, InvalidTransition
@@ -79,6 +83,23 @@ class RunWorker:
 class LoginBody(BaseModel):
     username: str
     password: str
+
+
+class ConnectionBody(BaseModel):
+    url: str | None = None
+    host: str | None = None
+    port: int | str | None = None
+    database: str | None = None
+    user: str | None = None
+    password: str | None = None
+
+
+class KeyBody(BaseModel):
+    key: str
+
+
+class DefaultEndpointBody(BaseModel):
+    name: str
 
 
 class SetupBody(BaseModel):
@@ -188,6 +209,13 @@ def create_app(
     worker = RunWorker()
     app = FastAPI(title="Amigo", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
     app.state.store, app.state.auth, app.state.orch, app.state.worker = store, auth, orch, worker
+
+    @app.exception_handler(RuntimeError)
+    def not_set_up(request: Request, exc: RuntimeError):
+        if " is not set" not in str(exc):
+            raise exc
+        return JSONResponse({"detail": f"Amigo isn't fully set up: {str(exc).split(';')[0]}. An admin can "
+                                       "finish it on the Setup page.", "setup": True}, 409)
 
     # ------------------------------------------------------------ auth dependencies
 
@@ -315,6 +343,28 @@ def create_app(
                                      for t in tables if any(c.get("sensitive") for c in t["columns"])}
         return view
 
+    def missing_connections(config_file: Path, *, verify: bool = False) -> list[str]:
+        """The connections a run (or a verification) needs that aren't set yet, by title."""
+        from amigo.checker.config import load_config
+
+        try:
+            kind = load_config(config_file).source.kind
+        except (ValueError, OSError):
+            kind = "postgres"
+        names = ["source_mongodb" if kind == "mongodb" else "source", "target_read"]
+        if not verify:
+            names += ["staging", "staging_read"]
+        missing = [connections.SLOTS[n].title for n in names
+                   if not connections.describe(connections.SLOTS[n])["configured"]]
+        if not verify and not writer_setup.describe()["configured"]:
+            missing.append(writer_setup.SLOT.title)
+        return missing
+
+    def refuse_unless_connected(config_file: Path, *, verify: bool = False) -> None:
+        if missing := missing_connections(config_file, verify=verify):
+            raise HTTPException(409, {"message": "Connect these databases first, on the Setup page: "
+                                                 + ", ".join(missing) + ".", "setup": True, "missing": missing})
+
     @app.post("/api/runs", status_code=202)
     def start_run(body: StartRunBody, ctx=Depends(require("operate"))):
         """Start a migration run (the agent writes the transforms)."""
@@ -324,6 +374,7 @@ def create_app(
         config_file, task_file = configs_dir / f"{body.config}.toml", tasks_dir / f"{body.task}.md"
         if body.config == "models" or not config_file.exists() or not task_file.exists():
             raise HTTPException(404, "unknown config or task")
+        refuse_unless_connected(config_file)
         opts = RunOptions(config_path=str(config_file), task_path=str(task_file), models_path=str(models_path),
                           endpoint=body.endpoint, policy=body.policy, max_attempts=body.max_attempts,
                           use_tools=body.use_tools, started_by=who.username, dry_run=body.dry_run,
@@ -338,6 +389,53 @@ def create_app(
               dry_run=body.dry_run, sabotage=body.sabotage, config_hash=run["config_hash"])
         worker.submit(run_id, lambda: orch.run(run_id))
         return {"id": run_id, "state": run["state"], "config_hash": run["config_hash"]}
+
+    @app.get("/api/onboarding")
+    def onboarding(_=Depends(require("read"))):
+        """What a new install still needs before a first run: connections, a model, a valid checker
+        config. Read from the settings only; the setup page's Test buttons do the network checks."""
+        from amigo.checker.config import load_config
+
+        steps = []
+        config_name = settings.project().get("config", "migration")
+        config_file = configs_dir / f"{config_name}.toml"
+        source_kind, config_error, tables = "postgres", None, 0
+        try:
+            cfg = load_config(config_file)
+            source_kind, tables = cfg.source.kind, len(cfg.tables)
+        except (ValueError, OSError) as exc:
+            config_error = str(exc)[:300]
+        wanted = ["source_mongodb" if source_kind == "mongodb" else "source", "staging", "staging_read",
+                  "target_read"]
+        conns = {n: connections.describe(connections.SLOTS[n])["configured"] for n in wanted}
+        conns["target_write"] = writer_setup.describe()["configured"]
+        steps.append({"id": "connections", "title": "Connect your databases", "done": all(conns.values()),
+                      "detail": conns})
+        try:
+            models = load_endpoints(models_path)
+            default = models.endpoints.get(models.default_endpoint)
+            # Usable: it exists and its key is set. Done: also answered a Test from the setup page with this
+            # same model and URL (a stub endpoint, for tests and the demo, needs no test).
+            model_ok = bool(default) and (not default.api_key_env or bool(os.environ.get(default.api_key_env)))
+            tested = bool(default) and (default.stub or auth.tested_models().get(models.default_endpoint)
+                                        == {"model": default.model, "base_url": default.base_url})
+            model_detail = {"default_endpoint": models.default_endpoint,
+                            "model": default.model if default else None,
+                            "needs_key": bool(default and default.api_key_env and not model_ok),
+                            "tested": tested}
+        except (ValueError, OSError) as exc:
+            model_ok, tested, model_detail = False, False, {"error": str(exc)[:300]}
+        steps.append({"id": "model", "title": "Choose a model", "done": model_ok and tested, "detail": model_detail})
+        steps.append({"id": "tables", "title": "Describe the tables to migrate",
+                      "done": config_error is None and tables > 0,
+                      "detail": {"config": config_name, "tables": tables, "error": config_error,
+                                 "source_kind": source_kind}})
+        # Runs need the databases, a usable model and valid tables. An untested model shows as open on the
+        # checklist but doesn't block a run.
+        ready = steps[0]["done"] and model_ok and steps[2]["done"]
+        steps.append({"id": "first_run", "title": "Start a dry run", "done": bool(store.list_runs(limit=1)),
+                      "detail": {}})
+        return {"ready": ready, "steps": steps}
 
     @app.get("/api/catalog")
     def catalog(_=Depends(require("read"))):
@@ -562,6 +660,7 @@ def create_app(
         who, role = ctx
         if not NAME.match(body.config) or body.config == "models" or not (configs_dir / f"{body.config}.toml").exists():
             raise HTTPException(404, "unknown config")
+        refuse_unless_connected(configs_dir / f"{body.config}.toml", verify=True)
         ver_id = verification.create(store, str(configs_dir / f"{body.config}.toml"), body.db, body.target_schema,
                                      body.quarantine_table, body.run_id, who.username)
         v = store.get_verification(ver_id)
@@ -737,29 +836,98 @@ def create_app(
         audit(who, role, "settings_changed", **{k: {"from": before[k], "to": after[k]} for k in changes})
         return after
 
+    def connection_slot(name: str):
+        if name == writer_setup.SLOT.name:
+            return writer_setup.SLOT
+        if name not in connections.SLOTS:
+            raise HTTPException(404, f"no connection {name!r}")
+        return connections.SLOTS[name]
+
     @app.get("/api/admin/connections")
-    def connections(_=Depends(require("admin"))):
-        """The configured database connections, without passwords."""
-        dsns = {"source": settings.source_dsn, "staging": settings.staging_read_dsn,
-                "target": settings.target_read_dsn}
-        out = []
-        for name, fn in dsns.items():
-            info = conninfo_to_dict(fn())  # never returned whole: it holds the password
-            out.append({"name": name, "host": info.get("host"), "port": int(info["port"]) if info.get("port") else None,
-                        "database": info.get("dbname"), "user": info.get("user"), "read_only": True})
-        return out
+    def list_connections(_=Depends(require("admin"))):
+        """The database connections and where each points, never with passwords."""
+        return [connections.describe(s) for s in connections.SLOTS.values()] + [writer_setup.describe()]
+
+    @app.put("/api/admin/connections/{name}")
+    def put_connection(name: str, body: ConnectionBody, ctx=Depends(require("admin"))):
+        """Save a connection to the project's .env (a blank password keeps the saved one; audited)."""
+        who, role = ctx
+        slot = connection_slot(name)
+        values = body.model_dump(exclude_none=True)
+        try:
+            saved = writer_setup.save(values) if slot is writer_setup.SLOT else connections.save(slot, values)
+        except (connections.ConnectionDetailsError, EnvFileError, psycopg.ProgrammingError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "connection_changed", connection=name,
+              **{k: saved.get(k) for k in ("host", "port", "database", "user")})
+        return saved
+
+    @app.post("/api/admin/connections/{name}/test")
+    def test_connection(name: str, body: ConnectionBody | None = None, _=Depends(require("admin"))):
+        """Try a connection, the form's values or the saved ones: does it connect, and is a read-only
+        role really read-only. Nothing is saved."""
+        slot = connection_slot(name)
+        values = body.model_dump(exclude_none=True) if body else None
+        try:
+            return writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(slot, values)
+        except (connections.ConnectionDetailsError, psycopg.ProgrammingError) as exc:
+            return {"ok": False, "message": str(exc)}
 
     @app.get("/api/admin/endpoints")
     def list_endpoints(_=Depends(require("admin"))):
         """Model endpoints from the models file (never keys)."""
         cfg = load_endpoints(models_path)
         return {"default_endpoint": cfg.default_endpoint,
-                "endpoints": {n: e.model_dump(include=config_edit.ENDPOINT_FIELDS) for n, e in cfg.endpoints.items()}}
+                "endpoints": {n: {**e.model_dump(include=config_edit.ENDPOINT_FIELDS),
+                                  "key_set": bool(e.api_key_env and os.environ.get(e.api_key_env))}
+                              for n, e in cfg.endpoints.items()}}
+
+    @app.post("/api/admin/endpoints/{name}/key")
+    def set_endpoint_key(name: str, body: KeyBody, ctx=Depends(require("admin"))):
+        """Save an endpoint's API key to the project's .env. It is never shown again (audited, without
+        the key)."""
+        who, role = ctx
+        cfg = load_endpoints(models_path)
+        if name not in cfg.endpoints:
+            raise HTTPException(404, f"no endpoint {name!r}")
+        env = cfg.endpoints[name].api_key_env
+        if not env:
+            env = "AMIGO_" + re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_KEY"
+            config_edit.update_endpoint(models_path, name, {"api_key_env": env})
+        try:
+            set_values(settings.PROJECT_ROOT / ".env", {env: body.key.strip()})
+        except EnvFileError as exc:
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "endpoint_key_set", endpoint=name, env=env)
+        return {"endpoint": name, "api_key_env": env, "key_set": True}
+
+    @app.post("/api/admin/endpoints/{name}/test")
+    def test_endpoint(name: str, _=Depends(require("admin"))):
+        """Send the endpoint one short request: does it answer, and can it make tool calls."""
+        cfg = load_endpoints(models_path)
+        if name not in cfg.endpoints:
+            raise HTTPException(404, f"no endpoint {name!r}")
+        ep = cfg.endpoints[name]
+        result = probe(ep, client_factory or OpenAICompatibleClient)
+        auth.mark_model_tested(name, {"model": ep.model, "base_url": ep.base_url} if result["ok"] else None)
+        return result
+
+    @app.put("/api/admin/default-endpoint")
+    def set_default_endpoint(body: DefaultEndpointBody, ctx=Depends(require("admin"))):
+        """Choose the endpoint new runs use unless they pick another (audited)."""
+        who, role = ctx
+        try:
+            diff = config_edit.set_default_endpoint(models_path, body.name)
+        except config_edit.ConfigEditError as exc:
+            raise HTTPException(400, str(exc)) from None
+        audit(who, role, "endpoint_updated", endpoint=body.name, diff=diff)
+        return {"default_endpoint": body.name}
 
     @app.put("/api/admin/endpoints/{name}")
     def put_endpoint(name: str, changes: dict, ctx=Depends(require("admin"))):
         """Change or add a model endpoint (validated, audited with a diff)."""
         who, role = ctx
+        changes.pop("key_set", None)  # read-only: the listing says whether the key is set
         try:
             diff = config_edit.update_endpoint(models_path, name, changes)
         except config_edit.ConfigEditError as exc:
@@ -851,11 +1019,11 @@ def _engine_stats(db: str, engine_run_ids: list[str]) -> dict[str, dict]:
 def _estimated_rows(tables: list[str]) -> dict[str, int]:
     """Planner estimates (pg_class.reltuples): instant, good enough for a form."""
     try:
-        with psycopg.connect(settings.source_dsn()) as conn:
+        with psycopg.connect(settings.source_dsn(), connect_timeout=5) as conn:
             return {t: max(0, int(n)) for t, n in conn.execute(
                 "SELECT t, reltuples FROM unnest(%s::text[]) AS t, LATERAL "
                 "(SELECT reltuples FROM pg_class WHERE oid = to_regclass(t)) c", (tables,)).fetchall()}
-    except psycopg.Error:
+    except (psycopg.Error, RuntimeError):  # unreachable, or not set up yet: the form shows no estimate
         return {}
 
 

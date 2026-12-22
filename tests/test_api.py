@@ -466,9 +466,10 @@ def test_connections_are_read_only_and_never_show_passwords(env, monkeypatch):
     r = env.client.get("/api/admin/connections", headers=env.as_("ada"))
     assert r.status_code == 200
     assert "SENTINEL" not in r.text and "password" not in r.text.lower()
-    conns = r.json()
-    assert {c["name"] for c in conns} == {"source", "staging", "target"}
-    assert all(c["read_only"] and c["user"] == "amigo_reader" and c["host"] == "db.internal" for c in conns)
+    conns = {c["name"]: c for c in r.json()}
+    for name in ("source", "staging_read", "target_read"):
+        c = conns[name]
+        assert c["read_only"] and c["user"] == "amigo_reader" and c["host"] == "db.internal" and c["secret_set"]
 
 
 # ============================================================ same origin, UI, stub isolation

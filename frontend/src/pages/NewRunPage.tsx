@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { useNavigate } from "react-router"
+import { useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { AlertTriangle, Globe, Lock, Play } from "lucide-react"
@@ -15,6 +15,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { num } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { ScrollRegion } from "@/components/ScrollRegion"
+import { SetupChecklist } from "@/components/setup/SetupChecklist"
+import { useOnboarding } from "@/lib/onboarding"
 
 interface Catalog {
   configs: { name: string; title: string; sensitive: boolean; error?: string; invariants: string[];
@@ -35,19 +37,28 @@ export function NewRunPage() {
   const nav = useNavigate()
   const { data: me } = useMe()
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api.get<Catalog>("/catalog") })
-  const [config, setConfig] = useState("demo")
+  const onboarding = useOnboarding()
+  const [params] = useSearchParams()
+  const [picked, setConfig] = useState<string | null>(null)
   const [endpoint, setEndpoint] = useState<string | null>(null)
   const [task, setTask] = useState("demo")
   const [policy, setPolicy] = useState<Policy>("masked")
-  const [dryRun, setDryRun] = useState(false)
+  const [dryRun, setDryRun] = useState(params.get("dry") === "1")
+  // Start on the project's own checker config (demo projects call theirs "demo").
+  const projectConfig = (onboarding.data?.steps.find((x) => x.id === "tables")?.detail as { config?: string } | undefined)?.config
+  const config = picked ?? (projectConfig && catalog.data?.configs.some((x) => x.name === projectConfig) ? projectConfig : "demo")
   const [attempts, setAttempts] = useState(3)
   const [sabotage, setSabotage] = useState(false)
   const c = catalog.data
   const cfg = c?.configs.find((x) => x.name === config)
-  const ep = c?.endpoints.find((x) => x.name === (endpoint ?? c.default_endpoint))
+  const def = c?.endpoints.find((x) => x.name === c.default_endpoint)
+  // A config with sensitive columns can only run on an internal model: start on one instead of a refusal.
+  const fallback = !endpoint && cfg?.sensitive && def?.locality === "external" ? c?.endpoints.find((x) => x.locality === "internal") : undefined
+  const ep = c?.endpoints.find((x) => x.name === (endpoint ?? fallback?.name ?? c.default_endpoint))
   const refusal = cfg?.sensitive && ep?.locality === "external"
     ? `${cfg.name} has sensitive columns, so it can only use internal endpoints; ${ep.name} is external.` : null
   const canStart = me?.roles.includes("operator")
+  const notReady = onboarding.data?.ready === false
   const start = useMutation({
     mutationFn: () => api.post<{ id: string }>("/runs", { config, task, endpoint: ep?.name, policy, dry_run: dryRun, max_attempts: attempts, sabotage: !!ep?.stub && sabotage }),
     onSuccess: (r) => { toast.success(`Started ${r.id}`); nav(`/runs/${r.id}`) },
@@ -61,10 +72,11 @@ export function NewRunPage() {
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-4 px-4 py-4">
       <PageHeader title="New run" description="The model writes the transforms; Amigo samples, loads and checks them. Nothing goes live until someone approves." />
+      {notReady && <SetupChecklist />}
       {catalog.isLoading && <Skeleton className="h-80" />}
       {c && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
-          <form className="space-y-4 rounded-lg border border-border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (!refusal) start.mutate() }}>
+          <form className="space-y-4 rounded-lg border border-border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (!refusal && !notReady) start.mutate() }}>
             <Field label="Checker config" id="config">
               <Select id="config" value={config} onChange={(e) => setConfig(e.target.value)}>
                 {c.configs.map((x) => <option key={x.name} value={x.name}>{x.name}{x.sensitive ? " (has sensitive columns)" : ""}</option>)}
@@ -79,6 +91,7 @@ export function NewRunPage() {
               <Select id="endpoint" value={ep?.name} onChange={(e) => setEndpoint(e.target.value)}>
                 {c.endpoints.map((x) => <option key={x.name} value={x.name}>{x.name} · {x.model} · {x.locality}</option>)}
               </Select>
+              {fallback && <p className="text-[12px] text-muted-foreground">Using {fallback.name}: {cfg?.name} has sensitive columns, and the default, {def?.name}, is external.</p>}
             </Field>
             <fieldset className="space-y-1.5">
               <legend className="mb-1 text-[13px] font-medium">What the model may see</legend>
@@ -114,8 +127,8 @@ export function NewRunPage() {
                 <span>This run would be refused. {refusal} Choose an internal endpoint, or an untagged config with synthetic data.</span>
               </p>
             )}
-            <Gate reason={!canStart ? "Starting runs needs the operator role." : null}>
-              <Button type="submit" disabled={!canStart || !!refusal || start.isPending} className="w-full sm:w-auto"><Play /> {dryRun ? "Start dry run" : "Start run"}</Button>
+            <Gate reason={!canStart ? "Starting runs needs the operator role." : notReady ? "Finish setup first: the checklist above shows what's left." : null}>
+              <Button type="submit" disabled={!canStart || notReady || !!refusal || start.isPending} className="w-full sm:w-auto"><Play /> {dryRun ? "Start dry run" : "Start run"}</Button>
             </Gate>
           </form>
 

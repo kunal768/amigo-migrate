@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Logo } from "@/components/Logo"
+import { ArrowLeft } from "lucide-react"
 
 /** The sign-in page, or, while no user exists yet, the one-time setup of the first admin. */
 export function LoginPage() {
@@ -31,6 +32,9 @@ export function LoginPage() {
           </p>
         </div>
         {setup.isPending ? null : needed ? <SetupForm /> : <SignInForm />}
+        <Link to="/" className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:underline">
+          <ArrowLeft className="size-3.5" aria-hidden /> Back to the home page
+        </Link>
       </div>
     </main>
   )
@@ -40,10 +44,10 @@ function useFinish() {
   const nav = useNavigate()
   const loc = useLocation()
   const qc = useQueryClient()
-  return async () => {
+  return async (to?: string) => {
     await qc.invalidateQueries({ queryKey: ["me"] })
     await qc.invalidateQueries({ queryKey: ["setup"] })
-    nav((loc.state as { from?: string } | null)?.from ?? "/", { replace: true })
+    nav(to ?? (loc.state as { from?: string } | null)?.from ?? "/", { replace: true })
   }
 }
 
@@ -102,7 +106,7 @@ function SetupForm() {
     setBusy(true)
     try {
       await api.post("/setup", { code, username, password })
-      await finish()
+      await finish("/setup?welcome=1") // the first admin goes straight on to connecting databases and a model
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         await qc.invalidateQueries({ queryKey: ["setup"] }) // someone finished setup: show sign-in

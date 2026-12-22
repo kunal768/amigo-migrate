@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { NavLink, Navigate, Route, Routes } from "react-router"
+import { Link, NavLink, Navigate, Route, Routes } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Copy, KeyRound, Lock, Plus, Trash2 } from "lucide-react"
@@ -13,7 +13,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Skeleton } from "@/components/ui/skeleton"
 import { exactTime, relativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { ScrollRegion } from "@/components/ScrollRegion"
 import { changedFields } from "@/lib/changes"
 
 const ROLES = ["viewer", "operator", "approver", "admin"] as const
@@ -328,7 +327,6 @@ function TagsTab() {
 function SettingsTab() {
   const qc = useQueryClient()
   const settings = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<{ separation_of_duties: boolean; reveal_roles: string[] }>("/admin/settings") })
-  const conns = useQuery({ queryKey: ["admin-conns"], queryFn: () => api.get<{ name: string; host: string; port: number; database: string; user: string }[]>("/admin/connections") })
   const m = useMutation({
     mutationFn: (v: { separation_of_duties?: boolean; reveal_roles?: string[] }) => api.put("/admin/settings", v),
     onSuccess: () => { toast.success("Setting saved"); qc.invalidateQueries({ queryKey: ["admin-settings"] }); qc.invalidateQueries({ queryKey: ["me"] }) }, onError: fail,
@@ -365,17 +363,10 @@ function SettingsTab() {
           </div>
         )}
       </section>
-      <section className="rounded-lg border border-border bg-card" aria-labelledby="conn-h">
-        <header className="border-b border-border px-4 py-2.5">
-          <h2 id="conn-h" className="font-semibold">Connections</h2>
-          <p className="text-[12px] text-muted-foreground">Read-only here, and never with passwords. Change them in the server's .env and restart.</p>
-        </header>
-        <ScrollRegion label="Connections"><table className="w-full text-[12px]">
-          <thead className="text-left text-muted-foreground"><tr>{["Name", "Host", "Database", "Role"].map((h) => <th key={h} scope="col" className="px-4 py-1.5 font-medium">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-border font-mono">
-            {conns.data?.map((c) => <tr key={c.name}><td className="px-4 py-1.5 font-sans">{c.name}</td><td className="px-4 py-1.5">{c.host}:{c.port}</td><td className="px-4 py-1.5">{c.database}</td><td className="px-4 py-1.5">{c.user}</td></tr>)}
-          </tbody>
-        </table></ScrollRegion>
+      <section className="space-y-2 rounded-lg border border-border bg-card p-4" aria-labelledby="conn-h">
+        <h2 id="conn-h" className="font-semibold">Databases and models</h2>
+        <p className="text-[13px] text-muted-foreground">Connect databases, choose and test models, and save API keys on the Setup page. Passwords and keys are never shown again once saved.</p>
+        <Link to="/setup" className="inline-flex items-center gap-1 text-[13px] text-primary underline-offset-2 hover:underline">Open Setup</Link>
       </section>
     </div>
   )

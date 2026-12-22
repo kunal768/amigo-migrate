@@ -11,6 +11,10 @@ import { Gate } from "@/components/Gate"
 import { PageHeader } from "@/components/form"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollRegion } from "@/components/ScrollRegion"
+import { useEffect } from "react"
+import { SetupChecklist } from "@/components/setup/SetupChecklist"
+import { useOnboarding } from "@/lib/onboarding"
+import { startTour, tourSeen } from "@/lib/tour"
 
 export type RunRow = Run & { rows_moved: number | null; chunks_done: number | null; chunks_total: number | null; checks_passed: number | null; checks_total: number | null }
 
@@ -20,25 +24,35 @@ export function RunsPage() {
   const { data: me } = useMe()
   const nav = useNavigate()
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.get<RunRow[]>("/runs"), refetchInterval: 5000 })
+  const onboarding = useOnboarding()
+  const ready = onboarding.data?.ready
   const canStart = me?.roles.includes("operator")
+  const reason = !canStart ? "Starting runs needs the operator role." : ready === false ? "Finish setup first: the checklist shows what's left." : null
   const newRun = (
-    <Gate reason={canStart ? null : "Starting runs needs the operator role."}>
-      <Button disabled={!canStart} onClick={() => nav("/runs/new")}><Plus /> New run</Button>
+    <Gate reason={reason}>
+      <Button data-tour="new-run" disabled={!!reason} onClick={() => nav("/runs/new")}><Plus /> New run</Button>
     </Gate>
   )
+  // The tour runs once on its own, the first time someone sees this page; Help replays it.
+  useEffect(() => {
+    if (!me || !onboarding.data || tourSeen() || navigator.webdriver) return // browser tests start it from Help
+    const t = setTimeout(startTour, 600)
+    return () => clearTimeout(t)
+  }, [me, onboarding.data])
   const list = runs.data ?? []
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-4 px-4 py-4">
       <PageHeader title="Runs" description="Every migration run, newest first. Updates every few seconds." actions={newRun} />
+      <SetupChecklist />
       {runs.isLoading && <div className="space-y-2">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-11" />)}</div>}
       {!runs.isLoading && list.length === 0 && (
         <div className="rounded-lg border border-dashed border-border p-8 text-center text-muted-foreground">
-          No runs yet. {canStart ? "Start one with New run." : "An operator can start the first one."}
+          No runs yet. {!ready ? "Once setup is finished, start with a dry run." : canStart ? "Start one with New run. A dry run is the safe first try." : "An operator can start the first one."}
         </div>
       )}
       {list.length > 0 && (
         <>
-          <ScrollRegion label="Runs" className="hidden rounded-lg border border-border bg-card md:block">
+          <ScrollRegion label="Runs" className="hidden rounded-lg border border-border bg-card md:block" data-tour="runs-list">
             <table className="w-full text-[13px]" data-testid="runs-table">
               <thead className="border-b border-border text-left text-[12px] text-muted-foreground">
                 <tr>

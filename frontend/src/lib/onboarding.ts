@@ -1,0 +1,45 @@
+import { useQuery } from "@tanstack/react-query"
+import { api } from "@/lib/api"
+
+export type StepId = "connections" | "model" | "tables" | "first_run"
+
+export interface Onboarding {
+  ready: boolean
+  steps: {
+    id: StepId
+    title: string
+    done: boolean
+    detail: Record<string, unknown>
+  }[]
+}
+
+/** What a new install still needs before its first run. Refreshed after every change on the setup page. */
+export function useOnboarding() {
+  return useQuery({ queryKey: ["onboarding"], queryFn: () => api.get<Onboarding>("/onboarding"), staleTime: 10_000 })
+}
+
+/** Plain words for what each step still needs, shown on the checklist. */
+export function stepHint(step: Onboarding["steps"][number]): string {
+  const d = step.detail
+  switch (step.id) {
+    case "connections": {
+      const missing = Object.entries(d).filter(([, ok]) => !ok).map(([name]) => SLOT_NAMES[name] ?? name)
+      return missing.length ? `Still to connect: ${missing.join(", ")}.` : "All databases are connected."
+    }
+    case "model":
+      if (d.error) return "The models file has an error. Open the model step to see it."
+      if (d.needs_key) return `${String(d.default_endpoint)} needs an API key.`
+      if (!d.tested) return `New runs use ${String(d.default_endpoint)}. Test it to check that it answers.`
+      return `New runs use ${String(d.default_endpoint)} (${String(d.model)}), and it answered its test.`
+    case "tables":
+      if (d.error) return "The checker config has an error. Open the tables step to see it."
+      return step.done ? `${String(d.tables)} table${d.tables === 1 ? "" : "s"} in ${String(d.config)}.toml.` : "Describe at least one table."
+    case "first_run":
+      return step.done ? "You've started a run." : "A dry run loads a sample into staging and never touches the target."
+  }
+}
+
+export const SLOT_NAMES: Record<string, string> = {
+  source: "source", source_mongodb: "MongoDB source", staging: "staging", staging_read: "staging (read-only)",
+  target_read: "target (read-only)", target_write: "target (read-write)",
+}
