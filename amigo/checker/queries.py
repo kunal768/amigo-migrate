@@ -14,6 +14,11 @@ def _cfg_sql(cfg: Config, sql: str, schema: str | None = None) -> str:
     return cfg.render(sql, schema).replace("%", "%%")
 
 
+def _sample_filter(cfg: Config, table: Table) -> str:
+    """Extra source condition for a sample run that loads only referenced rows ("" otherwise)."""
+    return f" AND ({_cfg_sql(cfg, table.source_filter)})" if table.source_filter else ""
+
+
 def _orphan_condition(table: Table) -> str:
     return table.quarantine.orphan_condition if table.quarantine else "false"
 
@@ -34,7 +39,7 @@ def source_digest_sql(cfg: Config, table: Table, with_rows: bool = True) -> str:
                count(*) FILTER (WHERE {orphan})        AS orphans,
                {ordered_hash(f"{key}::text", key, orphan)} AS orphan_keys_hash
         FROM {table.source_table} AS s
-        WHERE {key} >= %(lo)s AND {key} < %(hi)s
+        WHERE {key} >= %(lo)s AND {key} < %(hi)s{_sample_filter(cfg, table)}
     """
 
 
@@ -69,7 +74,7 @@ def source_rows_sql(cfg: Config, table: Table) -> str:
     return f"""
         SELECT {key} AS key, {_cfg_sql(cfg, row_json(table.columns, "source"))} AS row
         FROM {table.source_table} AS s
-        WHERE {key} >= %(lo)s AND {key} < %(hi)s AND NOT ({orphan})
+        WHERE {key} >= %(lo)s AND {key} < %(hi)s AND NOT ({orphan}){_sample_filter(cfg, table)}
         ORDER BY {key}
     """
 
@@ -89,7 +94,7 @@ def orphan_keys_sql(cfg: Config, table: Table) -> str:
     orphan = _cfg_sql(cfg, _orphan_condition(table))
     return f"""
         SELECT {key} FROM {table.source_table} AS s
-        WHERE {key} >= %(lo)s AND {key} < %(hi)s AND ({orphan})
+        WHERE {key} >= %(lo)s AND {key} < %(hi)s AND ({orphan}){_sample_filter(cfg, table)}
         ORDER BY {key}
     """
 
