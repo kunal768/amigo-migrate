@@ -26,7 +26,7 @@ test("the model step tests an endpoint and offers presets for adding one", async
   const add = page.getByTestId("add-endpoint")
   await add.getByText("Claude (Anthropic API)").click()
   await expect(add.getByLabel("Base URL")).toHaveValue("https://api.anthropic.com/v1/")
-  await expect(add.getByLabel("API key")).toBeVisible()
+  await expect(add.getByLabel("API key", { exact: true })).toBeVisible()
   await add.getByRole("button", { name: "Cancel" }).click()
 })
 
