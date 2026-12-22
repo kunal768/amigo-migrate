@@ -20,3 +20,4 @@ frontend/e2e/.auth/
 .demo/
 frontend/.bench/
 eval/results/
+bench/.cache/

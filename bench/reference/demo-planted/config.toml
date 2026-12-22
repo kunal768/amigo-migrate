@@ -1,0 +1,165 @@
+# Checker config for the demo migration: legacy.* (source) -> app.* (target).
+#
+# This file is the definition of "correct". It is written by a person and the
+# agent never sees it. Column `source`/`target` entries are SQL expressions
+# over the aliases `s` (source row) and `t` (target row). Placeholders:
+#   {target}     the schema being checked (app_next during a run, app after cutover)
+#   {source_tz}  the zone of the legacy `timestamp` columns
+
+name = "demo: legacy -> app"
+source_timezone = "America/New_York"
+target_schema = "app_next"
+quarantine_table = "amigo_meta.rejected_rows"
+
+[target_ddl]
+schema_file = "ddl/schema.sql"
+indexes_file = "ddl/indexes.sql"
+constraints_file = "ddl/constraints.sql"
+
+# ------------------------------------------------------------------ customers
+[[tables]]
+name = "customers"
+source_table = "legacy.customers"
+key = "id"
+sample = "full"     # parent: orders look customers up in app_next
+
+  [[tables.columns]]
+  name = "id"
+  type = "int"
+  source = "s.id"
+  target = "t.id"
+
+  [[tables.columns]]
+  # The split into first/last is the transform's choice; joined back
+  # together, nothing may be lost or truncated. NULLIF on both parts: an empty
+  # string counts as missing, exactly like NULL (concat_ws skips NULL but not '').
+  name = "full_name"
+  type = "text"
+  source = "s.full_name"
+  target = "concat_ws(' ', NULLIF(t.first_name, ''), NULLIF(t.last_name, ''))"
+
+  [[tables.columns]]
+  name = "email"
+  type = "text"
+  source = "s.email"
+  target = "t.email"
+  sensitive = true    # PII: never sent to a model as a value
+
+  [[tables.columns]]
+  name = "phone"
+  type = "text"
+  source = "s.phone"
+  target = "t.phone"
+  sensitive = true    # PII: never sent to a model as a value
+
+  [[tables.columns]]
+  # Legacy values are local wall-clock time; the target stores instants.
+  name = "created_at"
+  type = "timestamp"
+  source = "s.created_at AT TIME ZONE '{source_tz}'"
+  target = "t.created_at"
+
+# --------------------------------------------------------------------- orders
+[[tables]]
+name = "orders"
+source_table = "legacy.orders"
+key = "id"
+sample = "edges"    # child: first, middle and last chunks only
+
+  [tables.quarantine]
+  # The checker's own definition of an orphan, evaluated on the real source.
+  reason = "orphan_customer_id"
+  orphan_condition = "NOT EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)"
+
+  [[tables.columns]]
+  name = "id"
+  type = "int"
+  source = "s.id"
+  target = "t.id"
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "s.customer_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  # Dollars as text ('12.5', ' 7.00 ') -> integer cents. Compared as dollars
+  # at 2 decimal places, so any rounding or lost cent shows up.
+  name = "amount"
+  type = "numeric"
+  scale = 2
+  source = "trim(s.amount)::numeric"
+  target = "t.amount_cents / 100.0"
+
+  [[tables.columns]]
+  name = "status"
+  type = "text"
+  source = "(ARRAY['pending', 'paid', 'shipped', 'cancelled'])[s.status]"
+  target = "t.status::text"
+
+  [[tables.columns]]
+  name = "placed_at"
+  type = "timestamp"
+  source = "s.placed_at AT TIME ZONE '{source_tz}'"
+  target = "t.placed_at"
+
+# ----------------------------------------------------------------- invariants
+[[invariants]]
+name = "order_amount_cents_total"
+description = "sum(amount) * 100 over non-orphan source orders = sum(amount_cents) on target"
+source = """
+  SELECT sum(trim(s.amount)::numeric * 100) FROM legacy.orders s
+  WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)
+"""
+target = "SELECT sum(amount_cents) FROM {target}.orders"
+
+[[invariants]]
+name = "orders_customer_exists"
+description = "every orders.customer_id exists in customers"
+target = """
+  SELECT count(*) FROM {target}.orders o
+  WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.id = o.customer_id)
+"""
+expected = 0
+
+[[invariants]]
+name = "email_null_or_empty_count"
+description = "the NULL-or-empty email count matches on both sides"
+source = "SELECT count(*) FROM legacy.customers WHERE NULLIF(email, '') IS NULL"
+target = "SELECT count(*) FROM {target}.customers WHERE NULLIF(email, '') IS NULL"
+
+[[invariants]]
+name = "orders_amount_cents_not_null"
+description = "no NULLs in orders.amount_cents"
+target = "SELECT count(*) FROM {target}.orders WHERE amount_cents IS NULL"
+expected = 0
+
+[[invariants]]
+name = "customers_created_at_not_null"
+description = "no NULLs in customers.created_at"
+target = "SELECT count(*) FROM {target}.customers WHERE created_at IS NULL"
+expected = 0
+
+[[invariants]]
+name = "order_status_counts"
+description = "orders per status match, non-orphan source orders vs target"
+source = """
+  SELECT string_agg(status || '=' || n, ',' ORDER BY status) FROM (
+    SELECT (ARRAY['pending', 'paid', 'shipped', 'cancelled'])[s.status] AS status, count(*) AS n
+    FROM legacy.orders s
+    WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)
+    GROUP BY 1
+  ) x
+"""
+target = """
+  SELECT string_agg(status || '=' || n, ',' ORDER BY status) FROM (
+    SELECT status::text AS status, count(*) AS n FROM {target}.orders GROUP BY 1
+  ) x
+"""
+
+[[invariants]]
+name = "first_name_present"
+description = "when full_name is not empty, first_name is not empty"
+source = "SELECT count(*) FROM legacy.customers WHERE NULLIF(full_name, '') IS NOT NULL"
+target = "SELECT count(*) FROM {target}.customers WHERE NULLIF(first_name, '') IS NOT NULL"

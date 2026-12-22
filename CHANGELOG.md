@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applies, and the rejection is audited the same way. A verified load is no longer stuck: before, only
   a cutover could clear it.
 - The run page shows tokens and cost while a run is going, not only at the end.
+- **MigrationBench datasets** (`bench/`): demo-planted, Pagila, Chinook and a MongoDB collection
+  built from Pagila, each loaded into the compose databases with one command (`make bench-load`;
+  downloads pinned by commit and SHA-256, upstream data not committed), with planted bad rows and a
+  hidden reference contract whose hand-written transforms pass every check (`make bench-reference`).
 
 ### Fixed
 

@@ -194,3 +194,85 @@ Asked for in review, on `pivot/m1-real-data-bugs`, before milestone 2.
 - `AMIGO_SEED_SCALE=0.1 docker compose up -d --wait`: 3.3 s; 9,896 customers, 100,032 orders,
   `amigo.seed_scale` = 0.1.
 - To do in milestone 10: reseed at full size for the final gate.
+
+## Milestone 2: real datasets as fixtures
+
+Branch `pivot/m2-datasets`, from `pivot/m1-real-data-bugs`.
+
+What was built (`bench/`, see `bench/README.md`):
+
+- `bench/datasets/{demo-planted,pagila,chinook,pagila-mongo}/`, each with a one-command `load.sh`
+  that loads the dataset into the compose source from scratch (safe to rerun), grants `amigo_reader`
+  SELECT on its schema, and recreates the empty live target schema on staging and target. Pagila and
+  Chinook have `fetch.sh` (pinned commit, SHA-256 for every file), `bad_rows.sql` and the upstream
+  `LICENSE`; downloads go to `bench/.cache/` (git-ignored). Shared helpers in `bench/datasets/lib.sh`
+  run psql inside the compose containers, so no local psql or password is needed.
+- `bench/reference/<dataset>/`: `config.toml`, `task.md`, `ddl/`, and hand-written `transforms/`.
+- `bench/check_reference.py`: full load of the reference transforms through the real chunk engine
+  into staging, FINAL_CHECK, JSON summary with timings, then `cutover.reject` to free the shadow
+  schema. It calls the library directly (like the tests), so it doesn't sign in as an approver.
+- `make bench-load`, `make bench-reference`; `tests/test_bench_reference.py` (12 tests: each contract
+  is complete, each dataset folder has its scripts and README, downloads are pinned, the
+  demo-planted copies match `configs/demo.toml`, `tasks/demo.md`, the seed DDL and the correct
+  transforms, and the demo-planted reference passes every check live).
+
+Results, at `AMIGO_SEED_SCALE=0.1`, from an empty `bench/.cache/` (downloads included):
+
+| Dataset | Load from scratch | Tables / rows of the largest | Reference checks | Load + final check |
+| --- | --- | --- | --- | --- |
+| demo-planted | 1–2 s | 2 / 100,032 orders | 14/14 | 1.0 s + 1.4 s |
+| pagila | 4–5 s | 15 / 16,055 payments | 37/37 | 0.6 s + 0.5 s |
+| chinook | 1–3 s | 11 / 8,715 playlist tracks | 38/38 | 0.5 s + 0.3 s |
+| pagila-mongo | 5 s (includes pagila) | 599 documents / 15,998 payments | 16/16 | 0.7 s + 0.6 s |
+
+`make bench-load` took 9 s and `make bench-reference` 8 s. Checks per dataset: foreign keys (1 demo, 5
+pagila, 5 chinook, 1 pagila-mongo), row count, content hash and quarantine per table, and invariants
+(7 demo, 14 pagila, 12 chinook, 9 pagila-mongo).
+
+Decisions, with reasons:
+
+- **Pagila v3.1.0, not 4.x.** Pagila 4 needs PostgreSQL 18 (`uuidv7()`, virtual generated columns,
+  the vector extension); compose runs 17.
+- **Every dataset lives in the database `amigo`, each in its own schema** (`legacy`, `pagila`,
+  `chinook`), with its own live target schema (`app`, `pagila_app`, `chinook_app`,
+  `pagila_mongo_app`). The Dec 22 test used a separate `pagila` database on each server; one
+  database means the existing DSNs and `amigo_reader` grants work for every dataset unchanged.
+- **The Pagila contract and task are the Dec 22 ones** (`configs/pagila.toml`, task v2), with
+  `app_next` renamed to `pagila_app_next`. One change: the rentals quarantine rule is now plain
+  `s.return_date < s.rental_date`; the Dec 22 `coalesce(..., false)` workaround is not needed since
+  milestone 1 made a NULL rule mean "load" in both checkers.
+- **Chinook is new.** Seven target tables with money in cents, a genre-name lookup that needs an
+  outer join, trimmed and lowercased emails, orphan invoices quarantined, and invoice lines
+  quarantined when their invoice wasn't loaded (missing, or itself quarantined). The upstream script
+  creates and connects to its own database; `load.sh` drops those three lines and runs the rest with
+  `search_path = chinook`.
+- **Three wrong Chinook transforms were each caught** (an inner join on genres, email lowercased but
+  not trimmed, orphan lines loaded). All three failed at the per-chunk check, before the final
+  check, so the planted rows reach the checks.
+- **pagila-mongo is built from the pagila schema, not downloaded.** `build.py` (from the Dec 22
+  `seed/pagila/to_mongo.py`) now streams both queries and inserts in batches instead of holding all
+  payments in a dict, and writes with `MONGODB_ADMIN_URI` (milestone 1 turned on Mongo access
+  control). Same documents as Dec 22: 599 customers, 15,998 payments, so the fixed expected values
+  in its contract are unchanged.
+- **demo-planted is a copy, kept honest by a test.** The bench reference copies `configs/demo.toml`
+  (DDL paths changed), `tasks/demo.md`, the seed DDL and `tests/planted_bugs/correct.*`, so every
+  reference folder is self-contained; `test_demo_planted_reference_matches_the_demo` fails if a copy
+  drifts. It has no `fetch.sh` or `bad_rows.sql`: the generator is in the repo and its bad rows are
+  generated (listed in `seed/source/02_seed.sql`).
+- **Only demo-planted runs live in `make test`.** The other three need a download, so `make test`
+  checks them statically and `make bench-reference` runs them; nothing is marked skip.
+- **A failed load is left as it is.** `amigo abandon` only takes a loading run, and a failed run
+  doesn't block the next load, so `check_reference.py` rejects only loads that reached the final
+  check.
+
+What broke:
+
+- `.env` here has no `SOURCE_MONGODB_URI` (it predates milestone 1's `.env.example`), so the first
+  pagila-mongo check stopped with "SOURCE_MONGODB_URI is not set". I passed the compose reader URI in
+  the environment for the run and didn't edit `.env`.
+- The untracked Dec 22 folder `seed/pagila/` (load script, dirty rows, Mongo builder, DDL) is
+  superseded by `bench/` and is not committed. It is outside a scratch folder, so it was not deleted.
+
+- Gate, at `AMIGO_SEED_SCALE=0.1`: ruff pass; `make test` 486 passed (4 min 24 s; 474 before plus
+  the 12 new bench tests); `make test-ui` 18 passed; `make e2e` 113 passed (3.8 min); `go test ./...`
+  ok (cached: no Go changes); mkdocs strict pass. No screens changed in this milestone.

@@ -47,10 +47,16 @@ gates: deps ## Check the seed and the API end to end (scripts/check_seed.sh, scr
 record: deps ui ## Re-record the two demo videos into docs/media/
 	cd frontend && npm run record && cd .. && scripts/convert_recordings.sh
 
+bench-load: ## Load the four MigrationBench datasets from scratch (downloads Pagila and Chinook, ~4 MB)
+	bench/datasets/demo-planted/load.sh && bench/datasets/chinook/load.sh && bench/datasets/pagila-mongo/load.sh
+
+bench-reference: deps ## Check every MigrationBench reference contract with its hand-written transforms
+	uv run python bench/check_reference.py demo-planted pagila chinook pagila-mongo
+
 docs: ## Preview the docs site at http://127.0.0.1:8001 (mkdocs.yml)
 	uv run --group docs mkdocs serve -a 127.0.0.1:8001
 
 docs-build: ## Build the docs site into site/, failing on broken links
 	uv run --group docs mkdocs build --strict
 
-.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image go-checker docs docs-build
+.PHONY: help ui deps demo demo-reset test test-ui e2e gates record package image go-checker bench-load bench-reference docs docs-build
