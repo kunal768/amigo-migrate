@@ -2,6 +2,12 @@
 
 This page takes you from nothing to a signed-in Amigo, then to your first dry run.
 
+The flow, once it's set up: **goal → draft → review → approve → run → proof.** You describe the
+migration; a model drafts the contract from the goal, the two schemas and a
+[profile](profile.md) of the source; a person reviews it and a second person approves it; Amigo runs
+it, dry run first; the checker, which never uses a model, proves the result before an approver cuts
+over.
+
 ## 1. Install
 
 Amigo needs Python 3.12 or later.
@@ -144,3 +150,13 @@ is. Replay it any time from **Help** (the ? icon in the top bar).
    dry run loads a sample into staging and checks it; the target isn't touched.
 
 To see the whole flow first on sample data, try [the demo](demo.md).
+
+## 7. The full run, the proof and the cutover
+
+When the dry run passes, start a full run (**New run** with dry run off, or `amigo run`). The data
+loads into a shadow schema on the target in chunks, each chunk checked against the real source as it
+lands, then the final check runs every row count, content hash, quarantine set, invariant, index and
+foreign key. The run waits for an approver, who cuts over on the run page (or with `amigo cutover`):
+the shadow schema becomes the live one, and the old live schema is kept for a one-step rollback.
+[Security](security.md) explains who may approve.
+

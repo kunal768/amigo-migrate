@@ -2,21 +2,24 @@
 
 [![CI](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml)
 
-Verified data migrations, written by AI and approved by people.
+Verified data migrations, drafted by AI and approved by people.
 
-Amigo lets a language model write the transformation for a data
-migration, then checks its work with plain code. The new data loads
-into a shadow copy in chunks, every chunk is compared with the source,
-and nothing goes live until the checks pass and a person approves.
-If anything is wrong, the live data is never touched.
+You tell Amigo what the migration should do. A language model drafts the migration contract (which
+tables load, which rows are set aside, which facts must hold) and the transforms. A person reviews and
+approves the contract. Plain code then checks every chunk of the new data against the source, and
+nothing goes live until the checks pass and a person approves the cutover.
+
+**Goal → draft → review → approve → run → proof.** The model writes; people decide; the checker,
+which never uses a model, proves the result.
 
 **Documentation:** start with [Getting started](docs/getting-started.md), or
 browse [all the docs](docs/index.md). `make docs` serves them as a website.
 
-**Status:** v0.2. Postgres or MongoDB to Postgres, with SQL or sandboxed
-Python transforms. Verify mode checks a migration that another tool
-loaded, from the CLI or the web UI ([docs/verify.md](docs/verify.md)),
-and a second checker written in Go checks the first.
+**Status:** v0.3. Postgres or MongoDB to Postgres, with SQL or sandboxed
+Python transforms. A model drafts the contract and, for an empty target, the
+target DDL; runs refuse a contract nobody approved. Verify mode checks a
+migration that another tool loaded ([docs/verify.md](docs/verify.md)), and a
+second checker written in Go checks the first.
 
 - Works with any OpenAI-compatible model, including local models
   through Ollama. Data stays in your network unless you choose an
@@ -24,7 +27,10 @@ and a second checker written in Go checks the first.
 - Verification never uses a model: row counts, row hashes and
   invariants, computed in SQL (or from the documents, for MongoDB).
 - Transforms in SQL, or in Python inside a locked-down container.
-- `amigo eval` measures how well each model endpoint writes transforms.
+- A source profile (counts and shapes, no text values) helps the model draft; personal-looking and
+  sensitive columns reach an external model as name and type only.
+- MigrationBench, an open benchmark on four datasets with hidden reference contracts
+  ([bench/README.md](bench/README.md)); `amigo eval` measures endpoints on the demo.
 - Chunked, resumable loads with an atomic cutover and one-step
   rollback.
 - Roles, separation of duties, masking of sensitive columns and a
@@ -66,6 +72,42 @@ it, then a dry run, a full run, the cutover and a check by the checker alone.
 ![Recording: goal, draft, review, approval, dry run, full run, cutover, verify](docs/media/c-goal-to-cutover.gif)
 
 [MP4](docs/media/c-goal-to-cutover.mp4), 28 s
+
+## Tested on real data
+
+Besides the synthetic demo, Amigo was run on public sample databases with planted bad rows (orphans,
+NULLs where a value is expected, messy text). The numbers come from
+[docs/findings/pivot-log.md](docs/findings/pivot-log.md) and
+[docs/findings/real-data-test-2026-12.md](docs/findings/real-data-test-2026-12.md).
+
+- **Pagila** (DVD rental, 16,055 payments). The hand-written reference contract passes all 37 checks on
+  a full load, and a planted `JOIN`-for-`LEFT JOIN` mistake is caught on the staging sample. A contract
+  drafted by claude-sonnet-5-6 from a one-line goal matched the reference on 6 of 6 tables, 6 of 6
+  keys, 2 of 2 quarantine rules and 4 of 4 sensitive tags, but found only 7 of its 14 invariants.
+- **Chinook** (music store, 8,715 playlist tracks), into an empty target. claude-sonnet-5-6 drafted the
+  contract and the target DDL for $0.23; a person reviewed and approved both. The local
+  qwen2.5-coder:7b dry run failed (it never quarantined the orphan invoices), so the transforms were
+  written by hand. Then the full load passed 60 of 60 checks, quarantined the 3 orphan invoices and
+  their 9 lines, and became the first live schema.
+- **MongoDB** (Pagila customers as 599 documents with 15,998 embedded payments). The reference contract
+  passes all 16 checks. Amigo refuses a MongoDB login that can write.
+
+## MigrationBench (preliminary)
+
+The first benchmark results, 3 runs per dataset and track, are below. Only one hosted model has been
+measured, which isn't enough to tell how well the tasks separate strong models. The table shows
+passing runs out of runs counted. Method, failure kinds and next steps:
+[bench/README.md](bench/README.md).
+
+| Model | Track | demo-planted | chinook | pagila | pagila-mongo |
+| --- | --- | --- | --- | --- | --- |
+| claude-sonnet-5-6 (hosted) | transform | 3/3 | 3/3 | 3/3 | 3/3 |
+| | e2e (drafts the contract too) | 2/3 | 3/3 | 3/3 | 3/3 |
+| qwen2.5-coder:7b (local) | transform | 0/3 | 2/3 | 0/3 | 0/3 |
+| | e2e | 0/3 | not run¹ | not run¹ | 0/3 |
+| llama3.1:8b (local, incomplete) | transform | 0/3 | 0/3 | — | — |
+
+¹ The drafting prompt doesn't fit the 16K context the local endpoints are configured with.
 
 ## Your own databases
 
@@ -162,7 +204,7 @@ Ollama, vLLM, LM Studio, or a gateway such as LiteLLM in front of hosted
 models. Models that don't produce tool calls reliably can answer in plain
 SQL blocks instead. Details: [docs/models.md](docs/models.md).
 
-## Model results
+## Demo evaluation (amigo eval, December 2026)
 
 `amigo eval --endpoint <name>` measures any endpoint on the evaluation suite
 (the demo migration and repairs of the seven planted bugs) and shows the
@@ -218,6 +260,9 @@ checker enforces: [docs/design.md](docs/design.md).
 
 ### Next
 
+- **MigrationBench, further:** more hosted and local models, a leaderboard and a report, and a rerun
+  from a clean clone.
+- **A MySQL source** and a GitHub Action that runs the checker in CI.
 - **More evaluation scenarios** for `amigo eval` than the demo migration,
   and published results for local models.
 - **MongoDB, further:** ObjectId keys, quarantine rules and verify mode for

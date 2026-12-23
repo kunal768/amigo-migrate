@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+A model now drafts the whole migration contract from your goal, the two schemas and a profile of the
+source; a person reviews and approves it; Amigo's checker proves the result. Runs refuse a contract
+that isn't approved. Amigo can also draft the target DDL for an empty target, and ships MigrationBench,
+an open benchmark with four datasets and hidden reference contracts, with preliminary results.
+
+### Before you upgrade
+
+- **The compose `mongo` service runs with access control.** A fresh volume gets `amigo_reader` (read
+  only) and `amigo_admin` (for `scripts/seed_mongo.py`, through the new `MONGODB_ADMIN_URI`).
+  **If you already have a `mongo` volume**, it has no users, and Amigo now refuses it: add the two users
+  and keep your documents, or start fresh, as [docs/mongodb.md](docs/mongodb.md#a-compose-mongodb-volume-from-before-access-control)
+  shows. Point `SOURCE_MONGODB_URI` at `amigo_reader` afterwards.
+- **Existing projects must approve their contract once.** Runs now refuse a config or task whose hash
+  doesn't match its approval: run `amigo contract approve <name> --user <approver>` before the next run
+  (see *Changed* below).
+
 ### Changed
 
 - The approve dialog on the run page no longer says a live schema is kept when there is none.
@@ -24,11 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start, now ask the server (`connectionStatus` with `showPrivileges`) what the login may do, and refuse
   one that can write to the source database (`readWrite`, `dbOwner`, `root`, or any privilege to insert,
   update, remove, create or drop) and a server without access control. Before, the test only connected.
-- **The compose `mongo` service runs with access control.** A fresh volume gets `amigo_reader` (read
-  only) and `amigo_admin` (for `scripts/seed_mongo.py`, through the new `MONGODB_ADMIN_URI`).
-  **If you already have a `mongo` volume**, it has no users, and Amigo now refuses it: add the two users
-  and keep your documents, or start fresh, as [docs/mongodb.md](docs/mongodb.md#a-compose-mongodb-volume-from-before-access-control)
-  shows. Point `SOURCE_MONGODB_URI` at `amigo_reader` afterwards.
 - A quarantine rule that comes out NULL (a comparison with a NULL column) now means "load the row", in
   both checkers. Before, such a row counted as neither loaded nor quarantined, and a correct transform
   failed `content_hash`.
@@ -118,6 +131,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Security: a target DDL could hide statements from its check.** The allow-list read `E'\''` as an
+  unfinished string, so statements after it (a `COMMIT`, then `DROP` or `GRANT`) passed the check, and
+  the engine ran the file's whole text as one query: an operator saving a DDL draft, or a model drafting
+  one, could run SQL with the staging write login before anyone approved it. The check now reads the
+  files with Postgres's own parser (pglast) and refuses transaction control; the engine runs exactly the
+  parsed statements, one call each over the extended protocol, on every path; and the scratch build
+  stops, and drops its schema, if a statement ever ended its transaction. Invariant queries and the
+  bench's comparison queries are also sent one statement at a time.
 - The Setup page overflowed on a phone, and its "Done" badge failed colour contrast in light mode.
 
 ## [0.2.0] - 2026-12-22
@@ -391,6 +412,7 @@ approves.
 - The checker verifies that first and last names join back to the full name,
   but not where the split happens.
 
-[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/kunal768/amigo-migrate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kunal768/amigo-migrate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kunal768/amigo-migrate/releases/tag/v0.1.0
