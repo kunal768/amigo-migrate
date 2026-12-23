@@ -103,6 +103,17 @@ class _Attempt:
     restored: bool = False  # rebuilt after a restart: only its summary exists, never its messages
 
 
+def system_prompt(use_tools: bool, python_tables: list[str] | None = None) -> str:
+    """The agent's system prompt: fixed for the whole run, so the prefix stays the same across attempts."""
+    system = SYSTEM_TOOLS if use_tools else SYSTEM_FENCED
+    if python_tables:
+        system += PYTHON_RULES.format(tables=", ".join(python_tables))
+        if not use_tools:
+            system += ("\nFor a Python transform answer with a ```python block whose first line is "
+                       "`# table: <table name>`.")
+    return system
+
+
 class Agent:
     def __init__(
         self,
@@ -129,13 +140,7 @@ class Agent:
     # ------------------------------------------------------------ conversation
 
     def start(self, prefix_text: str) -> None:
-        system = SYSTEM_TOOLS if self.use_tools else SYSTEM_FENCED
-        if self.python_tables:  # fixed for the whole run, so the prefix stays the same across attempts
-            system += PYTHON_RULES.format(tables=", ".join(self.python_tables))
-            if not self.use_tools:
-                system += ("\nFor a Python transform answer with a ```python block whose first line is "
-                           "`# table: <table name>`.")
-        self.prefix = [Message("system", system), Message("user", prefix_text)]
+        self.prefix = [Message("system", system_prompt(self.use_tools, self.python_tables)), Message("user", prefix_text)]
 
     def messages(self) -> list[Message]:
         out = list(self.prefix)

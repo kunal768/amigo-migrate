@@ -30,6 +30,20 @@ supports_prompt_caching = false
 max_malformed_calls_per_attempt = 3
 prices = { input = 0, cached_input = 0, output = 0 }
 
+[endpoints.local-llama]
+base_url = "http://localhost:11434/v1"
+model = "llama3.1:8b"
+api_key_env = ""
+locality = "internal"
+context_window = 16384    # run Ollama with OLLAMA_CONTEXT_LENGTH=16384
+max_output_tokens = 4096
+timeout_seconds = 300
+supports_tools = false    # fenced SQL, like local-ollama, so the two local models compare like for like
+supports_strict_schema = false
+supports_prompt_caching = false
+max_malformed_calls_per_attempt = 3
+prices = { input = 0, cached_input = 0, output = 0 }
+
 # ---------------------------------------------------------------- hosted, free tiers
 # External endpoints: use them only with configs/demo_untagged.toml (synthetic
 # data, no sensitive tags). Limits checked 2026-12-15 from the providers' docs and
@@ -117,6 +131,20 @@ locality = "external"
 context_window = 200000
 max_output_tokens = 8192
 timeout_seconds = 180
+supports_tools = true
+supports_strict_schema = false
+supports_prompt_caching = false
+prices = { input = 2.0, cached_input = 2.0, output = 10.0 }  # USD per million tokens
+
+[endpoints.claude-sonnet-5-6]
+base_url = "https://api.anthropic.com/v1/"   # Anthropic's OpenAI-compatible API
+model = "claude-sonnet-5-6"
+api_key_env = "AMIGO_CLAUDE_KEY"
+locality = "external"
+context_window = 200000
+max_output_tokens = 16384  # a drafted contract needs more than 8,192 (milestone 4)
+accepts_temperature = false  # HTTP 400 "`temperature` is deprecated for this model"; `seed` is accepted
+timeout_seconds = 300
 supports_tools = true
 supports_strict_schema = false
 supports_prompt_caching = false

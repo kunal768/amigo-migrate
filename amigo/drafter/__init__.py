@@ -36,9 +36,12 @@ CHARS_PER_TOKEN = 2   # schema and profile JSON: a Pagila prompt measured 2.3 ch
 
 
 class DraftError(RuntimeError):
-    def __init__(self, message: str, *, errors: list[str] | None = None, usage: dict | None = None):
+    # kind: "invalid" (the answer failed validation), "too_large" (the prompt doesn't fit the context
+    # window), "rate_limit" (over the endpoint's tokens per minute) or "budget" (over the drafting budget).
+    def __init__(self, message: str, *, errors: list[str] | None = None, usage: dict | None = None,
+                 kind: str = "invalid"):
         super().__init__(message)
-        self.errors, self.usage = errors or [], usage or {}
+        self.errors, self.usage, self.kind = errors or [], usage or {}, kind
 
 
 @dataclass
@@ -107,11 +110,21 @@ def draft(inputs: DraftInputs, client: ModelClient, endpoint: Endpoint, max_cost
 
 
 def _check_cost(messages: list[Message], endpoint: Endpoint, usage: dict, max_cost_usd: float) -> None:
+    """Before each call: the prompt and the longest answer fit the endpoint's context window (a server such
+    as Ollama would otherwise cut the prompt without saying so), and the budget allows the call."""
     prompt_tokens = sum(len(m.content) for m in messages) // CHARS_PER_TOKEN
+    if prompt_tokens + endpoint.max_output_tokens > endpoint.context_window:
+        raise DraftError(f"the prompt (up to about {prompt_tokens:,} tokens) and the answer ({endpoint.max_output_tokens:,} "
+                         f"tokens) don't fit {endpoint.name}'s context window of {endpoint.context_window:,} tokens",
+                         usage=usage, kind="too_large")
+    tpm = endpoint.tokens_per_minute
+    if tpm and prompt_tokens > tpm:
+        raise DraftError(f"the prompt (up to about {prompt_tokens:,} tokens) is over {endpoint.name}'s limit of "
+                         f"{tpm:,} tokens per minute, so it can never be sent", usage=usage, kind="rate_limit")
     worst = endpoint.cost_usd(prompt_tokens, None, endpoint.max_output_tokens)
     if usage["cost_usd"] + worst > max_cost_usd:
         raise DraftError(f"the next call could cost ${worst:.4f}, over the ${max_cost_usd:.2f} drafting budget "
-                         f"(${usage['cost_usd']:.4f} used)", usage=usage)
+                         f"(${usage['cost_usd']:.4f} used)", usage=usage, kind="budget")
 
 
 # ------------------------------------------------------------------ validation

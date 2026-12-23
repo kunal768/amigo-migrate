@@ -1,0 +1,176 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-08da93a6bb58",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T03:10:58+00:00",
+ "finished_at": "2026-12-23T03:10:58+00:00",
+ "dataset": {
+  "name": "pagila",
+  "fingerprint": "4894c89756ff377ff789a5c84c4a888283fe494bff2e284705f4831ede88dc8e",
+  "source": "postgres",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "local-ollama",
+  "model": "qwen2.5-coder:7b",
+  "provider": "localhost",
+  "locality": "internal",
+  "kind": "local",
+  "mode": "fenced",
+  "context_window": 16384,
+  "max_output_tokens": 4096,
+  "prices_usd_per_million_tokens": {
+   "input": 0.0,
+   "cached_input": 0.0,
+   "output": 0.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": 0.2,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "prompts": {
+  "draft_sha256": "4088cb3448f846a0cfe15080e52fa78bbabc718535b88c70ecd747c3098f5eb8",
+  "transform_sha256": "7fafd4db72fa6f38659b82f02684057157a2bbb786e502b70ddb0fb849449606",
+  "transform_mode": "fenced"
+ },
+ "tags_stripped": false,
+ "tags_stripped_reason": null,
+ "summary": {
+  "runs": 3,
+  "counted": 0,
+  "passed": 0,
+  "pass_at_1": null,
+  "pass_at_3": null,
+  "mean_attempts": null,
+  "tokens": {
+   "input": 0,
+   "output": 0
+  },
+  "cost_usd": 0.0,
+  "wall_seconds": 0.6,
+  "failure_kinds": {},
+  "unavailable": 0,
+  "not_run": 3
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": null,
+   "outcome": "not_run",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "refused": "the prompt (up to about 36,702 tokens) and the answer (4,096 tokens) don't fit local-ollama's context window of 16,384 tokens",
+    "errors": [
+     "the prompt (up to about 36,702 tokens) and the answer (4,096 tokens) don't fit local-ollama's context window of 16,384 tokens"
+    ],
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_usd": 0.0,
+     "calls": 0,
+     "finish_reasons": []
+    }
+   },
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_too_large"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 0.2
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": null,
+   "outcome": "not_run",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "refused": "the prompt (up to about 36,702 tokens) and the answer (4,096 tokens) don't fit local-ollama's context window of 16,384 tokens",
+    "errors": [
+     "the prompt (up to about 36,702 tokens) and the answer (4,096 tokens) don't fit local-ollama's context window of 16,384 tokens"
+    ],
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_usd": 0.0,
+     "calls": 0,
+     "finish_reasons": []
+    }
+   },
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_too_large"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 0.2
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": null,
+   "outcome": "not_run",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "refused": "the prompt (up to about 36,702 tokens) and the answer (4,096 tokens) don't fit local-ollama's context window of 16,384 tokens",
+    "errors": [
+     "the prompt (up to about 36,702 tokens) and the answer (4,096 tokens) don't fit local-ollama's context window of 16,384 tokens"
+    ],
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_usd": 0.0,
+     "calls": 0,
+     "finish_reasons": []
+    }
+   },
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_too_large"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 0.2
+  }
+ ],
+ "amended": [
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "draft_too_large runs marked not_run (16K context limit), counted for neither side"
+   ]
+  }
+ ]
+}

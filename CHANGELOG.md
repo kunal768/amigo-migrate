@@ -43,6 +43,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **MigrationBench runner: `amigo bench --model <endpoint>`** (and `bench/runner.py`). Two tracks on the
+  four bench datasets: *transform* (the hidden reference contract is given, the model writes transforms)
+  and *e2e* (the model drafts the contract from the goal, then a separate transform run writes the
+  transforms). A run passes when its transforms, loaded in full into staging, pass every check of the
+  hidden reference. Measures pass@1, pass@3, attempts, tokens, cost, wall time and failure kinds; the
+  e2e track also scores the draft against the reference (tables, keys, quarantine rules, invariants,
+  sensitive tags). The same attempts, budgets, temperature and seeds for every model; one result file
+  per model, dataset and track in `bench/results/`, with the dataset's fingerprint. See
+  [bench/README.md](bench/README.md).
+- Endpoints take optional `temperature` and `seed`, sent only when set.
+- MigrationBench result files record the SHA-256 of the drafting and transform prompts. A drafting
+  prompt too large for the endpoint's context is "not run", a timeout is a failure, and a draft whose SQL
+  doesn't run on the source fails the run (`draft_sql_error`) instead of stopping the bench.
+  Preliminary results for three models are in [bench/README.md](bench/README.md).
+- The drafter is told the rules of a MongoDB contract (`_id` keys, `target_key`, document paths, `rows`
+  for an array fanned out into rows, invariants with `expected` only) when the source is MongoDB. Before
+  this, no model could draft a valid contract for a MongoDB source. A Postgres draft's prompt is unchanged.
+- The drafter refuses a prompt that, with the longest answer, doesn't fit the endpoint's context window
+  or its tokens-per-minute limit, instead of letting a local server cut it short.
 - **A target DDL for an empty target.** When the target has no tables, a drafted contract names
   `ddl/<name>/`, and after the contract is approved a model drafts the `CREATE TABLE`, index and
   constraint statements from it (`amigo draft-ddl <name>`, or **Draft the DDL** on the Contracts page;

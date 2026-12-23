@@ -1,0 +1,227 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-d9e53764af45",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T02:11:46+00:00",
+ "finished_at": "2026-12-23T02:19:36+00:00",
+ "dataset": {
+  "name": "pagila-mongo",
+  "fingerprint": "adba2479bcf405cad313db843aa1a6fbef98fe772995e0a116af6d7646fe484d",
+  "source": "mongodb",
+  "seed_scale": null
+ },
+ "track": "transform",
+ "endpoint": {
+  "name": "local-ollama",
+  "model": "qwen2.5-coder:7b",
+  "provider": "localhost",
+  "locality": "internal",
+  "kind": "local",
+  "mode": "fenced",
+  "context_window": 16384,
+  "max_output_tokens": 4096,
+  "prices_usd_per_million_tokens": {
+   "input": 0.0,
+   "cached_input": 0.0,
+   "output": 0.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": 0.2,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": false,
+ "tags_stripped_reason": null,
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 0,
+  "pass_at_1": 0.0,
+  "pass_at_3": 0.0,
+  "mean_attempts": 3.0,
+  "tokens": {
+   "input": 22665,
+   "output": 3558
+  },
+  "cost_usd": 0.0,
+  "wall_seconds": 470.0,
+  "failure_kinds": {
+   "sql_error": 3
+  },
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": "mig-0354812637d3",
+   "outcome": "failed",
+   "attempts": 3,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    },
+    {
+     "attempt": 2,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    },
+    {
+     "attempt": 3,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 3,
+   "tokens": {
+    "input": 7569,
+    "output": 1200
+   },
+   "cost_usd": 0.0,
+   "failure_reason": "attempts_exhausted",
+   "grade": null,
+   "failure_kinds": [
+    "sql_error"
+   ],
+   "failed_checks": [
+    "sql_error"
+   ],
+   "wall_seconds": 163.1
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": "mig-7937486697be",
+   "outcome": "failed",
+   "attempts": 3,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    },
+    {
+     "attempt": 2,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    },
+    {
+     "attempt": 3,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 3,
+   "tokens": {
+    "input": 7551,
+    "output": 1182
+   },
+   "cost_usd": 0.0,
+   "failure_reason": "attempts_exhausted",
+   "grade": null,
+   "failure_kinds": [
+    "sql_error"
+   ],
+   "failed_checks": [
+    "sql_error"
+   ],
+   "wall_seconds": 140.8
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": "mig-8d30996c87c6",
+   "outcome": "failed",
+   "attempts": 3,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    },
+    {
+     "attempt": 2,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    },
+    {
+     "attempt": 3,
+     "failure": null,
+     "failed_checks": [
+      "sql_error"
+     ]
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 3,
+   "tokens": {
+    "input": 7545,
+    "output": 1176
+   },
+   "cost_usd": 0.0,
+   "failure_reason": "attempts_exhausted",
+   "grade": null,
+   "failure_kinds": [
+    "sql_error"
+   ],
+   "failed_checks": [
+    "sql_error"
+   ],
+   "wall_seconds": 166.1
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "551e8aa36071f6fabe36e0db7159edee876b51164d7b66c53ba0556853460874",
+  "transform_sha256": "7fafd4db72fa6f38659b82f02684057157a2bbb786e502b70ddb0fb849449606",
+  "transform_mode": "fenced"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)",
+    "failure kinds re-derived from the stored failed checks (sql_error named)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}

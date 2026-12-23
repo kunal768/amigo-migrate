@@ -6,13 +6,13 @@ Every command reads the project folder ([config.md](../config.md)).
 
 ```text
 usage: amigo [-h] [--version] [--debug]
-             {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
+             {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,bench,contract,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
+  {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,bench,contract,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
@@ -33,6 +33,8 @@ positional arguments:
     verify              check a migration that another tool loaded (no agent, no engine)
     prune               delete quarantined rows and chunk ledger rows of finished runs (audited)
     eval                measure how well a model endpoint writes transforms (dry runs on staging)
+    bench               MigrationBench: grade a model on the bench datasets against hidden
+                        references
     contract            approve a contract (checker config and task), or show which are approved
     cutover             swap the verified app_next in (needs an approver)
 
@@ -391,6 +393,32 @@ options:
   --output OUTPUT       also write the results (amigo-eval/1 JSON) to this file
   --yes                 don't ask before running against a priced endpoint
   --list                list the suite's tasks and exit
+```
+
+## amigo bench
+
+```text
+usage: amigo bench [-h] --model ENDPOINT [--task DATASET] [--track {transform,e2e}] [--runs RUNS]
+                   [--models MODELS] [--bench BENCH] [--out OUT] [--yes]
+
+Run MigrationBench (bench/README.md) for one model endpoint. transform track: the model writes
+transforms for the hidden reference contract. e2e track: the model drafts the contract from the
+goal, then writes transforms for its draft. Each run is graded by loading its transforms in full
+into staging and checking them against the reference. Writes one result file per dataset and
+track. A priced endpoint asks first and shows the expected cost.
+
+options:
+  -h, --help            show this help message and exit
+  --model ENDPOINT      endpoint name from the models file
+  --task DATASET        only this dataset (demo-planted, pagila, chinook, pagila-mongo); repeat
+                        for several
+  --track {transform,e2e}
+                        only this track (default: both)
+  --runs RUNS           runs per dataset and track (default 3)
+  --models MODELS       model endpoints (default: configs/models.toml in the project)
+  --bench BENCH         the bench folder (default: ./bench)
+  --out OUT             where result files go (default: <bench>/results)
+  --yes                 don't ask before running against a priced endpoint
 ```
 
 ## amigo contract

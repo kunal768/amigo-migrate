@@ -244,6 +244,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="don't ask before running against a priced endpoint")
     p.add_argument("--list", action="store_true", help="list the suite's tasks and exit")
 
+    p = sub.add_parser("bench", help="MigrationBench: grade a model on the bench datasets against hidden references",
+                       description="Run MigrationBench (bench/README.md) for one model endpoint. transform track: the "
+                                   "model writes transforms for the hidden reference contract. e2e track: the model "
+                                   "drafts the contract from the goal, then writes transforms for its draft. Each run "
+                                   "is graded by loading its transforms in full into staging and checking them "
+                                   "against the reference. Writes one result file per dataset and track. A priced "
+                                   "endpoint asks first and shows the expected cost.")
+    p.add_argument("--model", required=True, metavar="ENDPOINT", help="endpoint name from the models file")
+    p.add_argument("--task", action="append", dest="bench_tasks", metavar="DATASET",
+                   help="only this dataset (demo-planted, pagila, chinook, pagila-mongo); repeat for several")
+    p.add_argument("--track", choices=["transform", "e2e"], action="append", dest="tracks",
+                   help="only this track (default: both)")
+    p.add_argument("--runs", type=int, default=3, help="runs per dataset and track (default 3)")
+    p.add_argument("--models", help="model endpoints (default: configs/models.toml in the project)")
+    p.add_argument("--bench", type=Path, default=Path("bench"), help="the bench folder (default: ./bench)")
+    p.add_argument("--out", type=Path, help="where result files go (default: <bench>/results)")
+    p.add_argument("--yes", action="store_true", help="don't ask before running against a priced endpoint")
+
     p = sub.add_parser("contract", help="approve a contract (checker config and task), or show which are approved")
     contract = p.add_subparsers(dest="contract_command", required=True)
     ca = contract.add_parser(
@@ -855,6 +873,59 @@ def cmd_prune(args) -> int:
     return 0
 
 
+def cmd_bench(args) -> int:
+    from amigo.bench import TRACKS, estimate_cost, load_datasets
+    from amigo.bench.runner import Bench, source_query
+    from amigo.evaluation import priced
+    from amigo.models import load_endpoints
+
+    found = load_datasets(args.bench)
+    chosen = args.bench_tasks or list(found)
+    if unknown := sorted(set(chosen) - set(found)):
+        print(f"amigo bench: no dataset {', '.join(unknown)} in {args.bench} (have {', '.join(found) or 'none'})",
+              file=sys.stderr)
+        return 2
+    if args.runs < 1:
+        print("amigo bench: --runs must be at least 1", file=sys.stderr)
+        return 2
+    tracks = args.tracks or list(TRACKS)
+    ep = load_endpoints(args.models).endpoints.get(args.model)
+    if ep is None:
+        print(f"amigo bench: no endpoint {args.model!r} in {args.models}", file=sys.stderr)
+        return 2
+    plan = [(found[d], t) for d in chosen for t in tracks]
+    print(f"amigo bench: {ep.name} ({ep.model}, {ep.locality}): {len(plan)} dataset/track pairs x {args.runs} runs",
+          file=sys.stderr)
+    if priced(ep):
+        expected, at_most = estimate_cost(ep, [t for _, t in plan], args.runs)
+        print(f"amigo bench: {ep.name} is a paid endpoint. Expected cost about ${expected:.2f}; at most "
+              f"${at_most:.2f} if every run used its whole budget.", file=sys.stderr)
+        if not args.yes:
+            if not sys.stdin.isatty():
+                print("amigo bench: not running without confirmation; pass --yes", file=sys.stderr)
+                return 2
+            if input("Run it? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("amigo bench: cancelled", file=sys.stderr)
+                return 1
+    orch = _orchestrator()
+    bench = Bench(orch.store, args.models, query=source_query())
+    out = args.out or args.bench / "results"
+    for dataset, track in plan:
+        orch.store.add_audit("local-cli", "operator", "bench_started", None, {
+            "dataset": dataset.name, "track": track, "endpoint": ep.name, "runs": args.runs})
+
+        def progress(index: int, r: dict, d=dataset.name, t=track) -> None:
+            print(f"  {d} {t} {index}/{args.runs}: {r['outcome']}{' (' + ', '.join(r['failure_kinds']) + ')' if r['failure_kinds'] else ''}"
+                  f", {r['attempts']} attempt(s), {r['tokens']['input'] + r['tokens']['output']} tokens, "
+                  f"${r['cost_usd']:.4f}, {r['wall_seconds']}s", file=sys.stderr)
+
+        path, result = bench.run(dataset, track, ep.name, args.runs, out, on_run=progress)
+        s = result["summary"]
+        print(f"{dataset.name:<14} {track:<10} pass@1 {s['pass_at_1']}  pass@3 {s['pass_at_3']}  "
+              f"${s['cost_usd']:.4f}  {s['wall_seconds']}s  -> {path}")
+    return 0
+
+
 def cmd_eval(args) -> int:
     from amigo import settings
     from amigo.evaluation import estimate_cost, load_suite, make_plan, priced
@@ -1040,7 +1111,7 @@ def _engine_status(args) -> int:
 
 COMMANDS = {
     "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon, "reject": cmd_reject,
-    "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
+    "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "bench": cmd_bench, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
     "profile": cmd_profile, "draft": cmd_draft, "draft-ddl": cmd_draft_ddl, "contract": cmd_contract,
 }
 

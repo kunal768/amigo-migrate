@@ -297,6 +297,7 @@ def test_no_reference_contract_reaches_a_prompt(dataset, pagila):  # noqa: F811
     task = (REPO / "bench" / "datasets" / dataset / "task.md").read_text()
     assert found(exprs, feedback.render_prefix(task, {}, {})) == []
     assert found(exprs, feedback.DRAFT_SYSTEM) == []
+    assert found(exprs, feedback.DRAFT_MONGODB) == []
     if dataset in ("demo-planted", "pagila"):
         schema = {"demo-planted": "legacy", "pagila": "pagila"}[dataset]
         source = profile.ProfileSource("postgres", schemas=[schema])
@@ -309,8 +310,20 @@ def test_no_reference_contract_reaches_a_prompt(dataset, pagila):  # noqa: F811
 
 
 def test_nothing_in_amigo_reads_bench_reference():
-    for path in (REPO / "amigo").rglob("*.py"):
-        assert "bench" not in path.read_text(), path
+    """Milestone 7 added the bench runner (amigo/bench/), which reads the references to grade runs; this
+    test was "no file in amigo/ mentions bench". It now pins where bench may appear: never in the code that
+    builds prompts (agent, drafter, feedback, models, checker), and outside amigo/bench/ only in the CLI's
+    bench command and the orchestrator's guarded tag drop, whose module reads no file. That no reference
+    expression reaches a prompt during a bench run is tested end to end in tests/test_bench.py."""
+    mentions = {str(p.relative_to(REPO)) for p in (REPO / "amigo").rglob("*.py") if "bench" in p.read_text()}
+    assert {m for m in mentions if not m.startswith("amigo/bench/")} == {"amigo/cli.py", "amigo/orchestrator/runner.py"}
+    for package in ("agent", "drafter", "checker", "models"):
+        assert not [m for m in mentions if m.startswith(f"amigo/{package}/")], package
+    assert "amigo/orchestrator/feedback.py" not in mentions
+    imported = (REPO / "amigo" / "bench" / "datasets.py").read_text()  # the module the orchestrator imports
+    assert not re.search(r"\bopen\(|read_text|read_bytes|Path\(", imported)
+    runner = (REPO / "amigo" / "orchestrator" / "runner.py").read_text()
+    assert re.findall(r"from amigo\.bench[\w.]* import \w+", runner) == ["from amigo.bench import datasets"]
 
 
 def test_a_drafted_config_never_reaches_the_transform_agents_prompt(tmp_path, stub_port, demo_inputs):
@@ -376,3 +389,16 @@ def test_api_drafts_are_for_operators_and_audited(api):
     assert client.post("/api/drafts", json=body | {"name": "Bad Name"}, headers=h["oscar"]).status_code == 400
     [entry] = [a for a in app.state.store.audit() if a["action"] == "drafted"]
     assert entry["user"] == "oscar" and entry["detail"]["name"] == "legacy"
+
+
+def test_the_mongodb_rules_go_only_to_a_mongodb_draft():
+    """A MongoDB contract needs target_key, document paths and expected-only invariants; the drafter is
+    told so when the source is MongoDB, and a Postgres draft's system prompt stays as it was."""
+    pg = feedback.render_draft_prompt("goal", {"schema": "legacy", "tables": {}}, None, {}, internal=True)
+    mongo = feedback.render_draft_prompt("goal", {"schema": "mongodb:pagila", "documents": {}}, None, {},
+                                         internal=True)
+    assert pg[0] == ("system", feedback.DRAFT_SYSTEM)
+    assert mongo[0] == ("system", feedback.DRAFT_SYSTEM + feedback.DRAFT_MONGODB)
+    assert "target_key" in mongo[0][1] and "target_key" not in pg[0][1]
+    # A rows table's source count is already one per element: a ratio would multiply it again.
+    assert 'leave "expected_ratio" out' in feedback.DRAFT_MONGODB

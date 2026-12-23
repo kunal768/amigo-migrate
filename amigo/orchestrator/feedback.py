@@ -433,6 +433,21 @@ Rules:
 - Use only tables and columns that the schemas below have. The profile has counts and shapes, never
   values; where it is not enough to decide, ask in open_questions."""
 
+# Added to DRAFT_SYSTEM when the source is MongoDB, so a Postgres prompt stays as it was.
+DRAFT_MONGODB = """
+
+The source is MongoDB (the source schema lists "documents", one entry per collection):
+- "source_table" is the collection name (Amigo fills in the [source] block itself).
+- Every table has "key": "_id" (an integer) and "target_key": "<the target column that holds the _id>".
+- A column's "source" is a document path (a field name, or "a.b" for a nested field), not SQL.
+- An array field whose elements each become one target row (an order's items) is a table of its own
+  with "rows": "<the array field>". Its column paths start with that field ("<field>.price") to read the
+  element, "<field>.#" is the element's 0-based index, and other paths read the parent document;
+  "target_key" is the column that holds the parent's _id. Its row count is already one per element, so
+  leave "expected_ratio" out.
+- No "quarantine" and no "sample": "referenced". Invariants have "expected" (a fixed value the target
+  query must return) instead of "source"."""
+
 
 def render_draft_prompt(goal: str, source_schema: dict, target_schema: dict | None, profile: dict,
                         internal: bool, tagged: set[tuple[str, str]] = frozenset(),
@@ -441,7 +456,8 @@ def render_draft_prompt(goal: str, source_schema: dict, target_schema: dict | No
     on every attempt. The profile is stripped for the endpoint (profile_for_model)."""
     target = (untrusted("target schema", target_schema) if target_schema else
               "There is no target schema yet: propose table and column names.")
-    return [("system", DRAFT_SYSTEM), ("user", "\n\n".join([
+    system = DRAFT_SYSTEM + (DRAFT_MONGODB if "documents" in source_schema else "")
+    return [("system", system), ("user", "\n\n".join([
         "# Goal", goal.strip(),
         f"# Target schema: {target_name} (transforms write {target_name}_next)", target,
         "# Source schema, as read from the database catalog", untrusted("source schema", source_schema),

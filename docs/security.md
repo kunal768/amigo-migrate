@@ -24,6 +24,11 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   Under `masked`, other text and timestamps are replaced with
   shape-preserving fakes, and numbers are sent as they are. Tables with
   tagged columns can only use endpoints marked `internal`.
+  The one exception is MigrationBench, on its own datasets only (public
+  sample data and Amigo's synthetic demo): `amigo bench` drops a contract's
+  tags in memory for an endpoint not marked `internal`, and the result file
+  says so (`tags_stripped`). No other run can ask for it, and a bench run on
+  an `internal` endpoint keeps them ([bench/README.md](https://github.com/kunal768/amigo-migrate/blob/main/bench/README.md)).
 - **API responses never contain raw values of tagged columns,** for any role,
   with one exception that is off by default: **revealing a sample row.** An
   admin can allow chosen roles to reveal the raw tagged values of one failing

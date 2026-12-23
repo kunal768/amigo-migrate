@@ -53,6 +53,9 @@ class RunOptions:
     # A migration uses only an approved contract (amigo/contracts.py). Model evaluations (amigo eval) run
     # suites, not contracts: they set this False, and such a run can never be cut over.
     require_approval: bool = True
+    # MigrationBench only (amigo/bench/datasets.py): drop this dataset's contract's sensitive tags for
+    # an endpoint not marked internal, in memory. Refused for any run `amigo bench` didn't start.
+    bench_strip_tags: str | None = None
 
 
 class Orchestrator:
@@ -76,6 +79,16 @@ class Orchestrator:
             cfg, contract = load_config(opts.config_path), None
         if opts.policy not in feedback.POLICIES:
             raise RunRefused(f"unknown policy {opts.policy!r}")
+        stripped = None
+        if opts.bench_strip_tags is not None:
+            from amigo.bench import datasets as bench_datasets
+
+            try:
+                cfg = bench_datasets.strip_tags(cfg, opts.bench_strip_tags, opts.started_by, endpoint.locality)
+            except bench_datasets.StripRefused as exc:
+                raise RunRefused(str(exc)) from None
+            stripped = {"dataset": opts.bench_strip_tags,
+                        "reason": bench_datasets.REASON.format(dataset=opts.bench_strip_tags)}
         tagged = {t.name: sorted(t.sensitive_columns()) for t in cfg.tables if t.sensitive_columns()}
         if tagged and endpoint.locality != "internal":
             raise RunRefused(
@@ -96,6 +109,8 @@ class Orchestrator:
         }
         if not opts.require_approval:
             snapshot["evaluation"] = True
+        if stripped:
+            snapshot["tags_stripped"] = stripped
         if opts.first_attempt is not None:
             if set(opts.first_attempt) != {t.name for t in cfg.tables}:
                 raise RunRefused(f"first_attempt must give a transform for every table: {sorted(t.name for t in cfg.tables)}")

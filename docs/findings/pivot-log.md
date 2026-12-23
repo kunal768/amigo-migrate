@@ -768,3 +768,118 @@ only, never written to a file. `bench/datasets/chinook/load.sh` (2.8 s), then `c
   file); `make test-ui` 26 passed; `make e2e` **143 passed** (4.6 min); `go test` ok; `mkdocs build
   --strict` ok; `gen_reference.py --check` ok. One rerun of `make test` after two CLI tests caught the
   cutover message change (they stub the schema-name helper; the helper's signature was kept).
+
+## Milestone 7: MigrationBench (branch `pivot/m7-bench`)
+
+### Asked and decided before building
+
+- **Tags versus hosted models.** Every reference contract tags 2-4 columns, and CLAUDE.md lets tables
+  with tagged columns go only to `internal` endpoints, so no hosted model could have run the transform
+  track (the orchestrator refuses at start). The user chose: `amigo bench` drops the tags in memory for
+  a non-internal endpoint, on the bench datasets only (public or synthetic data), says so in the result
+  file, and still grades tag recall against the real tags. CLAUDE.md gained that bullet (diff shown and
+  approved first), with its test.
+- **Second local model:** `llama3.1:8b` (4.9 GB download, approved).
+- **Free tiers** (Groq, Gemini, OpenRouter) may run without a cost question; **transform track only**:
+  Groq's free tier allows 8,000 tokens a minute, below any draft prompt (16,000-28,000 tokens), and
+  Gemini's allows 20 requests a day.
+- **Paid:** `claude-sonnet-5-6` only, both tracks, estimated $4.70 for 24 runs (at most $60 by the per-run
+  caps); the runs stop at $7 so the user can be asked again.
+- **3 runs** per dataset and track.
+
+### Design
+
+- `amigo/bench/` (packaged, so `amigo bench` works; the datasets stay in `bench/`): `datasets.py` (the
+  four datasets' sources and the guarded tag drop, no file I/O, imported by the orchestrator),
+  `__init__.py` (datasets, fingerprints, pass@k, failure kinds, summaries, the cost estimate),
+  `compare.py` (draft versus reference), `runner.py` (one model, one dataset, one track, n runs, one
+  result file). `bench/runner.py` is the plan's entry point and calls `amigo bench`.
+- **Grading is stricter than `amigo eval`:** a transform run is an ordinary dry run (sample checks), and
+  when it passes, its transforms are loaded **in full** into staging and checked against the hidden
+  reference (every check, indexes and foreign keys), then the load is rejected. A sample can pass while
+  the full table doesn't.
+- **e2e goal = the dataset's `task.md`**, the same text the transform track gets: the drafter turns the
+  written rules into a contract. The drafter gets no existing tags (the reference's would leak), the
+  profile without top values, and the dataset's target DDL. The draft is written to a temporary folder
+  and kept in the result file.
+- **Quarantine rules compared by the rows they pick** (Postgres sources): both conditions run once on the
+  source as `amigo_reader` with a 20 s timeout; only a count and an md5 of the keys come back. Invariants
+  match on the same target tables and the same expected value. On MongoDB a rule counts when present.
+- **Fairness settings in `amigo/bench/__init__.py`:** 3 attempts, temperature 0.2, seed = run number,
+  budgets 400,000 tokens / $2.00 / one hour per run, $1.00 per draft, policy `masked`. Each run gets a
+  models file with only its endpoint and these budgets, so a project's own budgets don't change results.
+  Endpoints gained optional `temperature` and `seed` (sent only when set).
+- Result files record the dataset's fingerprint (SHA-256 over its files and its reference) and, for
+  `demo-planted`, `AMIGO_SEED_SCALE` (the files don't pin generated data).
+- **Found while building:** the drafters never checked that a prompt fits. Ollama cuts a prompt longer
+  than its context without saying so, so a 16K local model would have drafted from a truncated prompt.
+  The drafters now refuse a prompt (worst case two characters a token) that, with the longest answer,
+  doesn't fit the context window, or that is over the endpoint's tokens-per-minute limit.
+- `tests/test_drafter.py::test_nothing_in_amigo_reads_bench_reference` asserted that no file in `amigo/`
+  contains the word "bench". The runner has to read the references to grade, so the test now pins where
+  bench may appear: never in the agent, drafter, checker, models or feedback code; outside
+  `amigo/bench/` only in the CLI's bench command and the orchestrator's guarded tag drop (whose module
+  reads no file). That no reference expression reaches a prompt is tested end to end in
+  `tests/test_bench.py` (both tracks, prompts captured).
+
+### Before the gate runs
+
+- `make bench-load` (8 s) and the reference checks at scale 0.1: demo-planted 14/14, pagila 37/37,
+  chinook 38/38, pagila-mongo 16/16.
+- Smoke run, qwen2.5-coder:7b, demo-planted, transform, 1 run: failed (`customers.content_hash` on all
+  three attempts), 9,177 tokens, 149 s.
+
+### Gate runs
+
+**claude-sonnet-5-6** (external, `accepts_temperature = false`: the API refuses `temperature` for this
+model with HTTP 400 and accepts `seed`, so its result files record temperature as null).
+
+- First attempt: HTTP 400 on every call because of `temperature`; the result files were deleted and the
+  endpoint flag added.
+- All four datasets, both tracks, 3 runs each, $2.2476. Transform 3/3 on every dataset. E2E:
+  demo-planted 2/3 (one hash failure), chinook 3/3, pagila 3/3, pagila-mongo 0/3, every draft invalid
+  ("a MongoDB table needs target_key", "invariants with a source query need a Postgres source").
+- **Harness gap, not the model:** the drafter's system prompt described only Postgres contracts. It never
+  mentioned `target_key`, `rows`, document paths or expected-only invariants, so no model could draft a
+  valid MongoDB contract except by guessing. Fixed by `DRAFT_MONGODB`, rules added to the system prompt
+  only when the source is MongoDB. A Postgres prompt is byte-for-byte what it was, so the other Claude
+  results stand. Test: `test_the_mongodb_rules_go_only_to_a_mongodb_draft`.
+- First rerun ($0.5122): drafts valid, transforms failed `payments.row_count` on all 3 attempts in all 3
+  runs. The added prompt line was wrong: it told the model to set `expected_ratio` to the elements per
+  document, but a `rows` table already counts one source row per element, so the check expected 26.7×
+  the rows. Prompt corrected ("leave expected_ratio out"); result moved out of `bench/results/`.
+- Second rerun ($0.2333): pagila-mongo e2e 3/3, one attempt each, one draft call each; invariants
+  found 6 of 9, sensitive-tag recall 2/2 (precision 2/7: it also tagged first and last name, postal code, city and country, which the reference doesn't; the drafter forces tags on names and postal code because they look personal (amigo/personal.py); city and country were the model's choice).
+- Claude spend in M7: $2.9931 in all. The 24 runs kept in `bench/results/` cost $2.0419.
+
+### Local models and the wrap-up (2026-12-23)
+
+- **qwen2.5-coder:7b** (local-ollama), both tracks, all four datasets, about 1 h 30 min. Transform:
+  chinook 2/3, the others 0/3 (SQL errors and content hashes). E2e: demo-planted and pagila-mongo
+  0/3 (invalid drafts); chinook and pagila not run, because the drafting prompt and the longest answer
+  don't fit the 16K context Ollama is run with.
+- The first chinook and pagila e2e files for qwen recorded `draft_invalid` with no reason: the runner
+  dropped the drafter's refusal message. Fixed (the drafter's errors now carry a kind, and the result
+  keeps the message); both pairs were rerun in under a second each and the first files moved to
+  `bench/results/invalid/`.
+- The session running the bench ended while llama3.1:8b had just started; the chain was restarted.
+- **llama3.1:8b** (local-llama), stopped by the user's decision after the chinook transform track
+  (plus chinook e2e, which was not run: 16K context limit). Transform: demo-planted 0/3, chinook 0/3.
+  Its demo-planted e2e pair crashed on run 3: the draft passed validation with an expression Postgres
+  rejects (`syntax error at or near "["`), the uncaught error ended the pair, and its sample load was
+  left `loading` on staging, which made every later demo-planted sample fail with no check named. The
+  stuck runs were abandoned through `engine.abandon`. The bench now records `draft_sql_error` and
+  releases the load (test added). The orchestrator itself still lets such an error escape a run; that is
+  a next step, not fixed here.
+- **Counting rules (user's decision):** a model too slow to answer within the timeout fails (`timeout`);
+  a drafting prompt that doesn't fit the context is "not run" (`draft_too_large`) and counted for
+  neither side. `sql_error`, `missing_table` and `engine_error` are now named instead of `other`.
+  Existing result files were amended in place (each lists what changed under `amended`).
+- **Prompt hashes:** every result file records the SHA-256 of the drafter's system prompt and of the
+  transform agent's system prompt with its tool definitions (`prompts`). Added to the existing files
+  after the fact; neither prompt changed between those runs and the amendment.
+- **Discarded runs** (`bench/results/invalid/`, with a README): Claude pagila-mongo e2e twice ($0.4391
+  and $0.5122, bench prompt faults) and qwen chinook and pagila e2e ($0, lost refusal reason).
+- **Not done (user's decision, wrapping up for 0.3.0):** the free-tier models, the rest of llama, and the
+  clean-clone rerun. Listed as next steps in `bench/README.md`. The M7 gate's "at least six models" is
+  not met: three models ran, one of them hosted.

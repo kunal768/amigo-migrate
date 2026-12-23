@@ -1,0 +1,182 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-ca8286af16f0",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T00:54:22+00:00",
+ "finished_at": "2026-12-23T00:54:58+00:00",
+ "dataset": {
+  "name": "demo-planted",
+  "fingerprint": "79fd41ad473009e25818f086ba8f7b39ed646e3ce1065bf539f65259e1aca5e8",
+  "source": "postgres",
+  "seed_scale": "0.1"
+ },
+ "track": "transform",
+ "endpoint": {
+  "name": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-6",
+  "provider": "api.anthropic.com",
+  "locality": "external",
+  "kind": "hosted",
+  "mode": "tools",
+  "context_window": 200000,
+  "max_output_tokens": 16384,
+  "prices_usd_per_million_tokens": {
+   "input": 2.0,
+   "cached_input": 2.0,
+   "output": 10.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": null,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": true,
+ "tags_stripped_reason": "MigrationBench dataset demo-planted: public sample data or Amigo's synthetic demo, none of it about real people; the tags are dropped for an endpoint not marked internal (CLAUDE.md)",
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 3,
+  "pass_at_1": 1.0,
+  "pass_at_3": 1.0,
+  "mean_attempts": 1.0,
+  "tokens": {
+   "input": 9879,
+   "output": 4486
+  },
+  "cost_usd": 0.064618,
+  "wall_seconds": 36.4,
+  "failure_kinds": {},
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": "mig-5f32e0dbf5d6",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 3293,
+    "output": 1478
+   },
+   "cost_usd": 0.021366,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 14,
+    "checks_total": 14
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 12.2
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": "mig-e43af6495dce",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 3293,
+    "output": 1670
+   },
+   "cost_usd": 0.023286,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 14,
+    "checks_total": 14
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 13.3
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": "mig-5feeaa366ba6",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 3293,
+    "output": 1338
+   },
+   "cost_usd": 0.019966,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 14,
+    "checks_total": 14
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 10.9
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "4088cb3448f846a0cfe15080e52fa78bbabc718535b88c70ecd747c3098f5eb8",
+  "transform_sha256": "a5a720731dd1d09e87bfaf2ca44387054ab86d17983cce05252f18fee5677041",
+  "transform_mode": "tools"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}
