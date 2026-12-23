@@ -82,7 +82,8 @@ ORDERS=$(live_orders); if (( ORDERS > SOURCE_ORDERS * 9 / 10 && ORDERS <= SOURCE
 else bad "live app.orders after cutover ($ORDERS of $SOURCE_ORDERS source rows)"; fi
 uv run amigo verify --config configs/demo.toml --schema app --quarantine-table amigo_meta.rejected_rows \
   >"$WORK/verify.json" 2>"$WORK/verify.err"
-check "amigo verify passes on the live schema after cutover: $(tail -1 "$WORK/verify.err")" "$?" 0
+VERIFY_RC=$?  # right away: amigo verify exits 1 when a check fails and 2 when it refuses
+check "amigo verify passes on the live schema after cutover: $(tail -1 "$WORK/verify.err")" "$VERIFY_RC" 0
 check "final report passed" "$(as vera "$API/runs/$RUN/report" | json 'd["report"]["passed"]')" True
 check "approver rolls back" "$(as april -d "{\"confirm\":\"$RUN\"}" "$API/runs/$RUN/rollback" | json 'd["state"]')" ROLLED_BACK
 check "live app.orders after rollback" "$(live_orders)" 0

@@ -906,4 +906,7 @@ model with HTTP 400 and accepts `seed`, so its result files record temperature a
   pattern can't resolve (hide every column it names), with a test for both shapes.
 - MigrationBench: the free-tier models, the rest of llama3.1:8b, the clean-clone rerun, more hosted
   models (see `bench/README.md`).
+- Approve hand-written contracts from the UI and API. Today the Review screen and
+  `POST /api/drafts/{name}/approve` approve only drafts, and a contract written by hand is approved with
+  `amigo contract approve`. The API gate (`scripts/check_api.sh`) approves the demo contract that way.
 

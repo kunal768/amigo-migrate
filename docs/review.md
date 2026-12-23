@@ -55,8 +55,11 @@ You confirm by typing the contract's name. Amigo then writes `configs/<name>.tom
 The audit entry (`contract_approved`) has the hashes, the answers and the list of items the reviewers
 removed, added or edited compared with what the model drafted.
 
-From the command line, `amigo contract approve <name> --user <approver>` approves the files as they are
-on disk (it asks for the password, or reads it from `--password-env`). `amigo contract status` lists
+A contract written by hand (no draft, such as the `configs/demo.toml` that `amigo init` writes) is
+approved from the command line: the Review screen and the API approve only drafts, for now.
+`amigo contract approve <name> --user <approver>` approves the files as they are on disk. It asks for
+the password (or reads it from `--password-env`), checks the approver role, and records the same
+`contract_approved` audit entry. `amigo contract status` lists
 every contract and whether it is approved.
 
 ## The lock
