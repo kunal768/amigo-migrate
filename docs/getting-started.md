@@ -2,6 +2,12 @@
 
 This page takes you from nothing to a signed-in Amigo, then to your first dry run.
 
+The flow, once it's set up: **goal → draft → review → approve → run → proof.** You describe the
+migration; a model drafts the contract from the goal, the two schemas and a
+[profile](profile.md) of the source; a person reviews it and a second person approves it; Amigo runs
+it, dry run first; the checker, which never uses a model, proves the result before an approver cuts
+over.
+
 ## 1. Install
 
 Amigo needs Python 3.12 or later.
@@ -113,10 +119,16 @@ off, with the reason shown.
    a model with a preset (Ollama, vLLM or another server you run, Claude, or
    another hosted API) and paste its API key if it needs one. Tables with
    sensitive columns only run on a model marked internal.
-3. **Tables.** Shows the tables in `configs/migration.toml`, or the error that
-   stops the file from loading. [Checker configs](config.md) says how to
-   write one.
-4. **First run.** Starts a dry run.
+3. **Describe.** Write what the migration should do, in a sentence or two,
+   and pick a model: it drafts the contract (tables, keys, column mappings,
+   quarantine rules, invariants, sensitive tags) and the task description.
+   See [Drafting a contract](drafting.md). If you'd rather write
+   `configs/migration.toml` yourself, this step shows its tables or the error
+   that stops it from loading; [Checker configs](config.md) says how.
+4. **Approve.** Someone reviews the draft on the Review screen, and a second
+   person with the approver role approves it. Runs use only an approved
+   contract. See [Reviewing and approving](review.md).
+5. **First run.** Starts a dry run.
 
 Everything is saved in the project's `.env` (connections and API keys, file
 mode 600) and `configs/models.toml`. Passwords and keys are never shown again,
@@ -128,10 +140,23 @@ is. Replay it any time from **Help** (the ? icon in the top bar).
 
 ## 6. Your first dry run
 
-1. Describe your tables in `configs/migration.toml` and the target's DDL in
-   `ddl/`.
-2. Write every rule the config checks into `tasks/migration.md`.
+1. Put the target's DDL in `ddl/`. If the target has no tables yet, skip this:
+   the DDL is drafted after the contract ([Drafting the target DDL](target-ddl.md)).
+2. Draft the contract (Setup's Describe step, or `amigo draft --goal "..."`),
+   review it and have an approver approve it. Or write `configs/migration.toml`
+   and `tasks/migration.md` yourself and approve them with
+   `amigo contract approve migration`.
 3. Start a dry run from the **New run** page, or run `amigo run --dry-run`. A
    dry run loads a sample into staging and checks it; the target isn't touched.
 
 To see the whole flow first on sample data, try [the demo](demo.md).
+
+## 7. The full run, the proof and the cutover
+
+When the dry run passes, start a full run (**New run** with dry run off, or `amigo run`). The data
+loads into a shadow schema on the target in chunks, each chunk checked against the real source as it
+lands, then the final check runs every row count, content hash, quarantine set, invariant, index and
+foreign key. The run waits for an approver, who cuts over on the run page (or with `amigo cutover`):
+the shadow schema becomes the live one, and the old live schema is kept for a one-step rollback.
+[Security](security.md) explains who may approve.
+

@@ -40,6 +40,10 @@ class OpenAICompatibleClient:
             "messages": [_message_json(m) for m in messages],
             "max_tokens": self.endpoint.max_output_tokens,
         }
+        if self.endpoint.temperature is not None:
+            body["temperature"] = self.endpoint.temperature
+        if self.endpoint.seed is not None:
+            body["seed"] = self.endpoint.seed
         if tools:
             body["tools"] = [_tool_json(t, strict) for t in tools]
             body["tool_choice"] = "auto"

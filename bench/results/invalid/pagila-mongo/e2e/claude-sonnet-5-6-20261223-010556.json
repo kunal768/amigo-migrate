@@ -1,0 +1,170 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-77401b1506fd",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T01:05:56+00:00",
+ "finished_at": "2026-12-23T01:09:35+00:00",
+ "dataset": {
+  "name": "pagila-mongo",
+  "fingerprint": "adba2479bcf405cad313db843aa1a6fbef98fe772995e0a116af6d7646fe484d",
+  "source": "mongodb",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-6",
+  "provider": "api.anthropic.com",
+  "locality": "external",
+  "kind": "hosted",
+  "mode": "tools",
+  "context_window": 200000,
+  "max_output_tokens": 16384,
+  "prices_usd_per_million_tokens": {
+   "input": 2.0,
+   "cached_input": 2.0,
+   "output": 10.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": null,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": true,
+ "tags_stripped_reason": "MigrationBench dataset pagila-mongo: public sample data or Amigo's synthetic demo, none of it about real people; the tags are dropped for an endpoint not marked internal (CLAUDE.md)",
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 0,
+  "pass_at_1": 0.0,
+  "pass_at_3": 0.0,
+  "mean_attempts": 0.0,
+  "tokens": {
+   "input": 34989,
+   "output": 36909
+  },
+  "cost_usd": 0.439068,
+  "wall_seconds": 218.1,
+  "failure_kinds": {
+   "draft_invalid": 3
+  },
+  "unavailable": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [
+     ": Value error, customers: a MongoDB table needs target_key, the target column that holds the _id"
+    ],
+    "usage": {
+     "input_tokens": 11662,
+     "output_tokens": 12299,
+     "cost_usd": 0.146314,
+     "calls": 2,
+     "finish_reasons": [
+      "stop",
+      "stop"
+     ]
+    }
+   },
+   "tokens": {
+    "input": 11662,
+    "output": 12299
+   },
+   "cost_usd": 0.146314,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 72.7
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [
+     ": Value error, customers: a MongoDB table needs target_key, the target column that holds the _id"
+    ],
+    "usage": {
+     "input_tokens": 11662,
+     "output_tokens": 11742,
+     "cost_usd": 0.14074399999999998,
+     "calls": 2,
+     "finish_reasons": [
+      "stop",
+      "stop"
+     ]
+    }
+   },
+   "tokens": {
+    "input": 11662,
+    "output": 11742
+   },
+   "cost_usd": 0.14074399999999998,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 69.5
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [
+     ": Value error, invariants with a source query need a Postgres source; use `expected` instead"
+    ],
+    "usage": {
+     "input_tokens": 11665,
+     "output_tokens": 12868,
+     "cost_usd": 0.15201,
+     "calls": 2,
+     "finish_reasons": [
+      "stop",
+      "stop"
+     ]
+    }
+   },
+   "tokens": {
+    "input": 11665,
+    "output": 12868
+   },
+   "cost_usd": 0.15201,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 75.9
+  }
+ ]
+}

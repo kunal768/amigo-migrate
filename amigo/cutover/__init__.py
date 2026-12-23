@@ -4,7 +4,9 @@ from the run's own config snapshot. Each operation is one transaction, and cutov
 rollback set amigo_meta.runs.status inside that same transaction.
 
     cutover       app -> app_prev, app_next -> app         status: cut_over
+                  (into an empty target, with no app yet: app_next -> app)
     rollback      app -> app_next, app_prev -> app         status: rolled_back
+                  (refused when there is no app_prev: nothing to swap back)
     reject        DROP SCHEMA app_next (frees the disk)      status: rejected
     discard_prev  DROP SCHEMA app_prev (after the user retypes the run id)
 """
@@ -35,12 +37,15 @@ def cutover(run_id: str, approved_by: str, approved_at: datetime | None = None, 
         LIVE, PREV, NEXT = schemas(run)
         if run.mode != "full" or run.status != "verified":
             raise CutoverError(f"run {run_id} is a {run.mode} run with status {run.status}; cutover needs a verified full run")
-        _require(conn, exists=[LIVE, NEXT], absent=[PREV],
+        _require(conn, exists=[NEXT], absent=[PREV],
                  hint=f"{PREV} already exists: roll back or discard-prev the previous cutover first")
+        first = not schema_exists(conn, LIVE)  # an empty target: nothing to keep aside
         conn.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
-        _rename(conn, LIVE, PREV)
+        if not first:
+            _rename(conn, LIVE, PREV)
         _rename(conn, NEXT, LIVE)
-        _comment(conn, LIVE, f"amigo run {run_id}: approved by {approved_by} at {approved_at.isoformat()}")
+        _comment(conn, LIVE, f"amigo run {run_id}: approved by {approved_by} at {approved_at.isoformat()}"
+                             + ("; the first live schema (the target had none)" if first else ""))
         ledger.set_run_status(conn, run_id, "cut_over")
 
 
@@ -51,7 +56,10 @@ def rollback(run_id: str, db: str = "target") -> None:
         LIVE, PREV, NEXT = schemas(run)
         if run.status != "cut_over":
             raise CutoverError(f"run {run_id} is {run.status}; only a cut-over run can be rolled back")
-        _require(conn, exists=[LIVE, PREV], absent=[NEXT],
+        if not schema_exists(conn, PREV):
+            raise CutoverError(f"{PREV} does not exist, so there is nothing to swap back: the cutover was into an "
+                               f"empty target, or {PREV} was discarded. {LIVE} stays as it is")
+        _require(conn, exists=[LIVE], absent=[NEXT],
                  hint=f"{NEXT} exists (a newer run is using it): finish or abandon that run first")
         conn.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT}'")
         _rename(conn, LIVE, NEXT)

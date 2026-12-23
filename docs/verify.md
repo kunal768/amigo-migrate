@@ -73,7 +73,9 @@ loaded and not silently dropped. Tell verify mode where the other tool put
 them with `--quarantine-table schema.table`. The table needs a `table_name`
 column (the target table's name) and a `source_key` column (the source key,
 castable to bigint). If it holds rows from several loads, add `--run-id` and
-give it a `run_id` column too.
+give it a `run_id` column too. To verify an Amigo run after cutover, give
+`amigo_meta.rejected_rows` and the run's id (`mig-...`): Amigo looks up the
+id its load stored the rows under.
 
 Without `--quarantine-table`, nothing counts as set aside, so every row a
 quarantine rule matches is reported as missing: the row count and quarantine

@@ -179,7 +179,7 @@ def run_one(orch: Orchestrator, store: Store, endpoint, mode: str, index: int, p
     _local.texts, _local.engine_wait = {}, 0.0
     started = time.monotonic()
     run_id = orch.start(RunOptions(config_path=CONFIG, endpoint=endpoint.name, use_tools=(mode == "tools"),
-                                   dry_run=True, started_by="eval"))
+                                   dry_run=True, started_by="eval", require_approval=False))
     log(f"  {endpoint.name} {mode} {index}: {run_id} started")
     run = orch.run(run_id)
     rec = summarize(store, run, endpoint, mode, index, plan, _local.texts, time.monotonic() - started)

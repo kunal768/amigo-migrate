@@ -147,6 +147,11 @@ def provider_of(endpoint: Endpoint) -> str:
     return urlparse(endpoint.base_url).hostname or endpoint.base_url
 
 
+def kind_of(endpoint: Endpoint) -> str:
+    """local: served on this machine (Ollama, the stub); hosted: anything else. A label for results only."""
+    return "local" if urlparse(endpoint.base_url).hostname in ("localhost", "127.0.0.1", "::1") else "hosted"
+
+
 # ---------------------------------------------------------------- pacing
 
 

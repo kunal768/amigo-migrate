@@ -18,6 +18,9 @@ import { EvalsPage } from "@/pages/EvalsPage"
 import { EvalDetailPage } from "@/pages/EvalDetailPage"
 import { AdminPage } from "@/pages/AdminPage"
 import { SetupPage } from "@/pages/SetupPage"
+import { ContractsPage } from "@/pages/ContractsPage"
+import { DdlReviewPage } from "@/pages/DdlReviewPage"
+import { ReviewPage } from "@/pages/ReviewPage"
 import { useTheme } from "@/lib/theme"
 import { ApiError } from "@/lib/api"
 
@@ -61,6 +64,9 @@ function App() {
           <Route index element={<RunsPage />} />
           <Route path="runs/new" element={<NewRunPage />} />
           <Route path="runs/:id" element={<RunDetailPage />} />
+          <Route path="contracts" element={<ContractsPage />} />
+          <Route path="contracts/:name" element={<ReviewPage />} />
+          <Route path="contracts/:name/ddl" element={<DdlReviewPage />} />
           <Route path="verify" element={<VerifyPage />} />
           <Route path="verify/:id" element={<VerifyDetailPage />} />
           <Route path="evals" element={<EvalsPage />} />

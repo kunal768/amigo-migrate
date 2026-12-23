@@ -16,8 +16,9 @@ from amigo.api.app import create_app
 from amigo.auth import AuthStore
 from amigo.models import Completion
 from amigo.models.fake import FakeModelClient
-from amigo.orchestrator.runner import RunOptions
+from amigo.orchestrator.runner import RunOptions, RunRefused
 from tests import scale
+from tests.approved import approve
 from tests.test_orchestrator import live_app_fingerprint, reset_target
 
 REPO = settings.REPO_ROOT
@@ -62,6 +63,8 @@ def env(tmp_path):
                      client_factory=lambda ep: fake, configs_dir=configs, tasks_dir=REPO / "tasks",
                      ui_dist=tmp_path / "no-ui", clock=clock)
     auth: AuthStore = app.state.auth
+    for name in ("demo", "demo_untagged"):  # approved by an approver, as `amigo contract approve` records it
+        approve(app.state.store, configs / f"{name}.toml", REPO / "tasks" / "demo.md")
     tokens = {}
     for user, roles in USERS.items():
         auth.create_user(user, PASSWORD, roles)
@@ -112,6 +115,20 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("GET", "/api/evaluations", None, "read"),
     ("GET", "/api/evaluations/eval-nope", None, "read"),
     ("POST", "/api/runs", {"config": "nope"}, "operate"),
+    ("POST", "/api/profile", {"config": "nope"}, "operate"),
+    ("POST", "/api/drafts", {"name": "Bad Name", "goal": "g"}, "operate"),
+    ("GET", "/api/profile?name=nope", None, "read"),
+    ("GET", "/api/drafts", None, "read"),
+    ("GET", "/api/drafts/nope", None, "read"),
+    ("PUT", "/api/drafts/nope", {"contract": {}, "task": "", "answers": {}}, "operate_or_decide"),
+    ("DELETE", "/api/drafts/nope", None, "operate_or_decide"),
+    ("POST", "/api/drafts/nope/approve", {"contract": {}, "task": "", "answers": {}, "confirm": "nope"}, "decide"),
+    ("GET", "/api/ddl", None, "read"),
+    ("POST", "/api/drafts/nope/ddl", {"endpoint": "stub"}, "operate"),
+    ("GET", "/api/drafts/nope/ddl", None, "read"),
+    ("PUT", "/api/drafts/nope/ddl", {"files": {}}, "operate_or_decide"),
+    ("POST", "/api/drafts/nope/ddl/approve", {"files": {}, "confirm": "nope"}, "decide"),
+    ("DELETE", "/api/drafts/nope/ddl", None, "operate_or_decide"),
     ("POST", f"/api/runs/{RUN}/resume", None, "operate"),
     ("POST", f"/api/runs/{RUN}/approve", {"confirm": RUN}, "decide"),
     ("POST", f"/api/runs/{RUN}/reject", {"reason": "x"}, "decide"),
@@ -124,6 +141,7 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("DELETE", "/api/admin/tokens/tok_nope", None, "admin"),
     ("GET", "/api/admin/settings", None, "admin"),
     ("PUT", "/api/admin/settings", {"separation_of_duties": True}, "admin"),
+    ("PUT", "/api/setup/source", {"kind": "nope"}, "admin"),
     ("GET", "/api/admin/connections", None, "admin"),
     ("GET", "/api/admin/endpoints", None, "admin"),
     ("PUT", "/api/admin/endpoints/local-ollama", {"unknown_field": 1}, "admin"),
@@ -131,6 +149,7 @@ ENDPOINTS = [  # (method, path, body, permission)
     ("PUT", "/api/admin/column-tags", {"config": "demo", "table": "x", "column": "y", "sensitive": True}, "admin"),
 ]
 GRANTS = {"read": set(USERS), "operate": {"oscar", "solo"}, "decide": {"april", "solo"}, "admin": {"ada"}}
+GRANTS["operate_or_decide"] = GRANTS["operate"] | GRANTS["decide"]
 
 
 def test_permission_matrix(env):
@@ -285,7 +304,8 @@ def test_settings_cli_turns_separation_of_duties_off_and_is_audited_like_the_ui(
     monkeypatch.setenv("AMIGO_STATE_DB", str(env.tmp / "state.sqlite"))  # the app's own state database
     assert main(["admin", "settings", "--separation-of-duties", "off"]) == 0
     assert "separation-of-duties: off" in capsys.readouterr().out
-    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {"separation_of_duties": False, "reveal_roles": []}
+    assert env.client.get("/api/admin/settings", headers=env.as_("ada")).json() == {
+        "separation_of_duties": False, "reveal_roles": [], "profile_top_values": False}
 
     env.script += [fenced()]
     run = wait_for(env, start(env, "solo")["id"], {"AWAITING_APPROVAL", "FAILED"})
@@ -391,6 +411,48 @@ def test_no_raw_tagged_value_appears_in_any_api_response(env, target):
     assert re.search(r"\[\d+ chars: ", chunks), "tagged values should appear as descriptions"
 
 
+TAGGED_LATER = [("customers", "created_at", "legacy.customers"), ("orders", "placed_at", "legacy.orders"),
+                ("orders", "customer_id", "legacy.orders")]
+STRIPPED_KEYS = {"name", "type", "nullable", "sensitive"}
+
+
+def test_no_profile_response_holds_a_value_of_a_tagged_column(env):
+    """CLAUDE.md: no API response, for any role, holds a raw value of a tagged column. A profile keeps the
+    min and max of number and date columns, so a tagged date or number would leak through it: the profiler
+    computes nothing from a tagged column, and the profile endpoints cut one tagged after the profile was
+    saved."""
+    def entries(p, wanted):
+        by_table = {t["name"]: t for t in p["tables"]}
+        return [next(c for c in by_table[src]["columns"] if c["name"] == col) for _, col, src in wanted]
+
+    with psycopg.connect(settings.source_dsn()) as conn:  # the raw values, read straight from the source
+        raw = {v for _, col, src in TAGGED_LATER[:2]
+               for v in conn.execute(f"SELECT min({col})::text, max({col})::text FROM {src}").fetchone()}
+    assert len(raw) >= 3  # the two columns can share a min or max
+    # Before the tags: the profile does hold those values (so the checks below can see a leak).
+    saved = env.client.post("/api/profile", json={"config": "demo"}, headers=env.as_("oscar"))
+    assert saved.status_code == 200, saved.text
+    assert all(v in saved.text for v in raw)
+    for table, column, _ in TAGGED_LATER:
+        r = env.client.put("/api/admin/column-tags", headers=env.as_("ada"),
+                           json={"config": "demo", "table": table, "column": column, "sensitive": True})
+        assert r.status_code == 200, r.text
+    # The profile saved before the tags, as every role sees it.
+    for user in USERS:
+        r = env.client.get("/api/profile", headers=env.as_(user))
+        assert r.status_code == 200, r.text
+        assert not [v for v in raw if v in r.text], user
+        assert all(set(c) <= STRIPPED_KEYS and c["sensitive"] for c in entries(r.json()["profile"], TAGGED_LATER))
+    # A new profile: nothing is computed from the tagged columns, in the response or the saved file.
+    for user in ("oscar", "solo"):  # the roles that may profile
+        r = env.client.post("/api/profile", json={"config": "demo"}, headers=env.as_(user))
+        assert r.status_code == 200, r.text
+        assert not [v for v in raw if v in r.text], user
+        assert all(set(c) <= STRIPPED_KEYS for c in entries(r.json(), TAGGED_LATER))
+    on_disk = (env.configs.parent / "profiles" / "postgres-legacy.json").read_text()
+    assert not [v for v in raw if v in on_disk]
+
+
 def test_people_see_config_names_in_errors_but_not_values_that_look_like_names(cfg):
     from amigo.api import visibility
     assert visibility.sql_error(cfg, 'column "email" of relation "customers" does not exist LINE 2: x') == \
@@ -423,7 +485,12 @@ def test_untagging_a_column_mid_run_does_not_change_that_runs_masking(env, targe
     assert not re.search(r"\+1-555-\d{4}", feedback_text)
     assert store.get_run(run_id)["config_hash"] == hash_before
     assert env.client.get(f"/api/runs/{run_id}", headers=env.as_("vera")).json()["config_hash"] == hash_before
-    # A run started after the edit gets the new config, and a new hash.
+    # Untagging changed the contract: a new run is refused until an approver approves it again.
+    with pytest.raises(RunRefused, match="changed after april approved it"):
+        orch.start(RunOptions(config_path=str(env.configs / "demo.toml"), models_path=str(env.configs / "models.toml"),
+                              dry_run=True))
+    approve(store, env.configs / "demo.toml", REPO / "tasks" / "demo.md")
+    # A run started after the edit, and its approval, gets the new config, and a new hash.
     later = orch.start(RunOptions(config_path=str(env.configs / "demo.toml"), models_path=str(env.configs / "models.toml"),
                                   dry_run=True))
     assert store.get_run(later)["config_hash"] != hash_before
@@ -616,9 +683,10 @@ def test_catalog_lists_configs_endpoints_and_tasks_for_every_role(env, monkeypat
     assert untagged["sensitive"] is False
     hosted = [("groq-gpt-oss-120b", "openai/gpt-oss-120b"), ("groq-qwen3-8-27b", "qwen/qwen3.8-27b"),
               ("groq-gpt-oss-20b", "openai/gpt-oss-20b"), ("gemini-4-hydrogen", "gemini-4-hydrogen"),
-              ("claude-sonnet-5-5", "claude-sonnet-5-5")]
-    assert body["endpoints"] == [{"name": "local-ollama", "locality": "internal", "model": "qwen2.5-coder:7b",
-                                  "supports_tools": False, "stub": False}] + [
+              ("claude-sonnet-5-5", "claude-sonnet-5-5"), ("claude-sonnet-5-6", "claude-sonnet-5-6")]
+    local = [("local-ollama", "qwen2.5-coder:7b"), ("local-llama", "llama3.1:8b")]
+    assert body["endpoints"] == [{"name": n, "locality": "internal", "model": m, "supports_tools": False,
+                                  "stub": False} for n, m in local] + [
         {"name": n, "locality": "external", "model": m, "supports_tools": True, "stub": False} for n, m in hosted]
     assert body["tasks"] == ["demo", "shop_mongo"] and "models" not in {c["name"] for c in body["configs"]}
     assert "sk-must-not-leak" not in r.text and "api_key" not in r.text

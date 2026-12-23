@@ -12,10 +12,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from amigo import cutover
+from amigo import contracts, cutover
 from amigo.agent.budget import Budget, BudgetExceeded
 from amigo.agent.loop import Agent, AttemptResult
 from amigo.checker.config import Config, load_config
+from amigo.engine import ddl
 from amigo.engine import runner as engine
 from amigo.engine.connections import connect_reader
 from amigo.engine.transform import TransformError
@@ -49,6 +50,12 @@ class RunOptions:
     # Evaluation repair tasks: attempt 1 is this SQL (table -> transform) instead of a model call, so
     # the model's first own attempt starts from that submission's real checker feedback.
     first_attempt: dict[str, str] | None = None
+    # A migration uses only an approved contract (amigo/contracts.py). Model evaluations (amigo eval) run
+    # suites, not contracts: they set this False, and such a run can never be cut over.
+    require_approval: bool = True
+    # MigrationBench only (amigo/bench/datasets.py): drop this dataset's contract's sensitive tags for
+    # an endpoint not marked internal, in memory. Refused for any run `amigo bench` didn't start.
+    bench_strip_tags: str | None = None
 
 
 class Orchestrator:
@@ -62,9 +69,26 @@ class Orchestrator:
         """Create the run (PENDING) after checking it may run at all."""
         models = load_endpoints(opts.models_path)
         endpoint = models.endpoints[opts.endpoint or models.default_endpoint]
-        cfg = load_config(opts.config_path)
+        if opts.require_approval:
+            try:
+                approval, cfg = contracts.require(self.store, opts.config_path, opts.task_path)
+            except contracts.NotApproved as exc:
+                raise RunRefused(str(exc)) from None
+            contract = contracts.snapshot_entry(approval)
+        else:
+            cfg, contract = load_config(opts.config_path), None
         if opts.policy not in feedback.POLICIES:
             raise RunRefused(f"unknown policy {opts.policy!r}")
+        stripped = None
+        if opts.bench_strip_tags is not None:
+            from amigo.bench import datasets as bench_datasets
+
+            try:
+                cfg = bench_datasets.strip_tags(cfg, opts.bench_strip_tags, opts.started_by, endpoint.locality)
+            except bench_datasets.StripRefused as exc:
+                raise RunRefused(str(exc)) from None
+            stripped = {"dataset": opts.bench_strip_tags,
+                        "reason": bench_datasets.REASON.format(dataset=opts.bench_strip_tags)}
         tagged = {t.name: sorted(t.sensitive_columns()) for t in cfg.tables if t.sensitive_columns()}
         if tagged and endpoint.locality != "internal":
             raise RunRefused(
@@ -81,7 +105,12 @@ class Orchestrator:
             "endpoint": endpoint.model_dump(mode="json"),
             "budgets": models.budgets.model_dump(mode="json"),
             "task": Path(opts.task_path).read_text(),
+            "contract": contract,  # the approval this run uses; None: an evaluation run, never cut over
         }
+        if not opts.require_approval:
+            snapshot["evaluation"] = True
+        if stripped:
+            snapshot["tags_stripped"] = stripped
         if opts.first_attempt is not None:
             if set(opts.first_attempt) != {t.name for t in cfg.tables}:
                 raise RunRefused(f"first_attempt must give a transform for every table: {sorted(t.name for t in cfg.tables)}")
@@ -107,6 +136,9 @@ class Orchestrator:
     def approve(self, run_id: str, approved_by: str) -> dict:
         """Cut over. If the cutover is refused, nothing changes: still AWAITING_APPROVAL."""
         run = self._require(run_id, "AWAITING_APPROVAL")
+        if not run["snapshot"].get("contract"):
+            raise InvalidTransition(f"{run_id} was started without an approved contract (an evaluation run, or "
+                                    "a run from before contracts were approved); it can't be cut over")
         cutover.cutover(run["load_run_id"], approved_by)  # one transaction; raises before any change
         for new in ("CUTOVER", "DONE"):
             self._transition(run_id, new, {"by": approved_by})
@@ -141,6 +173,16 @@ class Orchestrator:
 
     def run(self, run_id: str) -> dict:
         """Drive the run until it fails or waits for approval. Returns the run row."""
+        run = self.store.get_run(run_id)
+        if not run["snapshot"].get("evaluation"):
+            try:  # on resume too: the snapshot must still be the contract it was approved as
+                contracts.require_snapshot(self.store, run["snapshot"].get("contract"),
+                                           run["snapshot"]["checker_config"], run["snapshot"]["task"])
+            except contracts.NotApproved as exc:
+                if run["state"] not in STOPS:
+                    self._transition(run_id, "FAILED", {"reason": "contract_not_approved", "detail": str(exc)})
+                    self.store.update_run(run_id, failure_reason="contract_not_approved", failure_detail=str(exc))
+                return self.store.get_run(run_id)
         ctx = self._context(run_id)
         self._restore_history(ctx)
         try:
@@ -447,10 +489,22 @@ def _engine_status(db: str, engine_run_id: str | None) -> str | None:
     return row[0] if row else None
 
 
+def _ddl_files(cfg: Config) -> dict:
+    return {"schema_file": cfg.target_ddl.schema_file, "indexes_file": cfg.target_ddl.indexes_file,
+            "constraints_file": cfg.target_ddl.constraints_file}
+
+
+def _live_has_tables(tgt, cfg: Config) -> bool:
+    return tgt.execute("SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = %s)", (cfg.live_schema,)).fetchone()[0]
+
+
 def load_constraint_names(cfg: Config) -> frozenset[str]:
-    """The target's constraint names (the same on the live schema and the run's shadow schema)."""
+    """The target's constraint names (the same on the live schema and the run's shadow schema). An empty
+    target has no live schema yet: they come from the approved DDL, built in a rolled-back scratch schema."""
     with connect_reader("target") as tgt:
-        return constraint_names(tgt, cfg.live_schema)
+        if _live_has_tables(tgt, cfg):
+            return constraint_names(tgt, cfg.live_schema)
+    return ddl.in_scratch_schema(_ddl_files(cfg), constraint_names)
 
 
 def load_schemas(cfg: Config) -> dict:
@@ -463,5 +517,9 @@ def load_schemas(cfg: Config) -> dict:
     from amigo.connectors import open_source
 
     with open_source(cfg) as src, connect_reader("target") as tgt:
-        return {"source": src.describe(cfg),
-                "target": read_schema(tgt, cfg.live_schema, present_as=cfg.target_schema)}
+        source = src.describe(cfg)
+        if _live_has_tables(tgt, cfg):
+            return {"source": source, "target": read_schema(tgt, cfg.live_schema, present_as=cfg.target_schema)}
+    # An empty target (first migration): the structure the run will build, from the approved DDL.
+    return {"source": source, "target": ddl.in_scratch_schema(
+        _ddl_files(cfg), lambda conn, schema: read_schema(conn, schema, present_as=cfg.target_schema))}

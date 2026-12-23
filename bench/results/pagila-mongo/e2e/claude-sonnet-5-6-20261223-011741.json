@@ -1,0 +1,365 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-196badd170de",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T01:17:41+00:00",
+ "finished_at": "2026-12-23T01:19:33+00:00",
+ "dataset": {
+  "name": "pagila-mongo",
+  "fingerprint": "adba2479bcf405cad313db843aa1a6fbef98fe772995e0a116af6d7646fe484d",
+  "source": "mongodb",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-6",
+  "provider": "api.anthropic.com",
+  "locality": "external",
+  "kind": "hosted",
+  "mode": "tools",
+  "context_window": 200000,
+  "max_output_tokens": 16384,
+  "prices_usd_per_million_tokens": {
+   "input": 2.0,
+   "cached_input": 2.0,
+   "output": 10.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": null,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": true,
+ "tags_stripped_reason": "MigrationBench dataset pagila-mongo: public sample data or Amigo's synthetic demo, none of it about real people; the tags are dropped for an endpoint not marked internal (CLAUDE.md)",
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 3,
+  "pass_at_1": 1.0,
+  "pass_at_3": 1.0,
+  "mean_attempts": 1.0,
+  "tokens": {
+   "input": 27742,
+   "output": 17784
+  },
+  "cost_usd": 0.233324,
+  "wall_seconds": 112.2,
+  "failure_kinds": {},
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": "mig-9f45487187cc",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 9229,
+    "output": 5956
+   },
+   "cost_usd": 0.078018,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 16,
+    "checks_total": 16
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 37.4,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 6097,
+     "output_tokens": 5027,
+     "cost_usd": 0.062464,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 0,
+      "total": 0,
+      "ratio": null,
+      "detail": {}
+     },
+     "invariants": {
+      "found": 6,
+      "total": 9,
+      "ratio": 0.6667,
+      "detail": {
+       "customers_count": "found",
+       "payments_count": "found",
+       "payment_cents_total": "missing",
+       "payments_customer_exists": "found",
+       "email_null_count": "missing",
+       "email_empty_count": "found",
+       "names_initcap": "found",
+       "customers_without_address": "found",
+       "country_count": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 7,
+      "precision": 0.2857,
+      "missing": []
+     }
+    },
+    "open_questions": 5,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 6097 input and 5027 output tokens, $0.0625.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# open question: The profile gives no total for payments[].amount, so there is no fixed-value money sum invariant. Amounts are compared per row only where sampled ('edges'). Can you supply the source total in cents, or should payments use 'full' sampling?\n# open question: The profile gives no counts per value of `active`, so it is checked only by the column comparison. Do you want a fixed-count invariant, and if so what are the expected counts?\n# open question: initcap() turns names such as MCDONALD into 'Mcdonald'. The goal asks for this; is it acceptable for all names?\n# open question: The profile gives no presence counts for `email` or `address.postal_code`. Should their NULL counts be pinned with invariants, and to what values?\n# open question: Please confirm the checker compares the boolean `active` as the text 'true'/'false', and reads padded string amounts such as ' 3.99 ' as numbers.\n\nname = \"mongodb:pagila.customers -> pagila_mongo_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"pagila_mongo_app_next\"\nlive_schema = \"pagila_mongo_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile gives no total for payments[].amount, so there is no fixed-value money sum invariant. Amounts are compared per row only where sampled ('edges'). Can you supply the source total in cents, or should payments use 'full' sampling?\", \"The profile gives no counts per value of `active`, so it is checked only by the column comparison. Do you want a fixed-count invariant, and if so what are the expected counts?\", \"initcap() turns names such as MCDONALD into 'Mcdonald'. The goal asks for this; is it acceptable for all names?\", \"The profile gives no presence counts for `email` or `address.postal_code`. Should their NULL counts be pinned with invariants, and to what values?\", \"Please confirm the checker compares the boolean `active` as the text 'true'/'false', and reads padded string amounts such as ' 3.99 ' as numbers.\"]\n\n[source]\nkind = \"mongodb\"\ndatabase = \"pagila\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/constraints.sql\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"customers\"\nkey = \"_id\"\ntarget_key = \"customer_id\"\nchunk_rows = 100\nsample = \"full\"\nwhy = \"One row per document; it loads first and payments look it up, so every row is compared.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against lost or renumbered customers.\"\n\n[[tables.columns]]\nname = \"store_id\"\ntype = \"int\"\nsource = \"store_id\"\ntarget = \"t.store_id\"\nwhy = \"Guards against customers moving to another store.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"first_name\"\ntarget = \"upper(t.first_name)\"\nsensitive = true\nwhy = \"Guards against changed letters; casing is checked by an invariant.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"last_name\"\ntarget = \"upper(t.last_name)\"\nsensitive = true\nwhy = \"Guards against changed letters; casing is checked by an invariant.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"email\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against altered emails and missing ones being filled in.\"\n\n[[tables.columns]]\nname = \"active\"\ntype = \"text\"\nsource = \"active\"\ntarget = \"t.active::text\"\nwhy = \"Guards against flipped or defaulted active flags.\"\n\n[[tables.columns]]\nname = \"created_at\"\ntype = \"timestamp\"\nsource = \"created_at\"\ntarget = \"t.created_at\"\nwhy = \"Guards against time zone shifts.\"\n\n[[tables.columns]]\nname = \"address_line1\"\ntype = \"text\"\nsource = \"address.line1\"\ntarget = \"t.address_line1\"\nsensitive = true\nwhy = \"Guards against lost or altered street addresses.\"\n\n[[tables.columns]]\nname = \"postal_code\"\ntype = \"text\"\nsource = \"address.postal_code\"\ntarget = \"t.postal_code\"\nsensitive = true\nwhy = \"Guards against lost leading zeros or altered codes.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"address.city\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against lost or altered cities.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"address.country\"\ntarget = \"t.country\"\nsensitive = true\nwhy = \"Guards against lost or altered countries.\"\n\n[[tables]]\nname = \"payments\"\nsource_table = \"customers\"\nrows = \"payments\"\nkey = \"_id\"\ntarget_key = \"customer_id\"\nchunk_rows = 100\nsample = \"edges\"\nwhy = \"One row per element of the payments array; documents with an empty array add none.\"\n\n[[tables.columns]]\nname = \"payment_id\"\ntype = \"int\"\nsource = \"payments.payment_id\"\ntarget = \"t.payment_id\"\nwhy = \"Guards against lost or renumbered payments.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against payments attached to the wrong customer.\"\n\n[[tables.columns]]\nname = \"position\"\ntype = \"int\"\nsource = \"payments.#\"\ntarget = \"t.position\"\nwhy = \"Guards against reordering or a 1-based position.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"payments.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against a wrong staff reference.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"payments.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards against a wrong rental reference.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nsource = \"payments.amount\"\ntarget = \"t.amount_cents / 100.0\"\nscale = 2\nwhy = \"Guards against truncated cents and mishandled string amounts.\"\n\n[[tables.columns]]\nname = \"paid_at\"\ntype = \"timestamp\"\nsource = \"payments.paid_at\"\ntarget = \"t.paid_at\"\nwhy = \"Guards against time zone shifts in payment times.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every document becomes one customer.\"\nexpected = 599\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against dropped or duplicated customers.\"\n\n[[invariants]]\nname = \"payments_row_count\"\ndescription = \"Every payments element becomes one row.\"\nexpected = 15998\ntarget = \"SELECT count(*) FROM {target}.payments\"\nwhy = \"Guards against dropped or duplicated payments.\"\n\n[[invariants]]\nname = \"payments_have_customer\"\ndescription = \"No payment points at a missing customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.payments p LEFT JOIN {target}.customers c ON c.customer_id = p.customer_id WHERE c.customer_id IS NULL\"\nwhy = \"Guards against the foreign key failing after the load.\"\n\n[[invariants]]\nname = \"payment_positions_contiguous\"\ndescription = \"Each customer's positions run from 0 without gaps or repeats.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM (SELECT customer_id FROM {target}.payments GROUP BY customer_id HAVING min(\\\"position\\\") <> 0 OR max(\\\"position\\\") <> count(*) - 1 OR count(DISTINCT \\\"position\\\") <> count(*)) x\"\nwhy = \"Guards against wrong array indexing.\"\n\n[[invariants]]\nname = \"names_initcap\"\ndescription = \"Names are stored as initcap() of themselves.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers WHERE first_name IS DISTINCT FROM initcap(first_name) OR last_name IS DISTINCT FROM initcap(last_name)\"\nwhy = \"Guards against names left in capitals, which the upper() comparison would not catch.\"\n\n[[invariants]]\nname = \"no_empty_email\"\ndescription = \"A missing email is NULL, not an empty string.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers WHERE email = ''\"\nwhy = \"Guards against missing emails becoming empty strings.\"\n\n[[invariants]]\nname = \"customers_without_address\"\ndescription = \"The 4 documents without address fields load with NULL line1, city and country.\"\nexpected = 4\ntarget = \"SELECT count(*) FROM {target}.customers WHERE address_line1 IS NULL AND city IS NULL AND country IS NULL\"\nwhy = \"Guards against dropping these customers or filling in placeholder values.\"\n",
+    "task": "# Migrate `customers` documents into `customers` and `payments`\n\nWrite one SQL statement per target table. Load `customers` first, then `payments`.\n\nEach statement reads one chunk of `amigo_landing.customers`, restricted to exactly `_id >= :lo AND _id < :hi`, and inserts into `pagila_mongo_app_next.<table>`. The landing table has `_id` (bigint, the customer id) and `doc` (jsonb, the whole document). Dates in `doc` are ISO 8601 strings in UTC; read them as `timestamptz` instants.\n\nNo rows are quarantined in either table. A field may be missing, or its type may differ between documents. Ignore fields that no column uses, such as the district.\n\n## customers: one row per document, every document\n\n- `customer_id`: the document `_id`.\n- `store_id`: the document's `store_id`.\n- `first_name`, `last_name`: the fields of the same names, stored in capitals in the source; apply PostgreSQL `initcap()`.\n- `email`: the `email` field, unchanged. If the field is absent, store NULL, never an empty string.\n- `active`: the boolean `active`.\n- `created_at`: the `created_at` instant.\n- `address_line1`, `postal_code`, `city`, `country`: `line1`, `postal_code`, `city` and `country` inside the `address` object. If there is no `address`, still load the customer with all four NULL.\n\n## payments: one row per element of the `payments` array\n\nA document with an empty `payments` list produces no rows.\n\n- `customer_id`: the parent document `_id`.\n- `position`: the element's position in the array, starting at 0.\n- `payment_id`, `staff_id`, `rental_id`: the element's fields of the same names, as integers.\n- `amount_cents`: the element's `amount` in whole cents, exactly (4.99 is 499). `amount` is usually a JSON number but sometimes a string, possibly with surrounding spaces. Trim it, convert it through exact `numeric` (never floating point), multiply by 100, then cast to integer. It has at most two decimal places.\n- `paid_at`: the element's `paid_at` instant.\n\nA foreign key from `payments.customer_id` to `customers.customer_id` is validated after the load.\n"
+   }
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": "mig-7e1c02238246",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 9272,
+    "output": 5770
+   },
+   "cost_usd": 0.076244,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 16,
+    "checks_total": 16
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 36.3,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 6097,
+     "output_tokens": 4810,
+     "cost_usd": 0.060294,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 0,
+      "total": 0,
+      "ratio": null,
+      "detail": {}
+     },
+     "invariants": {
+      "found": 6,
+      "total": 9,
+      "ratio": 0.6667,
+      "detail": {
+       "customers_count": "found",
+       "payments_count": "found",
+       "payment_cents_total": "missing",
+       "payments_customer_exists": "found",
+       "email_null_count": "missing",
+       "email_empty_count": "found",
+       "names_initcap": "found",
+       "customers_without_address": "found",
+       "country_count": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 7,
+      "precision": 0.2857,
+      "missing": []
+     }
+    },
+    "open_questions": 3,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 6097 input and 4810 output tokens, $0.0603.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# open question: The profile holds no amount total, so there is no fixed-value money-sum invariant; amounts are compared only through the amount_cents column, on sampled rows for payments. Can you supply the expected total in cents, computed from the source with string amounts trimmed and parsed, so it can be added?\n# open question: The profile gives no counts per value of `active` and no count of documents without `email`. Do you want to supply them as fixed-value invariants? customers is compared in full, so both are already checked row by row.\n# open question: `initcap()` turns names such as MCDONALD into Mcdonald. The goal asks for exactly this; please confirm it is acceptable.\n\nname = \"mongodb:pagila.customers -> pagila_mongo_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"pagila_mongo_app_next\"\nlive_schema = \"pagila_mongo_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile holds no amount total, so there is no fixed-value money-sum invariant; amounts are compared only through the amount_cents column, on sampled rows for payments. Can you supply the expected total in cents, computed from the source with string amounts trimmed and parsed, so it can be added?\", \"The profile gives no counts per value of `active` and no count of documents without `email`. Do you want to supply them as fixed-value invariants? customers is compared in full, so both are already checked row by row.\", \"`initcap()` turns names such as MCDONALD into Mcdonald. The goal asks for exactly this; please confirm it is acceptable.\"]\n\n[source]\nkind = \"mongodb\"\ndatabase = \"pagila\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/constraints.sql\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"customers\"\nkey = \"_id\"\ntarget_key = \"customer_id\"\nchunk_rows = 100\nsample = \"full\"\nwhy = \"One row per document. It loads first and payments reference it, so every row is compared.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards the identity that payments point to.\"\n\n[[tables.columns]]\nname = \"store_id\"\ntype = \"int\"\nsource = \"store_id\"\ntarget = \"t.store_id\"\nwhy = \"Guards against a customer moving to the wrong store.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"first_name\"\ntarget = \"upper(t.first_name)\"\nsensitive = true\nwhy = \"Guards against lost or swapped names. Capitalization is checked by an invariant.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"last_name\"\ntarget = \"upper(t.last_name)\"\nsensitive = true\nwhy = \"Guards against lost or swapped names. Capitalization is checked by an invariant.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"email\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against altered emails, and a missing field must stay NULL.\"\n\n[[tables.columns]]\nname = \"active\"\ntype = \"text\"\nsource = \"active\"\ntarget = \"t.active::text\"\nwhy = \"Guards against a flipped or defaulted active flag.\"\n\n[[tables.columns]]\nname = \"created_at\"\ntype = \"timestamp\"\nsource = \"created_at\"\ntarget = \"t.created_at\"\nwhy = \"Guards against timezone shifts.\"\n\n[[tables.columns]]\nname = \"address_line1\"\ntype = \"text\"\nsource = \"address.line1\"\ntarget = \"t.address_line1\"\nsensitive = true\nwhy = \"Guards against a lost or altered street address.\"\n\n[[tables.columns]]\nname = \"postal_code\"\ntype = \"text\"\nsource = \"address.postal_code\"\ntarget = \"t.postal_code\"\nsensitive = true\nwhy = \"Guards against lost leading zeros or altered codes.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"address.city\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against a lost or altered city.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"address.country\"\ntarget = \"t.country\"\nsensitive = true\nwhy = \"Guards against a lost or altered country.\"\n\n[[tables]]\nname = \"payments\"\nsource_table = \"customers\"\nrows = \"payments\"\nkey = \"_id\"\ntarget_key = \"customer_id\"\nchunk_rows = 100\nsample = \"edges\"\nwhy = \"One row per element of the payments array. Documents with an empty list produce none.\"\n\n[[tables.columns]]\nname = \"payment_id\"\ntype = \"int\"\nsource = \"payments.payment_id\"\ntarget = \"t.payment_id\"\nwhy = \"Guards the identity of each payment.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against a payment attached to the wrong customer.\"\n\n[[tables.columns]]\nname = \"position\"\ntype = \"int\"\nsource = \"payments.#\"\ntarget = \"t.position\"\nwhy = \"Guards against reordering or 1-based numbering.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"payments.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against a wrong staff attribution.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"payments.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards the link to the rental.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nsource = \"payments.amount\"\ntarget = \"t.amount_cents / 100.0\"\nscale = 2\nwhy = \"Guards against rounding or truncation errors and mis-parsed string amounts.\"\n\n[[tables.columns]]\nname = \"paid_at\"\ntype = \"timestamp\"\nsource = \"payments.paid_at\"\ntarget = \"t.paid_at\"\nwhy = \"Guards against timezone shifts and lost precision.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every document becomes one customer.\"\nexpected = 599\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against dropped or duplicated documents.\"\n\n[[invariants]]\nname = \"payments_row_count\"\ndescription = \"Every payments element becomes one row.\"\nexpected = 15998\ntarget = \"SELECT count(*) FROM {target}.payments\"\nwhy = \"Guards against dropped or duplicated array elements.\"\n\n[[invariants]]\nname = \"customers_without_address\"\ndescription = \"Only the 4 documents without an address have a NULL address_line1.\"\nexpected = 4\ntarget = \"SELECT count(*) FROM {target}.customers WHERE address_line1 IS NULL\"\nwhy = \"Guards against lost addresses or placeholder values for missing ones.\"\n\n[[invariants]]\nname = \"email_never_empty\"\ndescription = \"A missing email is NULL, not an empty string.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers WHERE email = ''\"\nwhy = \"Guards against defaulting a missing field to ''.\"\n\n[[invariants]]\nname = \"names_initcap\"\ndescription = \"First and last names are stored in initcap form.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers WHERE first_name IS DISTINCT FROM initcap(first_name) OR last_name IS DISTINCT FROM initcap(last_name)\"\nwhy = \"Guards against names left in capitals or wrongly cased.\"\n\n[[invariants]]\nname = \"payments_have_customer\"\ndescription = \"Every payment references a loaded customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.payments p LEFT JOIN {target}.customers c ON c.customer_id = p.customer_id WHERE c.customer_id IS NULL\"\nwhy = \"Guards the foreign key added after the load.\"\n\n[[invariants]]\nname = \"payment_positions_contiguous\"\ndescription = \"Each customer's positions run from 0 to n-1 without gaps or repeats.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM (SELECT customer_id FROM {target}.payments GROUP BY customer_id HAVING min(position) <> 0 OR max(position) <> count(*) - 1 OR count(DISTINCT position) <> count(*)) x\"\nwhy = \"Guards against wrong array numbering.\"\n",
+    "task": "# Load `customers` and `payments` from MongoDB documents\n\nWrite one SQL statement per table, in this order: `customers`, then `payments`.\n\n**Input:** `amigo_landing.customers`, with `_id` (bigint, the customer id) and `doc` (jsonb, the whole document). Dates in `doc` are ISO 8601 strings in UTC.\n\n**Chunking:** restrict each statement to exactly `_id >= :lo AND _id < :hi`.\n\n**Output:** insert into `pagila_mongo_app_next.<table>`.\n\n**Quarantine:** none. No document or array element is rejected, so nothing goes to `amigo_meta.rejected_rows`.\n\n## customers: one row per document\n- `customer_id`: the row's `_id`.\n- `store_id`: the document's `store_id`, as an integer.\n- `first_name`, `last_name`: the fields of the same names (stored in capitals), converted with PostgreSQL `initcap()`.\n- `email`: the `email` field unchanged. If the field is missing, store NULL, never an empty string.\n- `active`: the boolean `active`.\n- `created_at`: the `created_at` string read as an instant (timestamp with time zone).\n- `address_line1`, `postal_code`, `city`, `country`: `line1`, `postal_code`, `city` and `country` inside the `address` object. If `address` or a field in it is missing, store NULL and still load the customer.\n\n## payments: one row per element of the `payments` array\nA document with an empty list produces no rows.\n- `customer_id`: the row's `_id`.\n- `position`: the element's position in the array, **starting at 0** (PostgreSQL ordinality starts at 1).\n- `payment_id`, `staff_id`, `rental_id`: the element's fields of the same names, as integers.\n- `amount_cents`: the element's `amount` (dollars) in whole cents, exactly. It is usually a JSON number but sometimes a string, possibly with surrounding spaces. Trim it, convert it through exact `numeric` (not floating point), multiply by 100, and only then convert to integer. It has at most two decimal places.\n- `paid_at`: the element's `paid_at` string read as an instant (timestamp with time zone).\n\nIgnore `district` and any other field not listed. A foreign key from `payments.customer_id` to `customers.customer_id` is validated after the load.\n"
+   }
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": "mig-ede692f4e56e",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 9241,
+    "output": 6058
+   },
+   "cost_usd": 0.079062,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 16,
+    "checks_total": 16
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 38.5,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 6097,
+     "output_tokens": 5033,
+     "cost_usd": 0.062524,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 0,
+      "total": 0,
+      "ratio": null,
+      "detail": {}
+     },
+     "invariants": {
+      "found": 6,
+      "total": 9,
+      "ratio": 0.6667,
+      "detail": {
+       "customers_count": "found",
+       "payments_count": "found",
+       "payment_cents_total": "missing",
+       "payments_customer_exists": "found",
+       "email_null_count": "missing",
+       "email_empty_count": "found",
+       "names_initcap": "found",
+       "customers_without_address": "found",
+       "country_count": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 7,
+      "precision": 0.2857,
+      "missing": []
+     }
+    },
+    "open_questions": 2,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 6097 input and 5033 output tokens, $0.0625.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# open question: The profile has no values, so there is no fixed invariant for the total payment amount. Amounts are still compared column by column. Can you supply the expected total from the source, to add it as an invariant?\n# open question: Counts per `active` value and per `store_id` are not in the profile, so only the column comparisons check them. Do you want to supply expected counts as extra invariants?\n\nname = \"mongodb:pagila.customers -> pagila_mongo_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"pagila_mongo_app_next\"\nlive_schema = \"pagila_mongo_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile has no values, so there is no fixed invariant for the total payment amount. Amounts are still compared column by column. Can you supply the expected total from the source, to add it as an invariant?\", \"Counts per `active` value and per `store_id` are not in the profile, so only the column comparisons check them. Do you want to supply expected counts as extra invariants?\"]\n\n[source]\nkind = \"mongodb\"\ndatabase = \"pagila\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila-mongo/ddl/constraints.sql\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"customers\"\nkey = \"_id\"\ntarget_key = \"customer_id\"\nchunk_rows = 200\nsample = \"full\"\nwhy = \"One row per document. It loads first and payments reference it, so it is checked in full.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against renumbered or mismatched customers.\"\n\n[[tables.columns]]\nname = \"store_id\"\ntype = \"int\"\nsource = \"store_id\"\ntarget = \"t.store_id\"\nwhy = \"Guards against customers moving to the wrong store.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"first_name\"\ntarget = \"upper(t.first_name)\"\nsensitive = true\nwhy = \"Guards against lost or altered names. The source is in capitals, and an invariant checks the initcap casing.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"last_name\"\ntarget = \"upper(t.last_name)\"\nsensitive = true\nwhy = \"Guards against lost or altered names. The source is in capitals, and an invariant checks the initcap casing.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"email\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against altered emails, and against a missing field becoming a value.\"\n\n[[tables.columns]]\nname = \"active\"\ntype = \"text\"\nsource = \"active\"\ntarget = \"t.active::text\"\nwhy = \"Guards against flipped or defaulted active flags.\"\n\n[[tables.columns]]\nname = \"created_at\"\ntype = \"timestamp\"\nsource = \"created_at\"\ntarget = \"t.created_at\"\nwhy = \"Guards against timezone shifts of the creation instant.\"\n\n[[tables.columns]]\nname = \"address_line1\"\ntype = \"text\"\nsource = \"address.line1\"\ntarget = \"t.address_line1\"\nsensitive = true\nwhy = \"Guards against lost or altered street addresses.\"\n\n[[tables.columns]]\nname = \"postal_code\"\ntype = \"text\"\nsource = \"address.postal_code\"\ntarget = \"t.postal_code\"\nsensitive = true\nwhy = \"Guards against lost leading zeros or altered postal codes.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"address.city\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against lost or altered cities.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"address.country\"\ntarget = \"t.country\"\nsensitive = true\nwhy = \"Guards against lost or altered countries.\"\n\n[[tables]]\nname = \"payments\"\nsource_table = \"customers\"\nrows = \"payments\"\nkey = \"_id\"\ntarget_key = \"customer_id\"\nchunk_rows = 200\nsample = \"edges\"\nwhy = \"One row per element of the payments array.\"\n\n[[tables.columns]]\nname = \"payment_id\"\ntype = \"int\"\nsource = \"payments.payment_id\"\ntarget = \"t.payment_id\"\nwhy = \"Guards against lost, duplicated or renumbered payments.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against payments attached to the wrong customer.\"\n\n[[tables.columns]]\nname = \"position\"\ntype = \"int\"\nsource = \"payments.#\"\ntarget = \"t.position\"\nwhy = \"Guards against reordered elements or 1-based numbering.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"payments.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against payments credited to the wrong staff member.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"payments.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards against broken links to rentals.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"payments.amount\"\ntarget = \"t.amount_cents / 100.0\"\nwhy = \"Guards against float truncation and mishandled string amounts.\"\n\n[[tables.columns]]\nname = \"paid_at\"\ntype = \"timestamp\"\nsource = \"payments.paid_at\"\ntarget = \"t.paid_at\"\nwhy = \"Guards against timezone shifts or lost precision in payment times.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every document becomes exactly one customer.\"\nexpected = 599\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against dropped or duplicated customers.\"\n\n[[invariants]]\nname = \"payments_row_count\"\ndescription = \"Every payments element becomes exactly one row.\"\nexpected = 15998\ntarget = \"SELECT count(*) FROM {target}.payments\"\nwhy = \"Guards against dropped or duplicated array elements.\"\n\n[[invariants]]\nname = \"payments_have_customer\"\ndescription = \"No payment lacks its customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.payments p LEFT JOIN {target}.customers c ON c.customer_id = p.customer_id WHERE c.customer_id IS NULL\"\nwhy = \"Guards against the foreign key failing to validate after the load.\"\n\n[[invariants]]\nname = \"names_are_initcap\"\ndescription = \"Stored names are in initcap form.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers WHERE first_name IS DISTINCT FROM initcap(first_name) OR last_name IS DISTINCT FROM initcap(last_name)\"\nwhy = \"Guards against names left in capitals, which the case-insensitive column check would not catch.\"\n\n[[invariants]]\nname = \"no_empty_email\"\ndescription = \"A missing email is NULL, never an empty string.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers WHERE email = ''\"\nwhy = \"Guards against missing fields being defaulted to empty strings.\"\n\n[[invariants]]\nname = \"customers_without_address_line1\"\ndescription = \"Only the documents without an address line have a NULL address_line1.\"\nexpected = 4\ntarget = \"SELECT count(*) FROM {target}.customers WHERE address_line1 IS NULL\"\nwhy = \"Guards against addresses being lost, or filled in where the document has none.\"\n\n[[invariants]]\nname = \"payment_positions_contiguous\"\ndescription = \"Each customer's positions run from 0 with no gaps or repeats.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM (SELECT customer_id FROM {target}.payments GROUP BY customer_id HAVING min(position) <> 0 OR max(position) <> count(*) - 1 OR count(DISTINCT position) <> count(*)) x\"\nwhy = \"Guards against wrong position numbering.\"\n",
+    "task": "# Migrate MongoDB `customers` into `customers` and `payments`\n\nRead from `amigo_landing.customers`, which has `_id` (bigint, the customer id) and `doc` (jsonb, the whole document). Write one SQL statement per table. Each inserts into `pagila_mongo_app_next.<table>` and reads only the chunk `_id >= :lo AND _id < :hi`. Load `customers` first, then `payments`.\n\nDocuments are not uniform: a field can be missing or differ in type between documents. No rows are quarantined, so every document and every payments element must load. Ignore fields not listed here.\n\n## customers (one row per document)\n\n- `customer_id`: the document's `_id`.\n- `store_id`: the field `store_id`, as an integer.\n- `first_name`, `last_name`: the fields of the same names, stored in capitals in the document. Apply PostgreSQL's `initcap()`.\n- `email`: the field `email`, unchanged. If the field is missing, store NULL, never an empty string.\n- `active`: the boolean field `active`.\n- `created_at`: the field `created_at`, an ISO 8601 UTC string, stored as a timestamp with time zone.\n- `address_line1`, `postal_code`, `city`, `country`: `line1`, `postal_code`, `city` and `country` inside the `address` object. Some documents have no `address`. Still load them, with these four columns NULL.\n\n## payments (one row per element of the `payments` array)\n\nA document with an empty `payments` list produces no rows.\n\n- `customer_id`: the parent document's `_id`.\n- `position`: the element's position in the array, starting at 0.\n- `payment_id`, `staff_id`, `rental_id`: the element's fields of the same names, as integers.\n- `amount_cents`: the element's `amount` in whole cents, exactly (4.99 is 499). The value is usually a JSON number but sometimes a string, possibly with surrounding spaces. Take it as text, trim it, and convert it to exact decimal (numeric), not floating point, before multiplying by 100 and casting to integer. It never has more than two decimal places.\n- `paid_at`: the element's `paid_at`, an ISO 8601 UTC string, stored as a timestamp with time zone. Keep the fractional seconds.\n"
+   }
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "551e8aa36071f6fabe36e0db7159edee876b51164d7b66c53ba0556853460874",
+  "transform_sha256": "a5a720731dd1d09e87bfaf2ca44387054ab86d17983cce05252f18fee5677041",
+  "transform_mode": "tools"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}

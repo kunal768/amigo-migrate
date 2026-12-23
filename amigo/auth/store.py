@@ -80,7 +80,9 @@ SETUP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 # reveal_roles: the roles an admin has allowed to reveal raw values of tagged columns, one sample row at a
 # time, each reveal audited. Empty by default: nobody can.
-DEFAULT_SETTINGS = {"separation_of_duties": True, "reveal_roles": []}
+# profile_top_values: source profiles list the top values of low-cardinality columns (never tagged or
+# personal-looking ones), and such a profile may reach internal endpoints only. Off by default.
+DEFAULT_SETTINGS = {"separation_of_duties": True, "reveal_roles": [], "profile_top_values": False}
 
 
 class AuthError(Exception):
@@ -368,6 +370,11 @@ class AuthStore:
         self._q("INSERT INTO settings (key, value) VALUES ('connection_tests', ?) "
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tests),))
 
+    def forget_connection_tests(self, slots: list[str]) -> None:
+        tests = {k: v for k, v in self.connection_tests().items() if k not in slots}
+        self._q("INSERT INTO settings (key, value) VALUES ('connection_tests', ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (json.dumps(tests),))
+
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise AuthError(f"unknown setting {key!r}")
@@ -375,7 +382,7 @@ class AuthStore:
             if not isinstance(value, list) or set(value) - set(ROLES):
                 raise AuthError(f"reveal_roles must be a list of roles from {ROLES}")
             value = sorted(set(value), key=ROLES.index)
-        elif key == "separation_of_duties" and not isinstance(value, bool):
-            raise AuthError("separation_of_duties must be true or false")
+        elif key in ("separation_of_duties", "profile_top_values") and not isinstance(value, bool):
+            raise AuthError(f"{key} must be true or false")
         self._q("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (key, json.dumps(value)))

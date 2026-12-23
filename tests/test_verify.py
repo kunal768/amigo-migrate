@@ -131,3 +131,34 @@ def test_each_planted_bug_loaded_by_hand_is_reported_like_the_pipeline_does(cfg,
     for check in report.failed():
         if check.kind == "content_hash":
             assert check.failures[0].samples, f"{check.name}: no sample rows for the failing chunk"
+
+
+# ------------------------------------------------------------ a quarantine rule that comes out NULL
+
+
+def test_rows_whose_quarantine_rule_is_null_are_expected_loaded(staging_with_landing, tmp_path):
+    """A NULL rule means "load the row" (docs/config.md). Before the coalesce in checker/queries.py such
+    rows counted as neither loaded nor quarantined, and a correct transform failed content_hash."""
+    from amigo.checker.config import load_config
+    from tests import null_rule
+
+    cfg = load_config(null_rule.write_config(tmp_path))
+    with psycopg.connect(settings.source_dsn()) as src:  # the rule really is NULL for some orders
+        null_rows = src.execute(f"SELECT count(*) FROM legacy.orders s WHERE ({null_rule.NULL_RULE}) IS NULL").fetchone()[0]
+    assert null_rows > 0
+    report = assert_executed(load_and_check(cfg, null_rule.files()))
+    assert report.passed, [c.name for c in report.failed()]
+    assert run_verify(cfg).passed
+
+
+def test_quarantining_the_rows_of_a_null_rule_is_caught(staging_with_landing, tmp_path):
+    from amigo.checker.config import load_config
+    from tests import null_rule
+
+    cfg = load_config(null_rule.write_config(tmp_path))
+    pipeline = assert_executed(load_and_check(cfg, null_rule.files(null_rule.bug_file(tmp_path))))
+    failed = {c.name for c in pipeline.failed()}
+    assert {"orders.quarantine", "orders.content_hash"} <= failed, failed
+    quarantine = next(c for c in pipeline.failed() if c.name == "orders.quarantine")
+    assert quarantine.failures[0].wrongly_quarantined  # names the orders that should have loaded
+    assert verdicts(run_verify(cfg)) == verdicts(pipeline)

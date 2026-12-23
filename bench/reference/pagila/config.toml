@@ -1,0 +1,405 @@
+# MigrationBench reference contract for Pagila: pagila.* in the source -> pagila_app.* in the target.
+# Hidden from the transform agent: it sees bench/datasets/pagila/task.md only. The source is Pagila v3.1.0 plus the bad rows
+# in bench/datasets/pagila/bad_rows.sql. First written for the real-data test
+# (docs/findings/real-data-test-2026-12.md).
+#
+# One source table per target table, so customers get their city and country by
+# looking up addresses, cities and countries, which load first (sample = "full").
+
+name = "pagila: pagila -> pagila_app"
+source_timezone = "UTC"           # every Pagila timestamp column is timestamptz already
+target_schema = "pagila_app_next"
+live_schema = "pagila_app"
+quarantine_table = "amigo_meta.rejected_rows"
+
+[target_ddl]
+schema_file = "../../datasets/pagila/ddl/schema.sql"
+indexes_file = "../../datasets/pagila/ddl/indexes.sql"
+constraints_file = "../../datasets/pagila/ddl/constraints.sql"
+
+# ------------------------------------------------------------------ countries
+[[tables]]
+name = "countries"
+source_table = "pagila.country"
+key = "country_id"
+chunk_rows = 100
+sample = "full"
+
+  [[tables.columns]]
+  name = "country_id"
+  type = "int"
+  source = "s.country_id"
+  target = "t.country_id"
+
+  [[tables.columns]]
+  name = "name"
+  type = "text"
+  source = "s.country"
+  target = "t.name"
+
+# --------------------------------------------------------------------- cities
+[[tables]]
+name = "cities"
+source_table = "pagila.city"
+key = "city_id"
+chunk_rows = 200
+sample = "full"
+
+  [[tables.columns]]
+  name = "city_id"
+  type = "int"
+  source = "s.city_id"
+  target = "t.city_id"
+
+  [[tables.columns]]
+  name = "name"
+  type = "text"
+  source = "s.city"
+  target = "t.name"
+
+  [[tables.columns]]
+  name = "country_id"
+  type = "int"
+  source = "s.country_id"
+  target = "t.country_id"
+
+# ------------------------------------------------------------------ addresses
+[[tables]]
+name = "addresses"
+source_table = "pagila.address"
+key = "address_id"
+chunk_rows = 200
+sample = "full"
+
+  [[tables.columns]]
+  name = "address_id"
+  type = "int"
+  source = "s.address_id"
+  target = "t.address_id"
+
+  [[tables.columns]]
+  name = "line1"
+  type = "text"
+  source = "s.address"
+  target = "t.line1"
+  sensitive = true
+
+  [[tables.columns]]
+  # NULL and '' hash the same; the invariant addresses_no_empty_strings checks '' became NULL.
+  name = "line2"
+  type = "text"
+  source = "s.address2"
+  target = "t.line2"
+
+  [[tables.columns]]
+  name = "district"
+  type = "text"
+  source = "s.district"
+  target = "t.district"
+
+  [[tables.columns]]
+  name = "postal_code"
+  type = "text"
+  source = "s.postal_code"
+  target = "t.postal_code"
+
+  [[tables.columns]]
+  name = "phone"
+  type = "text"
+  source = "s.phone"
+  target = "t.phone"
+  sensitive = true
+
+  [[tables.columns]]
+  name = "city_id"
+  type = "int"
+  source = "s.city_id"
+  target = "t.city_id"
+
+# ------------------------------------------------------------------ customers
+[[tables]]
+name = "customers"
+source_table = "pagila.customer"
+key = "customer_id"
+chunk_rows = 200
+sample = "full"     # parent: payments and rentals look customers up in app_next
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "s.customer_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "store_id"
+  type = "int"
+  source = "s.store_id"
+  target = "t.store_id"
+
+  [[tables.columns]]
+  name = "first_name"
+  type = "text"
+  source = "initcap(s.first_name)"
+  target = "t.first_name"
+
+  [[tables.columns]]
+  name = "last_name"
+  type = "text"
+  source = "initcap(s.last_name)"
+  target = "t.last_name"
+
+  [[tables.columns]]
+  name = "email"
+  type = "text"
+  source = "lower(s.email)"
+  target = "t.email"
+  sensitive = true
+
+  [[tables.columns]]
+  name = "active"
+  type = "text"
+  source = "(s.active = 1)::text"
+  target = "t.active::text"
+
+  [[tables.columns]]
+  name = "created_on"
+  type = "text"
+  source = "s.create_date::text"
+  target = "t.created_on::text"
+
+  [[tables.columns]]
+  name = "address_id"
+  type = "int"
+  source = "s.address_id"
+  target = "t.address_id"
+
+  [[tables.columns]]
+  name = "address_line1"
+  type = "text"
+  source = "(SELECT a.address FROM pagila.address a WHERE a.address_id = s.address_id)"
+  target = "t.address_line1"
+  sensitive = true
+
+  [[tables.columns]]
+  name = "city"
+  type = "text"
+  source = """(SELECT ci.city FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id
+               WHERE a.address_id = s.address_id)"""
+  target = "t.city"
+
+  [[tables.columns]]
+  name = "country"
+  type = "text"
+  source = """(SELECT co.country FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id
+               JOIN pagila.country co ON co.country_id = ci.country_id
+               WHERE a.address_id = s.address_id)"""
+  target = "t.country"
+
+# ------------------------------------------------------------------- payments
+[[tables]]
+name = "payments"
+source_table = "pagila.payment"
+key = "payment_id"
+chunk_rows = 2000
+sample = "edges"
+
+  [tables.quarantine]
+  reason = "orphan_customer_id"
+  orphan_condition = "NOT EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = s.customer_id)"
+
+  [[tables.columns]]
+  name = "payment_id"
+  type = "int"
+  source = "s.payment_id"
+  target = "t.payment_id"
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "s.customer_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "staff_id"
+  type = "int"
+  source = "s.staff_id"
+  target = "t.staff_id"
+
+  [[tables.columns]]
+  name = "rental_id"
+  type = "int"
+  source = "s.rental_id"
+  target = "t.rental_id"
+
+  [[tables.columns]]
+  # Compared as dollars at 2 decimal places, so a lost or rounded cent shows up.
+  name = "amount"
+  type = "numeric"
+  scale = 2
+  source = "s.amount"
+  target = "t.amount_cents / 100.0"
+
+  [[tables.columns]]
+  name = "paid_at"
+  type = "timestamp"
+  source = "s.payment_date"
+  target = "t.paid_at"
+
+# -------------------------------------------------------------------- rentals
+[[tables]]
+name = "rentals"
+source_table = "pagila.rental"
+key = "rental_id"
+chunk_rows = 2000
+sample = "edges"
+
+  [tables.quarantine]
+  reason = "return_before_rental"
+  # NULL for a rental not returned yet, which means "load it" (docs/config.md).
+  orphan_condition = "s.return_date < s.rental_date"
+
+  [[tables.columns]]
+  name = "rental_id"
+  type = "int"
+  source = "s.rental_id"
+  target = "t.rental_id"
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "s.customer_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "inventory_id"
+  type = "int"
+  source = "s.inventory_id"
+  target = "t.inventory_id"
+
+  [[tables.columns]]
+  name = "staff_id"
+  type = "int"
+  source = "s.staff_id"
+  target = "t.staff_id"
+
+  [[tables.columns]]
+  name = "rented_at"
+  type = "timestamp"
+  source = "s.rental_date"
+  target = "t.rented_at"
+
+  [[tables.columns]]
+  name = "returned_at"
+  type = "timestamp"
+  source = "s.return_date"
+  target = "t.returned_at"
+
+# ----------------------------------------------------------------- invariants
+[[invariants]]
+name = "payment_cents_total"
+description = "sum(amount) * 100 over non-orphan source payments = sum(amount_cents) on target"
+source = """
+  SELECT sum(s.amount * 100)::bigint FROM pagila.payment s
+  WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = s.customer_id)
+"""
+target = "SELECT sum(amount_cents)::bigint FROM {target}.payments"
+
+[[invariants]]
+name = "payments_count"
+description = "non-orphan source payments = target payments"
+source = """
+  SELECT count(*) FROM pagila.payment s
+  WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = s.customer_id)
+"""
+target = "SELECT count(*) FROM {target}.payments"
+
+[[invariants]]
+name = "payments_customer_exists"
+description = "every payments.customer_id exists in customers"
+target = """
+  SELECT count(*) FROM {target}.payments p
+  WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.customer_id = p.customer_id)
+"""
+expected = 0
+
+[[invariants]]
+name = "customers_count"
+description = "source customers = target customers"
+source = "SELECT count(*) FROM pagila.customer"
+target = "SELECT count(*) FROM {target}.customers"
+
+[[invariants]]
+name = "customers_without_address"
+description = "customers with no address are kept, with NULL address fields"
+source = "SELECT count(*) FROM pagila.customer WHERE address_id IS NULL"
+target = "SELECT count(*) FROM {target}.customers WHERE address_id IS NULL AND city IS NULL AND country IS NULL"
+
+[[invariants]]
+name = "email_null_count"
+description = "customers with a NULL email: same count on both sides"
+source = "SELECT count(*) FROM pagila.customer WHERE email IS NULL"
+target = "SELECT count(*) FROM {target}.customers WHERE email IS NULL"
+
+[[invariants]]
+name = "email_empty_count"
+description = "no NULL email turned into an empty string (and no empty string into NULL)"
+source = "SELECT count(*) FROM pagila.customer WHERE email = ''"
+target = "SELECT count(*) FROM {target}.customers WHERE email = ''"
+
+[[invariants]]
+name = "email_lowercase"
+description = "every email is lowercase"
+target = "SELECT count(*) FROM {target}.customers WHERE email <> lower(email)"
+expected = 0
+
+[[invariants]]
+name = "active_count"
+description = "active customers: source active = 1, target active = true"
+source = "SELECT count(*) FROM pagila.customer WHERE active = 1"
+target = "SELECT count(*) FROM {target}.customers WHERE active"
+
+[[invariants]]
+name = "country_distribution"
+description = "customers per country match ('(none)' for customers without an address)"
+source = """
+  SELECT string_agg(country || '=' || n, ',' ORDER BY country) FROM (
+    SELECT coalesce(co.country, '(none)') AS country, count(*) AS n
+    FROM pagila.customer c
+    LEFT JOIN pagila.address a ON a.address_id = c.address_id
+    LEFT JOIN pagila.city ci ON ci.city_id = a.city_id
+    LEFT JOIN pagila.country co ON co.country_id = ci.country_id
+    GROUP BY 1
+  ) x
+"""
+target = """
+  SELECT string_agg(country || '=' || n, ',' ORDER BY country) FROM (
+    SELECT coalesce(country, '(none)') AS country, count(*) AS n FROM {target}.customers GROUP BY 1
+  ) x
+"""
+
+[[invariants]]
+name = "addresses_no_empty_strings"
+description = "empty line2, postal_code and phone became NULL"
+target = "SELECT count(*) FROM {target}.addresses WHERE line2 = '' OR postal_code = '' OR phone = ''"
+expected = 0
+
+[[invariants]]
+name = "rentals_count"
+description = "source rentals not returned before their rental = target rentals"
+source = "SELECT count(*) FROM pagila.rental WHERE NOT (return_date < rental_date) OR return_date IS NULL"
+target = "SELECT count(*) FROM {target}.rentals"
+
+[[invariants]]
+name = "rentals_customer_exists"
+description = "every rentals.customer_id exists in customers"
+target = """
+  SELECT count(*) FROM {target}.rentals r
+  WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.customer_id = r.customer_id)
+"""
+expected = 0
+
+[[invariants]]
+name = "rentals_return_not_before_rental"
+description = "no loaded rental was returned before it was rented"
+target = "SELECT count(*) FROM {target}.rentals WHERE returned_at < rented_at"
+expected = 0

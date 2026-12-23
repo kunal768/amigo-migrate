@@ -1,0 +1,381 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-2ed91eb128b7",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T00:54:58+00:00",
+ "finished_at": "2026-12-23T00:57:46+00:00",
+ "dataset": {
+  "name": "demo-planted",
+  "fingerprint": "79fd41ad473009e25818f086ba8f7b39ed646e3ce1065bf539f65259e1aca5e8",
+  "source": "postgres",
+  "seed_scale": "0.1"
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-6",
+  "provider": "api.anthropic.com",
+  "locality": "external",
+  "kind": "hosted",
+  "mode": "tools",
+  "context_window": 200000,
+  "max_output_tokens": 16384,
+  "prices_usd_per_million_tokens": {
+   "input": 2.0,
+   "cached_input": 2.0,
+   "output": 10.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": null,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": true,
+ "tags_stripped_reason": "MigrationBench dataset demo-planted: public sample data or Amigo's synthetic demo, none of it about real people; the tags are dropped for an endpoint not marked internal (CLAUDE.md)",
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 2,
+  "pass_at_1": 0.6667,
+  "pass_at_3": 1.0,
+  "mean_attempts": 1.67,
+  "tokens": {
+   "input": 35049,
+   "output": 26890
+  },
+  "cost_usd": 0.338998,
+  "wall_seconds": 168.3,
+  "failure_kinds": {
+   "hash": 1
+  },
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": "mig-65d9dfc7947e",
+   "outcome": "failed",
+   "attempts": 3,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": [
+      "customers.content_hash"
+     ]
+    },
+    {
+     "attempt": 2,
+     "failure": null,
+     "failed_checks": [
+      "customers.content_hash"
+     ]
+    },
+    {
+     "attempt": 3,
+     "failure": null,
+     "failed_checks": [
+      "customers.content_hash"
+     ]
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 3,
+   "tokens": {
+    "input": 18285,
+    "output": 11593
+   },
+   "cost_usd": 0.1525,
+   "failure_reason": "attempts_exhausted",
+   "grade": null,
+   "failure_kinds": [
+    "hash"
+   ],
+   "failed_checks": [
+    "customers.content_hash"
+   ],
+   "wall_seconds": 73.2,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 5448,
+     "output_tokens": 6354,
+     "cost_usd": 0.074436,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 1,
+      "total": 1,
+      "ratio": 1.0,
+      "detail": {
+       "orders": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 5,
+      "total": 7,
+      "ratio": 0.7143,
+      "detail": {
+       "order_amount_cents_total": "found",
+       "orders_customer_exists": "found",
+       "email_null_or_empty_count": "missing",
+       "orders_amount_cents_not_null": "missing",
+       "customers_created_at_not_null": "found",
+       "order_status_counts": "found",
+       "first_name_present": "found"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 4,
+      "precision": 0.5,
+      "missing": []
+     }
+    },
+    "open_questions": 4,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 5448 input and 6354 output tokens, $0.0744.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# open question: A name that starts with a space would give an empty first_name under the first-space rule, which conflicts with 'first_name must not be empty'. The profile can't show whether such names exist. If they do, how should they be split?\n# open question: full_name is nullable but first_name is not. This draft loads a NULL full_name as an empty first_name and a NULL last_name. Is that acceptable?\n# open question: For a name whose only space is at the end, the task requires last_name to be an empty string. The column checks treat NULL and empty alike, so they can't enforce this case. Is that acceptable?\n# open question: The target requires amount_cents >= 0, and the profile can't rule out negative amounts. If any exist, the load will fail. Should they be quarantined instead?\n\nname = \"legacy -> app\"\nsource_timezone = \"America/New_York\"\ntarget_schema = \"app_next\"\nlive_schema = \"app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"A name that starts with a space would give an empty first_name under the first-space rule, which conflicts with 'first_name must not be empty'. The profile can't show whether such names exist. If they do, how should they be split?\", \"full_name is nullable but first_name is not. This draft loads a NULL full_name as an empty first_name and a NULL last_name. Is that acceptable?\", \"For a name whose only space is at the end, the task requires last_name to be an empty string. The column checks treat NULL and empty alike, so they can't enforce this case. Is that acceptable?\", \"The target requires amount_cents >= 0, and the profile can't rule out negative amounts. If any exist, the load will fail. Should they be quarantined instead?\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/constraints.sql\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"legacy.customers\"\nkey = \"id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Loads first and is looked up by orders to detect orphans, so it is checked in full.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"split_part(coalesce(s.full_name, ''), ' ', 1)\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against splitting at the wrong place, truncating, or changing accents or case.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"CASE WHEN strpos(s.full_name, ' ') > 0 THEN substr(s.full_name, strpos(s.full_name, ' ') + 1) ELSE '' END\"\ntarget = \"coalesce(t.last_name, '')\"\nsensitive = true\nwhy = \"Guards against losing middle or later words, trimming, or shortening long names.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"coalesce(s.email, '')\"\ntarget = \"coalesce(t.email, '')\"\nsensitive = true\nwhy = \"Guards against any change to the address, including trimming or lowercasing; NULL and empty are equal.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"coalesce(s.phone, '')\"\ntarget = \"coalesce(t.phone, '')\"\nsensitive = true\nwhy = \"Guards against reformatting or trimming phone values; NULL and empty are equal.\"\n\n[[tables.columns]]\nname = \"created_at\"\ntype = \"timestamp\"\nsource = \"s.created_at\"\ntarget = \"t.created_at\"\nwhy = \"Guards against reading New York wall-clock time as UTC or mishandling daylight saving.\"\n\n[[tables]]\nname = \"orders\"\nsource_table = \"legacy.orders\"\nkey = \"id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Depends on customers; orphan orders are quarantined.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"s.customer_id IS NULL OR NOT EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)\"\nwhy = \"Orders with no matching customer would break the foreign key and must not be silently dropped.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against orders being reassigned to another customer.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nsource = \"btrim(s.amount)::numeric\"\ntarget = \"t.amount_cents::numeric / 100\"\nscale = 2\nwhy = \"Guards against rounding to whole dollars or being off by a factor of 100.\"\n\n[[tables.columns]]\nname = \"status\"\ntype = \"text\"\nsource = \"CASE s.status WHEN 1 THEN 'pending' WHEN 2 THEN 'paid' WHEN 3 THEN 'shipped' WHEN 4 THEN 'cancelled' END\"\ntarget = \"t.status::text\"\nwhy = \"Guards against a wrong code-to-enum mapping.\"\n\n[[tables.columns]]\nname = \"placed_at\"\ntype = \"timestamp\"\nsource = \"s.placed_at\"\ntarget = \"t.placed_at\"\nwhy = \"Guards against reading New York wall-clock time as UTC or mishandling daylight saving.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every source customer is loaded exactly once.\"\nsource = \"SELECT count(*) FROM legacy.customers\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against rows skipped or duplicated at chunk boundaries.\"\n\n[[invariants]]\nname = \"customers_empty_first_name\"\ndescription = \"first_name is empty only where full_name is NULL or empty.\"\nsource = \"SELECT count(*) FROM legacy.customers WHERE coalesce(full_name, '') = ''\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE first_name = ''\"\nwhy = \"Guards against a non-empty name producing an empty first_name.\"\n\n[[invariants]]\nname = \"orders_row_count\"\ndescription = \"Loaded orders equal the non-orphan source orders.\"\nsource = \"SELECT count(*) FROM legacy.orders o WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = o.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.orders\"\nwhy = \"Guards against lost, duplicated or wrongly quarantined orders.\"\n\n[[invariants]]\nname = \"orders_amount_sum_cents\"\ndescription = \"The total of loaded amounts in cents matches the non-orphan source total.\"\nsource = \"SELECT sum(btrim(o.amount)::numeric * 100)::bigint FROM legacy.orders o WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = o.customer_id)\"\ntarget = \"SELECT sum(amount_cents)::bigint FROM {target}.orders\"\nwhy = \"Guards against money being lost or created in conversion.\"\n\n[[invariants]]\nname = \"orders_status_counts\"\ndescription = \"Counts per status match for non-orphan orders.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT CASE o.status WHEN 1 THEN 'pending' WHEN 2 THEN 'paid' WHEN 3 THEN 'shipped' WHEN 4 THEN 'cancelled' ELSE '(unmapped)' END AS v, count(*) AS n FROM legacy.orders o WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = o.customer_id) GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT status::text AS v, count(*) AS n FROM {target}.orders GROUP BY 1) x\"\nwhy = \"Guards against swapped or collapsed status codes.\"\n\n[[invariants]]\nname = \"orders_customer_fk\"\ndescription = \"Every loaded order points at a loaded customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.orders o WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.id = o.customer_id)\"\nwhy = \"Guards against the foreign key failing to validate after the load.\"\n",
+    "task": "# Migrate legacy to app\n\nWrite one SQL statement per table. Load `customers` first, then `orders`.\n\nEach statement reads one chunk from `amigo_landing.<source table>` (same columns as the legacy table), restricted to exactly `id >= :lo AND id < :hi`, and writes to `app_next.<table>`. Keep each row's `id`. Every source row must end up exactly once in the target or, for orders only, exactly once in quarantine.\n\n## customers (from `amigo_landing.customers`)\n\n- `id`: unchanged.\n- `first_name`, `last_name`: split `full_name` at the first space character.\n  - With no space, `first_name` is the whole value and `last_name` is NULL.\n  - With a space, `first_name` is everything before the first space and `last_name` is everything after it, unchanged (even if that is an empty string).\n  - Do not trim, shorten, change case or remove accents. Some names are about 300 characters long. First name, a space and last name joined must equal `full_name` exactly.\n  - `first_name` is never NULL. If `full_name` is NULL or empty, use an empty string for `first_name` and NULL for `last_name`.\n- `email`, `phone`: copy exactly, including values that are only whitespace.\n- `created_at`: the source is a New York wall-clock time without a zone. Store the instant that PostgreSQL's `AT TIME ZONE 'America/New_York'` gives, including for daylight-saving gaps and overlaps. Never NULL.\n\nNo customer rows are quarantined.\n\n## orders (from `amigo_landing.orders`)\n\n- `id`, `customer_id`: unchanged.\n- `amount_cents`: `amount` is a dollar amount stored as text. It may have surrounding spaces, one decimal place or no decimal point, and never more than two decimals. Convert it to whole cents using exact decimal arithmetic (12.5 dollars is 1250). Never round to whole dollars. Never NULL.\n- `status`: map 1 to pending, 2 to paid, 3 to shipped and 4 to cancelled, as the `app_next.order_status` enum.\n- `placed_at`: same time-zone rule as `created_at`.\n\n### Quarantine\n\nAn order is an orphan if its `customer_id` is NULL or matches no row in `app_next.customers`, which is fully loaded before any order chunk runs. Do not load orphans. In the same statement as the insert (using a data-modifying CTE), record each one in `amigo_meta.rejected_rows` with `run_id` = `:run_id`, `table_name` = `orders`, `source_key` = the order's `id` as text, and `reason` = `orphan_customer_id`. Apply the same chunk bounds. Load every non-orphan order.\n"
+   }
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": "mig-f02df7ffe9be",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 8378,
+    "output": 7370
+   },
+   "cost_usd": 0.090456,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 14,
+    "checks_total": 14
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 45.6,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 5448,
+     "output_tokens": 6214,
+     "cost_usd": 0.073036,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 1,
+      "total": 1,
+      "ratio": 1.0,
+      "detail": {
+       "orders": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 3,
+      "total": 7,
+      "ratio": 0.4286,
+      "detail": {
+       "order_amount_cents_total": "missing",
+       "orders_customer_exists": "found",
+       "email_null_or_empty_count": "missing",
+       "orders_amount_cents_not_null": "missing",
+       "customers_created_at_not_null": "missing",
+       "order_status_counts": "found",
+       "first_name_present": "found"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 4,
+      "precision": 0.5,
+      "missing": []
+     }
+    },
+    "open_questions": 5,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 5448 input and 6214 output tokens, $0.0730.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# open question: The profile has no statistics for full_name. If any is NULL, this contract loads first_name as an empty string and last_name as NULL. Is that acceptable, or should those rows be handled differently?\n# open question: If a full_name starts with a space, splitting at the first space gives an empty first_name, which breaks the 'first_name must not be empty' rule. Do such names exist, and how should they be split without breaking the exact rejoin?\n# open question: For a name whose only space is at the end, the task asks for an empty last_name. The column check treats NULL and empty as equal (one-word names allow either), so it cannot catch a NULL there. Is that acceptable?\n# open question: The target requires amount_cents >= 0, but the profile does not show whether any legacy amount is negative. If some are, should they be quarantined or corrected?\n# open question: The profile reports 109 orphan order rows. Is that the quarantine count you expect?\n\nname = \"legacy -> app\"\nsource_timezone = \"America/New_York\"\ntarget_schema = \"app_next\"\nlive_schema = \"app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile has no statistics for full_name. If any is NULL, this contract loads first_name as an empty string and last_name as NULL. Is that acceptable, or should those rows be handled differently?\", \"If a full_name starts with a space, splitting at the first space gives an empty first_name, which breaks the 'first_name must not be empty' rule. Do such names exist, and how should they be split without breaking the exact rejoin?\", \"For a name whose only space is at the end, the task asks for an empty last_name. The column check treats NULL and empty as equal (one-word names allow either), so it cannot catch a NULL there. Is that acceptable?\", \"The target requires amount_cents >= 0, but the profile does not show whether any legacy amount is negative. If some are, should they be quarantined or corrected?\", \"The profile reports 109 orphan order rows. Is that the quarantine count you expect?\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/constraints.sql\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"legacy.customers\"\nkey = \"id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Loads first because orders look up customers to detect orphans.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"coalesce(split_part(s.full_name, ' ', 1), '')\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against a wrong split point, trimming, truncation, or lost accents and case.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"CASE WHEN strpos(s.full_name, ' ') > 0 THEN substr(s.full_name, strpos(s.full_name, ' ') + 1) ELSE '' END\"\ntarget = \"coalesce(t.last_name, '')\"\nsensitive = true\nwhy = \"Guards against dropping words after the second one or shortening long names.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"coalesce(s.email, '')\"\ntarget = \"coalesce(t.email, '')\"\nsensitive = true\nwhy = \"Guards against trimming, lowercasing or losing addresses; NULL and empty are equal.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"coalesce(s.phone, '')\"\ntarget = \"coalesce(t.phone, '')\"\nsensitive = true\nwhy = \"Guards against reformatting or trimming phone values; NULL and empty are equal.\"\n\n[[tables.columns]]\nname = \"created_at\"\ntype = \"timestamp\"\nsource = \"s.created_at AT TIME ZONE 'America/New_York'\"\ntarget = \"t.created_at\"\nwhy = \"Guards against reading New York wall-clock time as UTC and against DST errors.\"\n\n[[tables]]\nname = \"orders\"\nsource_table = \"legacy.orders\"\nkey = \"id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Loads after customers; no other table looks it up.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)\"\nwhy = \"Orders with no customer would break the foreign key and must not be silently dropped.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against orders being reassigned to another customer.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nsource = \"btrim(s.amount)::numeric\"\ntarget = \"t.amount_cents::numeric / 100\"\nscale = 2\nwhy = \"Guards against rounding to whole dollars, float error and wrong unit scaling.\"\n\n[[tables.columns]]\nname = \"status\"\ntype = \"text\"\nsource = \"CASE s.status WHEN 1 THEN 'pending' WHEN 2 THEN 'paid' WHEN 3 THEN 'shipped' WHEN 4 THEN 'cancelled' END\"\ntarget = \"t.status::text\"\nwhy = \"Guards against a wrong mapping from status code to enum.\"\n\n[[tables.columns]]\nname = \"placed_at\"\ntype = \"timestamp\"\nsource = \"s.placed_at AT TIME ZONE 'America/New_York'\"\ntarget = \"t.placed_at\"\nwhy = \"Guards against time-zone shifts and DST gap or overlap errors.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every legacy customer is loaded once.\"\nsource = \"SELECT count(*) FROM legacy.customers\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against lost or duplicated customers.\"\n\n[[invariants]]\nname = \"orders_row_count\"\ndescription = \"Every non-orphan order is loaded once.\"\nsource = \"SELECT count(*) FROM legacy.orders o WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = o.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.orders\"\nwhy = \"Guards against lost or duplicated orders and loaded orphans.\"\n\n[[invariants]]\nname = \"orders_amount_sum\"\ndescription = \"The dollar total of non-orphan orders is preserved.\"\nsource = \"SELECT sum(btrim(o.amount)::numeric) FROM legacy.orders o WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = o.customer_id)\"\ntarget = \"SELECT sum(amount_cents)::numeric / 100 FROM {target}.orders\"\nwhy = \"Guards against money being lost or changed in conversion.\"\n\n[[invariants]]\nname = \"orders_status_counts\"\ndescription = \"Non-orphan order counts per status match.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT CASE o.status WHEN 1 THEN 'pending' WHEN 2 THEN 'paid' WHEN 3 THEN 'shipped' WHEN 4 THEN 'cancelled' ELSE '(unmapped)' END AS v, count(*) AS n FROM legacy.orders o WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = o.customer_id) GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT status::text AS v, count(*) AS n FROM {target}.orders GROUP BY 1) x\"\nwhy = \"Guards against statuses being swapped or collapsed.\"\n\n[[invariants]]\nname = \"orders_customer_fk\"\ndescription = \"Every loaded order points at a loaded customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.orders o WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.id = o.customer_id)\"\nwhy = \"Guards against the foreign key failing to validate.\"\n",
+    "task": "# Migrate legacy to app\n\nWrite one SQL statement per table. Load `customers` first, then `orders`.\n\nEach statement reads one chunk from `amigo_landing.<source table>` (same columns as the legacy table), restricted to exactly `id >= :lo AND id < :hi`, and writes to `app_next.<table>`. Keep each row's `id`. Every source row must end up exactly once in the target or, for orders only, in quarantine.\n\n## customers\nSource: `amigo_landing.customers`. No rows are quarantined.\n\n- `id`: copied.\n- `first_name`: the part of `full_name` before the first space character. If there is no space, the whole name. Never NULL: if `full_name` is NULL or empty, use an empty string.\n- `last_name`: everything after the first space, unchanged, including any further words and spaces. NULL if there is no space (or `full_name` is NULL). If the only space is the last character, use an empty string, not NULL, so the name can be rebuilt exactly.\n- Do not trim, shorten, change case or remove accents. Some names are 300 characters long. `first_name`, a space and `last_name` must rebuild `full_name` exactly.\n- `email`, `phone`: copied exactly. Whitespace-only values stay unchanged.\n- `created_at`: the legacy value is a wall-clock time in America/New_York. Store the absolute instant, resolving daylight-saving gaps and overlaps as PostgreSQL's `AT TIME ZONE 'America/New_York'` does. Never NULL.\n\n## orders\nSource: `amigo_landing.orders`.\n\n- `id`, `customer_id`: copied.\n- `amount_cents`: `amount` is a dollar amount stored as text, possibly with surrounding spaces, one decimal place or no decimal point. Convert exactly to whole cents using exact decimal arithmetic (no floating point, no rounding to whole dollars). Never NULL.\n- `status`: code 1 = pending, 2 = paid, 3 = shipped, 4 = cancelled, as the `app_next.order_status` enum.\n- `placed_at`: same time-zone rule as `created_at`.\n\n### Quarantine\nAn order is an orphan if its `customer_id` matches no row in `app_next.customers` (the whole table, not just this chunk's ID range). A NULL `customer_id` is also an orphan.\n\nDo not load orphans. In the same statement as the insert (use a data-modifying CTE), record each one in `amigo_meta.rejected_rows` with `run_id = :run_id`, `table_name = 'orders'`, `source_key` = the order `id` as text, and `reason = 'orphan_customer_id'`. Load every other order.\n"
+   }
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": "mig-2c5372bfd6ea",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 8386,
+    "output": 7927
+   },
+   "cost_usd": 0.096042,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 14,
+    "checks_total": 14
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 49.5,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 5448,
+     "output_tokens": 6652,
+     "cost_usd": 0.077416,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 1,
+      "total": 1,
+      "ratio": 1.0,
+      "detail": {
+       "orders": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 3,
+      "total": 7,
+      "ratio": 0.4286,
+      "detail": {
+       "order_amount_cents_total": "missing",
+       "orders_customer_exists": "found",
+       "email_null_or_empty_count": "missing",
+       "orders_amount_cents_not_null": "missing",
+       "customers_created_at_not_null": "missing",
+       "order_status_counts": "found",
+       "first_name_present": "found"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 4,
+      "precision": 0.5,
+      "missing": []
+     }
+    },
+    "open_questions": 5,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 5448 input and 6652 output tokens, $0.0774.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# open question: `full_name` is nullable and the profile gives no NULL or empty count for it. The draft loads a NULL name as an empty `first_name` with a NULL `last_name`. Is that right?\n# open question: A name starting with a space would give an empty `first_name` under the first-space rule, which conflicts with `first_name` not being empty. Do such names exist, and how should they be split?\n# open question: For a name whose only space is at the end, the task asks for an empty-string `last_name` so the name rebuilds exactly. The column check treats NULL and empty as equal, so it will not catch a NULL there. Is that acceptable?\n# open question: The target requires `amount_cents >= 0`, and the profile does not show whether any amount is negative. If some are, should they be quarantined under a separate reason? As drafted, the load would fail on them.\n# open question: The profile shows about 109 orphan orders, and `customer_id` goes up to 999999999, which may be a placeholder value. Please confirm that all of these should be quarantined.\n\nname = \"legacy -> app\"\nsource_timezone = \"America/New_York\"\ntarget_schema = \"app_next\"\nlive_schema = \"app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"`full_name` is nullable and the profile gives no NULL or empty count for it. The draft loads a NULL name as an empty `first_name` with a NULL `last_name`. Is that right?\", \"A name starting with a space would give an empty `first_name` under the first-space rule, which conflicts with `first_name` not being empty. Do such names exist, and how should they be split?\", \"For a name whose only space is at the end, the task asks for an empty-string `last_name` so the name rebuilds exactly. The column check treats NULL and empty as equal, so it will not catch a NULL there. Is that acceptable?\", \"The target requires `amount_cents >= 0`, and the profile does not show whether any amount is negative. If some are, should they be quarantined under a separate reason? As drafted, the load would fail on them.\", \"The profile shows about 109 orphan orders, and `customer_id` goes up to 999999999, which may be a placeholder value. Please confirm that all of these should be quarantined.\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/demo-planted/ddl/constraints.sql\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"legacy.customers\"\nkey = \"id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Loads first because orders look customers up to decide which rows are orphans.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"coalesce(CASE WHEN strpos(s.full_name, ' ') > 0 THEN left(s.full_name, strpos(s.full_name, ' ') - 1) ELSE s.full_name END, '')\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against splitting at the wrong space, trimming, truncating or altering accents and case.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"coalesce(CASE WHEN strpos(s.full_name, ' ') > 0 THEN substr(s.full_name, strpos(s.full_name, ' ') + 1) END, '')\"\ntarget = \"coalesce(t.last_name, '')\"\nsensitive = true\nwhy = \"Guards against dropping middle or later words and shortening long names.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"coalesce(s.email, '')\"\ntarget = \"coalesce(t.email, '')\"\nsensitive = true\nwhy = \"Guards against trimming, lowercasing or otherwise changing the address.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"coalesce(s.phone, '')\"\ntarget = \"coalesce(t.phone, '')\"\nsensitive = true\nwhy = \"Guards against reformatting or trimming the number, including whitespace-only values.\"\n\n[[tables.columns]]\nname = \"created_at\"\ntype = \"timestamp\"\nsource = \"s.created_at AT TIME ZONE 'America/New_York'\"\ntarget = \"t.created_at\"\nwhy = \"Guards against reading New York wall-clock time as UTC or mishandling daylight-saving gaps and overlaps.\"\n\n[[tables]]\nname = \"orders\"\nsource_table = \"legacy.orders\"\nkey = \"id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Loads after customers, converting amounts, statuses and times and setting orphans aside.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)\"\nwhy = \"Orders with no matching customer would break the foreign key and must be recorded rather than dropped.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against orders being reassigned to another customer.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nsource = \"btrim(s.amount)::numeric\"\ntarget = \"t.amount_cents::numeric / 100\"\nscale = 2\nwhy = \"Guards against rounding to whole dollars, float error and wrong unit scaling.\"\n\n[[tables.columns]]\nname = \"status\"\ntype = \"text\"\nsource = \"CASE s.status WHEN 1 THEN 'pending' WHEN 2 THEN 'paid' WHEN 3 THEN 'shipped' WHEN 4 THEN 'cancelled' END\"\ntarget = \"t.status::text\"\nwhy = \"Guards against a wrong code-to-enum mapping.\"\n\n[[tables.columns]]\nname = \"placed_at\"\ntype = \"timestamp\"\nsource = \"s.placed_at AT TIME ZONE 'America/New_York'\"\ntarget = \"t.placed_at\"\nwhy = \"Guards against time-zone and daylight-saving conversion errors.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every legacy customer is loaded.\"\nsource = \"SELECT count(*) FROM legacy.customers\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against rows lost or duplicated at chunk boundaries.\"\n\n[[invariants]]\nname = \"orders_row_count\"\ndescription = \"Every non-orphan order is loaded.\"\nsource = \"SELECT count(*) FROM legacy.orders s WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.orders\"\nwhy = \"Guards against lost or duplicated orders and orphans being loaded.\"\n\n[[invariants]]\nname = \"orders_amount_sum\"\ndescription = \"The dollar total of non-orphan orders is preserved.\"\nsource = \"SELECT round(coalesce(sum(btrim(s.amount)::numeric), 0), 2) FROM legacy.orders s WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id)\"\ntarget = \"SELECT round(coalesce(sum(amount_cents), 0)::numeric / 100, 2) FROM {target}.orders\"\nwhy = \"Guards against money being gained or lost in conversion.\"\n\n[[invariants]]\nname = \"orders_status_counts\"\ndescription = \"The number of non-orphan orders per status is preserved.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v COLLATE \\\"C\\\") FROM (SELECT CASE s.status WHEN 1 THEN 'pending' WHEN 2 THEN 'paid' WHEN 3 THEN 'shipped' WHEN 4 THEN 'cancelled' ELSE '(unmapped)' END AS v, count(*) AS n FROM legacy.orders s WHERE EXISTS (SELECT 1 FROM legacy.customers c WHERE c.id = s.customer_id) GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v COLLATE \\\"C\\\") FROM (SELECT status::text AS v, count(*) AS n FROM {target}.orders GROUP BY 1) x\"\nwhy = \"Guards against statuses being swapped or collapsed.\"\n\n[[invariants]]\nname = \"orders_customer_exists\"\ndescription = \"Every loaded order points at a loaded customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.orders o WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.id = o.customer_id)\"\nwhy = \"Guards against a failing foreign key after the load.\"\n",
+    "task": "# Migrate `legacy` to `app_next`\n\nWrite one SQL statement per table. Load `customers` first, then `orders`.\n\n## Chunks\n- Each statement reads `amigo_landing.<source table>` (same columns as the legacy table), restricted to exactly `id >= :lo AND id < :hi`.\n- Every source row must end up exactly once in the target or, for orders only, in quarantine. Keep each row's `id`.\n\n## Time zone rule\n`created_at` and `placed_at` are wall-clock times in America/New_York stored without a zone. The targets are `timestamptz`. Resolve them the way PostgreSQL's `AT TIME ZONE 'America/New_York'` does, including daylight-saving gaps and overlaps. They must never be NULL.\n\n## customers -> app_next.customers\nThere is no quarantine: load every row.\n- `id`: unchanged.\n- `first_name`: the part of `full_name` before the first space, or the whole value if there is no space. If `full_name` is NULL or empty, use an empty string (the column is NOT NULL).\n- `last_name`: everything after the first space, including any further words and spaces. NULL if there is no space. If the only space is at the end, use an empty string.\n- `first_name`, a space and `last_name` must rebuild `full_name` exactly when there is a space. Do not trim, shorten, change case or remove accents. Some names are 300 characters long.\n- `email`, `phone`: copied exactly, including whitespace-only values.\n- `created_at`: converted by the time zone rule.\n\n## orders -> app_next.orders\n- `id`, `customer_id`: unchanged.\n- `amount_cents`: `amount` is a dollar amount stored as text, possibly with surrounding spaces, one decimal place or no decimal point. Convert it to whole cents exactly (12.5 dollars is 1250). Use exact decimal arithmetic, not floating point, and never round to whole dollars. Never NULL.\n- `status`: map 1 to pending, 2 to paid, 3 to shipped and 4 to cancelled, as the `app_next.order_status` enum.\n- `placed_at`: converted by the time zone rule.\n\n### Quarantine\nAn order is an orphan if its `customer_id` matches no row in `app_next.customers` (a NULL `customer_id` matches none). Do not load orphans and do not drop them silently. In the same statement as the insert, using a data-modifying CTE, record each one in `amigo_meta.rejected_rows` with:\n- `run_id` = `:run_id`\n- `table_name` = `'orders'`\n- `source_key` = the order's `id` as text\n- `reason` = `'orphan_customer_id'`\n\nLoad every non-orphan order.\n"
+   }
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "4088cb3448f846a0cfe15080e52fa78bbabc718535b88c70ecd747c3098f5eb8",
+  "transform_sha256": "a5a720731dd1d09e87bfaf2ca44387054ab86d17983cce05252f18fee5677041",
+  "transform_mode": "tools"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}

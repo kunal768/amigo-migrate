@@ -5,18 +5,22 @@
 Every command reads the project folder ([config.md](../config.md)).
 
 ```text
-usage: amigo [-h] [--version]
-             {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,eval,cutover}
+usage: amigo [-h] [--version] [--debug]
+             {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,bench,contract,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,run,load,resume,finalize,abandon,rollback,discard-prev,status,verify,prune,eval,cutover}
+  {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,bench,contract,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
     admin               local administration (needs access to the state database)
+    profile             profile the source: counts, NULL rates, keys, likely foreign keys (no
+                        model)
+    draft               a model drafts the migration contract (checker config and task) for review
+    draft-ddl           a model drafts the target DDL of an approved contract, for an empty target
     run                 start an orchestrated run: the agent writes the transforms
     load                start a new run with hand-written transforms
     resume              finish an interrupted run
@@ -25,14 +29,19 @@ positional arguments:
     rollback            swap the previous live schema back in
     discard-prev        drop the previous live schema, app_prev (asks you to retype the run id)
     status              show a run and its chunk counts
+    reject              reject a verified full load: drop its app_next (needs an approver)
     verify              check a migration that another tool loaded (no agent, no engine)
     prune               delete quarantined rows and chunk ledger rows of finished runs (audited)
     eval                measure how well a model endpoint writes transforms (dry runs on staging)
+    bench               MigrationBench: grade a model on the bench datasets against hidden
+                        references
+    contract            approve a contract (checker config and task), or show which are approved
     cutover             swap the verified app_next in (needs an approver)
 
 options:
   -h, --help            show this help message and exit
   --version             show program's version number and exit
+  --debug               show a traceback for every error (also AMIGO_DEBUG=1)
 ```
 
 ## amigo init
@@ -91,6 +100,7 @@ options:
 
 ```text
 usage: amigo admin settings [-h] [--separation-of-duties {on,off}] [--reveal-roles ROLES]
+                            [--profile-top-values {on,off}]
 
 options:
   -h, --help            show this help message and exit
@@ -98,6 +108,82 @@ options:
                         off lets the person who started a run approve it (one-person installs)
   --reveal-roles ROLES  comma-separated roles allowed to reveal raw values of tagged columns, one
                         sample row at a time and audited; 'none' for nobody (the default)
+  --profile-top-values {on,off}
+                        on: source profiles list the top values of low-cardinality columns (never
+                        tagged or personal-looking ones), and may then go to internal model
+                        endpoints only (default off)
+```
+
+## amigo profile
+
+```text
+usage: amigo profile [-h] [--config PROFILE_CONFIG] [--schema SCHEMA] [--mongodb DATABASE]
+                     [--json]
+
+Profile the source through its read-only login and save the JSON profile in the project's
+profiles/ folder. Holds no raw values unless an admin turned on profile-top-values. By default the
+source is the project's checker config's.
+
+options:
+  -h, --help            show this help message and exit
+  --config PROFILE_CONFIG
+                        checker config file whose source to profile (default: the project's)
+  --schema SCHEMA       a Postgres source schema (repeatable)
+  --mongodb DATABASE    a MongoDB source database, instead of Postgres
+  --json                print the whole profile, not a summary
+```
+
+## amigo draft
+
+```text
+usage: amigo draft [-h] --goal GOAL [--name NAME] [--endpoint ENDPOINT] [--schema SCHEMA]
+                   [--mongodb DATABASE] [--target-schema TARGET_SCHEMA] [--target-ddl FOLDER]
+                   [--models MODELS] [--max-cost MAX_COST] [--force]
+
+Profile the source, then ask a model endpoint to draft the whole contract: a checker config with a
+one-line why on every item, a task description for the transform model, and open questions. Writes
+configs/<name>.draft.toml and tasks/<name>.draft.md. A person reviews the draft before a run uses
+it.
+
+options:
+  -h, --help            show this help message and exit
+  --goal GOAL           what to migrate, in plain English ("Move customers ... into app")
+  --name NAME           draft name (default: the source schema or database)
+  --endpoint ENDPOINT   model endpoint from the models file (default: its default_endpoint)
+  --schema SCHEMA       the Postgres source schema (default: the project config's)
+  --mongodb DATABASE    a MongoDB source database, instead of Postgres
+  --target-schema TARGET_SCHEMA
+                        the live target schema (default app)
+  --target-ddl FOLDER   folder with the target's schema.sql, indexes.sql and constraints.sql
+                        (default: the project config's, when its live schema is --target-schema)
+  --models MODELS       model endpoints (default: configs/models.toml in the project)
+  --max-cost MAX_COST   drafting budget in USD (default 2.00)
+  --force               replace an existing draft of that name
+```
+
+## amigo draft-ddl
+
+```text
+usage: amigo draft-ddl [-h] [--note NOTE] [--endpoint ENDPOINT] [--models MODELS]
+                       [--max-cost MAX_COST] [--force]
+                       name
+
+For a target with no tables yet: ask a model endpoint to draft the CREATE TABLE, index and
+constraint statements an approved contract needs. They are checked (only table, type, index and
+constraint statements, unqualified names), built in a rolled-back scratch schema on staging,
+compared with the contract, and written to ddl/<name>.draft/. A person approves them with `amigo
+contract approve <name> --ddl` or on the Review screen.
+
+positional arguments:
+  name                 the approved contract: configs/<name>.toml
+
+options:
+  -h, --help           show this help message and exit
+  --note NOTE          anything the DDL should follow, in plain English
+  --endpoint ENDPOINT  model endpoint from the models file (default: its default_endpoint)
+  --models MODELS      model endpoints (default: configs/models.toml in the project)
+  --max-cost MAX_COST  drafting budget in USD (default 1.00)
+  --force              replace a DDL draft waiting for review
 ```
 
 ## amigo run
@@ -218,6 +304,30 @@ options:
   --db {staging,target}
 ```
 
+## amigo reject
+
+```text
+usage: amigo reject [-h] --reason REASON --user USER [--password-env PASSWORD_ENV]
+                    [--db {staging,target}]
+                    run_id
+
+Reject a run waiting for approval, as Reject on its run page does: you sign in as an Amigo user
+with the approver role, separation of duties applies, and the rejection (or the refusal) goes into
+the audit log. Works for an orchestrated run (mig-...) and for a verified `amigo load` (run-...).
+
+positional arguments:
+  run_id
+
+options:
+  -h, --help            show this help message and exit
+  --reason REASON       why it is rejected (kept in the audit log)
+  --user USER           your Amigo username; it needs the approver role, and is recorded as who
+                        rejects
+  --password-env PASSWORD_ENV
+                        read the password from this environment variable (else prompt)
+  --db {staging,target}
+```
+
 ## amigo verify
 
 ```text
@@ -241,7 +351,7 @@ options:
                         where the other tool put rows it set aside (columns table_name,
                         source_key); without it, nothing counts as quarantined
   --run-id RUN_ID       only quarantined rows with this run_id (the table then needs a run_id
-                        column)
+                        column); for an Amigo run (mig-...), the rows its load quarantined
   --output OUTPUT       also write the JSON report to this file
 ```
 
@@ -285,16 +395,107 @@ options:
   --list                list the suite's tasks and exit
 ```
 
+## amigo bench
+
+```text
+usage: amigo bench [-h] --model ENDPOINT [--task DATASET] [--track {transform,e2e}] [--runs RUNS]
+                   [--models MODELS] [--bench BENCH] [--out OUT] [--yes]
+
+Run MigrationBench (bench/README.md) for one model endpoint. transform track: the model writes
+transforms for the hidden reference contract. e2e track: the model drafts the contract from the
+goal, then writes transforms for its draft. Each run is graded by loading its transforms in full
+into staging and checking them against the reference. Writes one result file per dataset and
+track. A priced endpoint asks first and shows the expected cost.
+
+options:
+  -h, --help            show this help message and exit
+  --model ENDPOINT      endpoint name from the models file
+  --task DATASET        only this dataset (demo-planted, pagila, chinook, pagila-mongo); repeat
+                        for several
+  --track {transform,e2e}
+                        only this track (default: both)
+  --runs RUNS           runs per dataset and track (default 3)
+  --models MODELS       model endpoints (default: configs/models.toml in the project)
+  --bench BENCH         the bench folder (default: ./bench)
+  --out OUT             where result files go (default: <bench>/results)
+  --yes                 don't ask before running against a priced endpoint
+```
+
+## amigo contract
+
+```text
+usage: amigo contract [-h] {approve,status} ...
+
+positional arguments:
+  {approve,status}
+    approve         approve configs/<name>.toml with its task, as they are now (needs an approver)
+    status          which contracts in configs/ are approved and unchanged
+
+options:
+  -h, --help        show this help message and exit
+```
+
+### amigo contract approve
+
+```text
+usage: amigo contract approve [-h] [--task TASK] [--ddl] (--user USER | --approved-by USER)
+                              [--password-env PASSWORD_ENV]
+                              name
+
+Record configs/<name>.toml, its target DDL and tasks/<task>.md as approved, with their SHA-256
+hashes, as Approve on the Review screen does. A run refuses a contract whose files changed after
+its latest approval. For a contract written by hand; a draft is approved on the Review screen.
+
+positional arguments:
+  name                  the contract: configs/<name>.toml
+
+options:
+  -h, --help            show this help message and exit
+  --task TASK           the task: tasks/<task>.md (default: the same name)
+  --ddl                 approve the target DDL of the approved contract instead: the draft in
+                        ddl/<name>.draft/ (after its checks), or the files the contract names when
+                        there is no draft
+  --user USER           your Amigo username; it needs the approver role, and is recorded as who
+                        approves
+  --approved-by USER    the same as --user (kept from earlier versions): the user signs in and is
+                        checked
+  --password-env PASSWORD_ENV
+                        read the password from this environment variable (else prompt)
+```
+
+### amigo contract status
+
+```text
+usage: amigo contract status [-h] [name]
+
+positional arguments:
+  name        one contract (default: every one)
+
+options:
+  -h, --help  show this help message and exit
+```
+
 ## amigo cutover
 
 ```text
-usage: amigo cutover [-h] --approved-by APPROVED_BY [--db {staging,target}] run_id
+usage: amigo cutover [-h] (--user USER | --approved-by USER) [--password-env PASSWORD_ENV]
+                     [--db {staging,target}]
+                     run_id
+
+Approve a run and cut it over, as Approve on its run page does: you sign in as an Amigo user with
+the approver role, separation of duties applies, and the approval (or the refusal) goes into the
+audit log. Works for an orchestrated run (mig-...) and for a verified `amigo load` (run-...).
 
 positional arguments:
   run_id
 
 options:
   -h, --help            show this help message and exit
-  --approved-by APPROVED_BY
+  --user USER           your Amigo username; it needs the approver role, and is recorded as who
+                        approves
+  --approved-by USER    the same as --user (kept from earlier versions): the user signs in and is
+                        checked
+  --password-env PASSWORD_ENV
+                        read the password from this environment variable (else prompt)
   --db {staging,target}
 ```

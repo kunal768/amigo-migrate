@@ -55,6 +55,11 @@ class Endpoint(BaseModel):
     max_unavailable_retries: int | None = Field(default=None, ge=0)
     unavailable_backoff_s: float = Field(default=2.0, gt=0)
     prices: Prices = Prices()
+    # Sampling, sent only when set (MigrationBench sets both, the same for every model; providers that
+    # ignore `seed` still get the temperature).
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    seed: int | None = None
+    accepts_temperature: bool = True  # false: the model refuses one (claude-sonnet-5-6: "deprecated")
     # The stub model server (scripts/stub_model.py), for tests and the demo. Only a
     # stub endpoint can run the sabotage demo; configs/models.toml never has one.
     stub: bool = False

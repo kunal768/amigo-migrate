@@ -27,7 +27,7 @@ def run_plan(plan: Plan, orch: Orchestrator, store: Store, models_path: str, sta
                     config_path=str(plan.suite.config_of(task)), task_path=str(plan.suite.task_of(task)),
                     models_path=models_path, endpoint=plan.endpoint.name, use_tools=plan.mode == "tools",
                     dry_run=True, started_by=f"eval:{ev.id}", first_attempt=start_from,
-                    max_attempts=plan.suite.suite.max_attempts + (1 if start_from else 0)))
+                    max_attempts=plan.suite.suite.max_attempts + (1 if start_from else 0), require_approval=False))
                 run = orch.run(run_id)
                 record = run_record(run, store.events(run_id), index, given_first=start_from is not None)
                 ev.add(task, record)

@@ -48,6 +48,8 @@ class MongoSource:
 
     @classmethod
     def connect(cls, database: str) -> MongoSource:
+        from amigo import settings  # noqa: F401  (loads the project's .env)
+
         uri = os.environ.get("SOURCE_MONGODB_URI")
         if not uri:
             raise RuntimeError("SOURCE_MONGODB_URI is not set; add it to the project's .env")

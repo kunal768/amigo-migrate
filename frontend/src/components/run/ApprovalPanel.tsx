@@ -112,7 +112,7 @@ function DecisionDialog({ run, action, onClose, onDone }: { run: Run; action: Ac
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {action === "approve" && "app_next becomes the live app schema in one transaction. The current schema is kept as app_prev for rollback."}
+            {action === "approve" && "app_next becomes the live app schema in one transaction. The current live schema, if there is one, is kept as app_prev for rollback."}
             {action === "reject" && "The verified load is marked rejected and app_next is dropped to free the disk. The live schema doesn't change."}
             {action === "rollback" && "The previous schema becomes live again; this run's data moves back to app_next."}
           </DialogDescription>

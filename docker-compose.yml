@@ -82,13 +82,21 @@ services:
       - ./seed/shop:/amigo/shop:ro
 
   # The MongoDB demo's source (docs/mongodb.md): `docker compose --profile mongo up -d mongo`, then
-  # `uv run python scripts/seed_mongo.py`.
+  # `uv run python scripts/seed_mongo.py`. Access control is on: the seed scripts write as the root
+  # user (MONGODB_ADMIN_URI), and Amigo reads as amigo_reader, which has the read role only
+  # (seed/mongo_roles.js).
   mongo:
     image: mongo:7
     profiles: ["mongo"]
+    command: ["--auth"]
     ports: ["27017:27017"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: amigo_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${POSTGRES_PASSWORD:-amigo_admin}
+      AMIGO_READER_PASSWORD: ${AMIGO_READER_PASSWORD:-amigo_reader}
     volumes:
       - amigo_mongo_data:/data/db
+      - ./seed/mongo_roles.js:/docker-entrypoint-initdb.d/00_roles.js:ro
 
 volumes:
   amigo_mongo_data:

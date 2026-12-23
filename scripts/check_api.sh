@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# API check (the M4 gate in PLAN.md), with curl against a real server: an operator starts a run, an
+# API check (the M4 gate in PLAN.md), with curl against a real server: an approver approves the
+# contract (amigo contract approve; runs refuse an unapproved one), an operator starts a run, an
 # approver approves it and the cutover happens; it rolls back. A viewer can't
 # start runs, an operator can't approve, and with separation of duties on the
 # user who started a run can't approve it. Every action is in the audit log.
@@ -49,6 +50,12 @@ done
 check "separation of duties is on" "$(admin "$API/admin/settings" | json 'd["separation_of_duties"]')" True
 as() { local var="TOKEN_$1"; shift; curl -s -H "Authorization: Bearer ${!var}" -H 'content-type: application/json' "$@"; }
 
+echo; echo "== contract approval (runs use only an approved contract)"
+check "a run of the unapproved contract is refused" \
+  "$(as solo -o /dev/null -w '%{http_code}' -d '{"config":"demo","endpoint":"stub"}' "$API/runs")" 422
+AMIGO_GATE_PW="password-april" uv run amigo contract approve demo --user april --password-env AMIGO_GATE_PW >/dev/null
+check "april (approver) approves configs/demo.toml" "$?" 0
+
 echo; echo "== runs"
 check "viewer can't start a run" "$(as vera -o /dev/null -w '%{http_code}' -d '{"config":"demo"}' "$API/runs")" 403
 RUN=$(as solo -d '{"config":"demo","endpoint":"stub"}' "$API/runs" | json 'd["id"]')
@@ -75,7 +82,8 @@ ORDERS=$(live_orders); if (( ORDERS > SOURCE_ORDERS * 9 / 10 && ORDERS <= SOURCE
 else bad "live app.orders after cutover ($ORDERS of $SOURCE_ORDERS source rows)"; fi
 uv run amigo verify --config configs/demo.toml --schema app --quarantine-table amigo_meta.rejected_rows \
   >"$WORK/verify.json" 2>"$WORK/verify.err"
-check "amigo verify passes on the live schema after cutover: $(tail -1 "$WORK/verify.err")" "$?" 0
+VERIFY_RC=$?  # right away: amigo verify exits 1 when a check fails and 2 when it refuses
+check "amigo verify passes on the live schema after cutover: $(tail -1 "$WORK/verify.err")" "$VERIFY_RC" 0
 check "final report passed" "$(as vera "$API/runs/$RUN/report" | json 'd["report"]["passed"]')" True
 check "approver rolls back" "$(as april -d "{\"confirm\":\"$RUN\"}" "$API/runs/$RUN/rollback" | json 'd["state"]')" ROLLED_BACK
 check "live app.orders after rollback" "$(live_orders)" 0
@@ -87,7 +95,7 @@ import json, sys
 audit, run, h = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
 for a in reversed(audit):
     print(f"      {a['ts'][11:23]}  {a['user']:<9} {a['role']:<26} {a['action']:<15} {a['run_id'] or ''}")
-need = {("run_started", "solo", "operator"), ("approved", "april", "approver"), ("rolled_back", "april", "approver"),
+need = {("contract_approved", "april", "approver"), ("run_started", "solo", "operator"), ("approved", "april", "approver"), ("rolled_back", "april", "approver"),
         ("user_created", "ada", "admin"), ("token_created", "ada", "admin"), ("login", "ada", "admin"),
         ("denied", "vera", "viewer"), ("denied", "oscar", "operator"), ("denied", "solo", "approver")}
 have = {(a["action"], a["user"], a["role"]) for a in audit}

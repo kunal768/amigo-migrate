@@ -19,3 +19,11 @@ def reset_target(cfg: Config, comment: str = "live schema before the test") -> N
         ddl.apply_file_in_schema(conn, cfg.target_ddl.constraints_file, live)
         conn.execute(f"COMMENT ON SCHEMA {live} IS '{comment}'")
         conn.commit()
+
+
+def empty_target(cfg: Config) -> None:
+    """A target with no live, previous or shadow schema, ledger or landing tables: a first migration."""
+    with psycopg.connect(write_dsn("target")) as conn:
+        for schema in (cfg.live_schema, cfg.target_schema, cfg.prev_schema, "amigo_meta", "amigo_landing"):
+            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        conn.commit()

@@ -49,6 +49,55 @@ def set_column_tag(path: Path, table: str, column: str, sensitive: bool) -> str:
     raise ConfigEditError(f"no column {table}.{column} in {path.name}")
 
 
+MONGO_DATABASE = re.compile(r"^[A-Za-z0-9_-]{1,63}$")
+
+
+def set_source(path: Path, kind: str, database: str | None) -> str:
+    """Point a checker config at a PostgreSQL or a MongoDB source: only its [source] table changes."""
+    if kind not in ("postgres", "mongodb"):
+        raise ConfigEditError(f"unknown source kind {kind!r}: postgres or mongodb")
+    database = (database or "").strip()
+    if kind == "mongodb" and not MONGO_DATABASE.match(database):
+        raise ConfigEditError("a MongoDB source needs the name of its database (letters, digits, _ and -)")
+    doc = tomlkit.parse(path.read_text())
+    if "source" not in doc:
+        doc["source"] = tomlkit.table()
+    source = doc["source"]
+    source["kind"] = kind
+    if kind == "mongodb":
+        source["database"] = database
+    else:
+        source.pop("database", None)
+        if set(source) == {"kind"}:  # PostgreSQL is the default: drop the table, so a switch there and back
+            del doc["source"]       # restores the file's bytes (and the approval of its hash)
+            return _write_validated(path, tomlkit.dumps(doc).rstrip("\n") + "\n", _valid_source)
+    # Only [source] is checked: tables written for the other kind of source stop validating, and the Setup
+    # page's Describe step then says what to change (a MongoDB table is keyed on _id, for example).
+    return _write_validated(path, tomlkit.dumps(doc), _valid_source)
+
+
+def read_source(path: Path) -> tuple[str, str | None]:
+    """A config's [source] kind and database, read even when its tables don't validate; Postgres when the
+    file is missing, unparsable or names no valid source."""
+    import tomllib
+
+    from amigo.checker.config import Source
+
+    try:
+        source = Source.model_validate(tomllib.loads(Path(path).read_text()).get("source", {}))
+    except (OSError, ValueError):
+        return "postgres", None
+    return source.kind, source.database
+
+
+def _valid_source(path) -> None:
+    import tomllib
+
+    from amigo.checker.config import Source
+
+    Source.model_validate(tomllib.loads(Path(path).read_text()).get("source", {}))
+
+
 def update_endpoint(path: Path, name: str, changes: dict) -> str:
     unknown = set(changes) - ENDPOINT_FIELDS
     if unknown:

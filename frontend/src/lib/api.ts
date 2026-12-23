@@ -4,9 +4,12 @@ import type { EngineRunChunks } from "./types"
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** What to fix, when the server lists it (a draft that doesn't validate, a DDL that fails its checks). */
+  errors: string[]
+  constructor(status: number, message: string, errors: string[] = []) {
     super(message)
     this.status = status
+    this.errors = errors
   }
 }
 
@@ -24,14 +27,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     })
   if (!res.ok) {
     let detail = res.statusText
+    let errors: string[] = []
     try {
       const data = await res.json()
       detail = typeof data.detail === "string" ? data.detail
         : typeof data.detail?.message === "string" ? data.detail.message : JSON.stringify(data.detail)
+      if (Array.isArray(data.detail?.errors)) errors = data.detail.errors.filter((e: unknown) => typeof e === "string")
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, detail)
+    throw new ApiError(res.status, detail, errors)
   }
   return res.status === 204 ? (undefined as T) : res.json()
 }

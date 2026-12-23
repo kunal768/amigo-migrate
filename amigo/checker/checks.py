@@ -217,7 +217,9 @@ def check_invariant(src: psycopg.Connection, tgt: psycopg.Connection, cfg: Confi
 
 
 def _scalar(conn: psycopg.Connection, sql: str) -> Any:
-    row = conn.execute(sql).fetchone()
+    """One invariant query, sent over the extended protocol (prepare=True), so Postgres refuses a string
+    with a second statement in it: an invariant can't end or change the check's read transaction."""
+    row = conn.execute(sql, prepare=True).fetchone()
     return row[0] if row else None
 
 

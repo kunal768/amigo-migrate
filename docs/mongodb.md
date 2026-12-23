@@ -14,10 +14,49 @@ The demo: `configs/shop_mongo.toml`, `tasks/shop_mongo.md` and the documents fro
 ## Setup
 
 - Install the extra: `pip install "amigo-migrate[mongodb]"` (the container image includes it).
-- Set `SOURCE_MONGODB_URI` in the project's `.env`. Give Amigo a MongoDB user with the `read` role and
-  nothing else: as with `amigo_reader` on Postgres, read-only access is the database's job.
+- Set `SOURCE_MONGODB_URI` in the project's `.env`, or connect the source on the Setup page. Give Amigo
+  a MongoDB user with the `read` role and nothing else: as with `amigo_reader` on Postgres, read-only
+  access is the database's job.
+- Amigo checks this with `connectionStatus` (`showPrivileges: true`) when you press Test and again
+  when a run starts. It refuses a user whose roles or privileges allow `insert`, `update`, `remove`,
+  `createCollection`, `dropCollection` or `dropDatabase` (and similar) on the source database, a
+  `readWrite`, `dbOwner`, `dbAdmin` or `root` role, and a server without access control, where nothing
+  proves the connection can't write.
+- The compose `mongo` service runs with access control. `seed/mongo_roles.js` creates `amigo_reader`
+  with the `read` role on `shop` and `pagila`; the seed scripts write as `amigo_admin`
+  (`MONGODB_ADMIN_URI`). A volume made before this has no users; see below.
 - The live and shadow schemas in Postgres need their own names (`live_schema`, `target_schema`), and the
   live schema has to exist with the target tables, as for any target.
+
+## A compose MongoDB volume from before access control
+
+Before 0.3, the compose `mongo` service ran without access control, and its volume has no users. With
+the current `docker-compose.yml` the server starts with `--auth`, `seed/mongo_roles.js` doesn't run (it
+only runs on an empty volume), and Amigo refuses the source: nobody can log in, and a connection that
+isn't logged in can't prove it is read-only. Either add the two users and keep the documents, or start
+fresh.
+
+**Keep the documents.** While a server with access control has no users, MongoDB lets a connection from
+inside the container create the first one. Use the passwords from your `.env` (`POSTGRES_PASSWORD` for
+`amigo_admin`, `AMIGO_READER_PASSWORD` for `amigo_reader`; the defaults are shown):
+
+    docker compose --profile mongo up -d mongo
+    docker compose exec mongo mongosh admin --quiet --eval \
+      'db.createUser({user: "amigo_admin", pwd: "amigo_admin", roles: ["root"]})'
+    docker compose exec mongo mongosh "mongodb://amigo_admin:amigo_admin@localhost:27017/admin" --quiet --eval \
+      'db.createUser({user: "amigo_reader", pwd: "amigo_reader",
+                      roles: [{role: "read", db: "shop"}, {role: "read", db: "pagila"}]})'
+
+**Start fresh.** This deletes the documents; `scripts/seed_mongo.py` makes the demo's again.
+
+    docker compose --profile mongo rm -sf mongo
+    docker volume rm amigo-migrate_amigo_mongo_data
+    docker compose --profile mongo up -d mongo
+    uv run python scripts/seed_mongo.py
+
+Either way, set `SOURCE_MONGODB_URI` (or the Source card on the Setup page) to the reader,
+`mongodb://amigo_reader:amigo_reader@localhost:27017/?authSource=admin`, and `MONGODB_ADMIN_URI` to the
+admin for the seed script. The Test button on the Source card should then say "The user can only read".
 
 ## The connector interface
 

@@ -20,6 +20,7 @@ from amigo.connectors import open_source
 from amigo.connectors.mongodb import MongoSource
 from amigo.engine import sandbox
 from amigo.engine.runner import finalize, load
+from tests.approved import approve
 
 REPO = settings.REPO_ROOT
 CONFIG = REPO / "configs" / "shop_mongo.toml"
@@ -222,6 +223,7 @@ def test_an_agent_dry_run_on_documents_reaches_a_passing_sample(mongo, tmp_path)
     answer = "\n\n".join(f"```sql\n-- table: {t}\n{s}\n```" for t, s in transforms().items())
     fake = FakeModelClient([Completion(text=answer, input_tokens=100, output_tokens=50, latency_s=0.1)])
     store = Store(tmp_path / "state.sqlite")
+    approve(store, CONFIG, REPO / "tasks" / "shop_mongo.md")
     orch = Orchestrator(store, client_factory=lambda ep: fake)
     run_id = orch.start(RunOptions(config_path=str(CONFIG), task_path=str(REPO / "tasks" / "shop_mongo.md"),
                                    dry_run=True, use_tools=False))

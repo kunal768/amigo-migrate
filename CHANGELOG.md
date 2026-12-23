@@ -7,6 +7,144 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+A model now drafts the whole migration contract from your goal, the two schemas and a profile of the
+source; a person reviews and approves it; Amigo's checker proves the result. Runs refuse a contract
+that isn't approved. Amigo can also draft the target DDL for an empty target, and ships MigrationBench,
+an open benchmark with four datasets and hidden reference contracts, with preliminary results.
+
+### Before you upgrade
+
+- **The compose `mongo` service runs with access control.** A fresh volume gets `amigo_reader` (read
+  only) and `amigo_admin` (for `scripts/seed_mongo.py`, through the new `MONGODB_ADMIN_URI`).
+  **If you already have a `mongo` volume**, it has no users, and Amigo now refuses it: add the two users
+  and keep your documents, or start fresh, as [docs/mongodb.md](docs/mongodb.md#a-compose-mongodb-volume-from-before-access-control)
+  shows. Point `SOURCE_MONGODB_URI` at `amigo_reader` afterwards.
+- **Existing projects must approve their contract once.** Runs now refuse a config or task whose hash
+  doesn't match its approval: run `amigo contract approve <name> --user <approver>` before the next run
+  (see *Changed* below).
+
+### Changed
+
+- The approve dialog on the run page no longer says a live schema is kept when there is none.
+- **Runs refuse a contract that isn't approved.** `amigo run`, `amigo load`, New run and
+  `POST /api/runs` refuse a config or task whose hash doesn't match its approval, and say why. A run
+  resumed after its contract changed stops as `FAILED` (`contract_not_approved`). **Existing projects:**
+  approve your config once with `amigo contract approve <name> --user <approver>` before the next run.
+  Model evaluations run without an approval and can't be cut over.
+- **Verify takes an Amigo run's id.** Given `mig-...` with `amigo_meta.rejected_rows`, the Verify page,
+  `POST /api/verifications` and `amigo verify --run-id` look up the id the run's load stored its
+  quarantined rows under. Before, only that internal id worked, and the UI never showed it.
+- Switching the source to MongoDB and back on Setup now restores the config file exactly (a `[source]`
+  table with only the default is dropped), so its approval matches again.
+- **A MongoDB source must prove it is read-only.** The Test button on the Source card, and every run
+  start, now ask the server (`connectionStatus` with `showPrivileges`) what the login may do, and refuse
+  one that can write to the source database (`readWrite`, `dbOwner`, `root`, or any privilege to insert,
+  update, remove, create or drop) and a server without access control. Before, the test only connected.
+- A quarantine rule that comes out NULL (a comparison with a NULL column) now means "load the row", in
+  both checkers. Before, such a row counted as neither loaded nor quarantined, and a correct transform
+  failed `content_hash`.
+- New run starts as a dry run until the project has had a run.
+- The CLI prints a connection, config or refusal error as one line with a hint; `--debug` or
+  `AMIGO_DEBUG=1` shows the traceback.
+- **`amigo cutover` checks who approves.** It used to record whatever name `--approved-by` gave. Now you
+  sign in as an Amigo user (`--user`, with a password prompt or `--password-env`) who has the approver
+  role; separation of duties applies to orchestrated runs; the approval or refusal is audited as on the
+  run page. `--approved-by` still works, as another name for `--user`: the user signs in and is checked.
+  It now also approves an orchestrated run (`mig-...`), not only an `amigo load`.
+
+### Added
+
+- **MigrationBench runner: `amigo bench --model <endpoint>`** (and `bench/runner.py`). Two tracks on the
+  four bench datasets: *transform* (the hidden reference contract is given, the model writes transforms)
+  and *e2e* (the model drafts the contract from the goal, then a separate transform run writes the
+  transforms). A run passes when its transforms, loaded in full into staging, pass every check of the
+  hidden reference. Measures pass@1, pass@3, attempts, tokens, cost, wall time and failure kinds; the
+  e2e track also scores the draft against the reference (tables, keys, quarantine rules, invariants,
+  sensitive tags). The same attempts, budgets, temperature and seeds for every model; one result file
+  per model, dataset and track in `bench/results/`, with the dataset's fingerprint. See
+  [bench/README.md](bench/README.md).
+- Endpoints take optional `temperature` and `seed`, sent only when set.
+- MigrationBench result files record the SHA-256 of the drafting and transform prompts. A drafting
+  prompt too large for the endpoint's context is "not run", a timeout is a failure, and a draft whose SQL
+  doesn't run on the source fails the run (`draft_sql_error`) instead of stopping the bench.
+  Preliminary results for three models are in [bench/README.md](bench/README.md).
+- The drafter is told the rules of a MongoDB contract (`_id` keys, `target_key`, document paths, `rows`
+  for an array fanned out into rows, invariants with `expected` only) when the source is MongoDB. Before
+  this, no model could draft a valid contract for a MongoDB source. A Postgres draft's prompt is unchanged.
+- The drafter refuses a prompt that, with the longest answer, doesn't fit the endpoint's context window
+  or its tokens-per-minute limit, instead of letting a local server cut it short.
+- **A target DDL for an empty target.** When the target has no tables, a drafted contract names
+  `ddl/<name>/`, and after the contract is approved a model drafts the `CREATE TABLE`, index and
+  constraint statements from it (`amigo draft-ddl <name>`, or **Draft the DDL** on the Contracts page;
+  `POST /api/drafts/{name}/ddl`). The model sees the contract's table and column names, never its
+  mappings. The draft is checked against an allowlist of statements and built in a rolled-back scratch
+  schema on staging, then reviewed on its own screen and approved separately by an approver
+  (`POST /api/drafts/{name}/ddl/approve`, `amigo contract approve <name> --ddl`, audited as
+  `ddl_approved`). A run needs both approvals. See [docs/target-ddl.md](docs/target-ddl.md).
+- The first cutover into a target with no live schema renames `app_next` to `app`; rolling it back is
+  refused, since there is no `app_prev`.
+
+- **Review, approve and lock a contract.** A **Contracts** page and a **Review** screen show a draft as a
+  diff against the approved contract, grouped by table, with the model's reason for each item. A person
+  accepts, edits or removes each item, answers the open questions and edits the task; a second person
+  with the approver role approves (`GET/PUT/DELETE /api/drafts/{name}`, `POST /api/drafts/{name}/approve`,
+  all audited). Approval writes `configs/<name>.toml` and `tasks/<name>.md` and records the SHA-256 of
+  the config, the parsed checker config, the target DDL and the task. `amigo contract approve` and
+  `amigo contract status` do the same from the command line. See [docs/review.md](docs/review.md).
+- Setup's checklist gains **Describe the migration** and **Review and approve the contract**; the Review
+  screen has its own tour.
+- **`amigo draft --goal "..."`** and **`POST /api/drafts`** (operator and up, audited): a model drafts
+  the whole contract from the source schema, the target schema, the source profile and a goal. It
+  writes `configs/<name>.draft.toml` (every item with a one-line `why`, plus open questions) and
+  `tasks/<name>.draft.md`. The draft is validated against the checker's config model; on errors the
+  model gets them back once and one more try. Columns that read tagged or personal-looking source
+  columns are always tagged. Tokens and cost are recorded; `--max-cost` (default $2.00) caps it. See
+  [docs/drafting.md](docs/drafting.md).
+- **A stripped profile for endpoints not marked `internal`**: tagged and personal-looking columns go
+  with name and type only, and top values not at all. Tagged columns are stripped for every endpoint.
+  The personal-looking name patterns now live in one place, `amigo/personal.py`.
+- **Switch the source between PostgreSQL and MongoDB on the Setup page** (`PUT /api/setup/source`,
+  admin only, audited). Only the `[source]` table of the checker config changes; switching clears the
+  saved source login.
+- **`amigo reject <run_id>`**: the run page's Reject from the command line, for an orchestrated run or a
+  verified `amigo load`. You sign in as an Amigo user with the approver role, separation of duties
+  applies, and the rejection is audited the same way. A verified load is no longer stuck: before, only
+  a cutover could clear it.
+- The run page shows tokens and cost while a run is going, not only at the end.
+- **`amigo profile`** (and `POST /api/profile`, `GET /api/profile`): profiles the source through its
+  read-only login, with no model: row counts, NULL rates, distinct counts, min and max of numbers and
+  dates, text lengths and shapes, key candidates, catalog and likely foreign keys with orphan counts,
+  MongoDB field paths with type counts, and suggested invariants. Large tables are sampled and say so.
+  No text values by default (the min and max of numbers and dates are real values). Top values only
+  when an admin turns on `profile-top-values`. Before a profile reaches a model, tagged columns are cut
+  to name and type; for non-internal endpoints personal-looking columns are too, and top values are
+  removed.
+  Saved in the project's `profiles/` folder ([docs/profile.md](docs/profile.md)).
+- **MigrationBench datasets** (`bench/`): demo-planted, Pagila, Chinook and a MongoDB collection
+  built from Pagila, each loaded into the compose databases with one command (`make bench-load`;
+  downloads pinned by commit and SHA-256, upstream data not committed), with planted bad rows and a
+  hidden reference contract whose hand-written transforms pass every check (`make bench-reference`).
+  Each dataset's task description and target DDL live under `bench/datasets/<name>/`; `bench/reference/`
+  holds only the answer key (checker config and transforms), and nothing in it reaches a prompt.
+
+### Fixed
+
+- **Security: a profile showed the min and max of tagged number and date columns.** `GET /api/profile`
+  returned them to any role, and `POST /api/profile` to operators. The profiler now computes nothing from
+  a tagged column (name and type only), and both endpoints cut tagged columns, by every contract's tags,
+  from a profile saved before the tag.
+- **Security: a target DDL could hide statements from its check.** The allow-list read `E'\''` as an
+  unfinished string, so statements after it (a `COMMIT`, then `DROP` or `GRANT`) passed the check, and
+  the engine ran the file's whole text as one query: an operator saving a DDL draft, or a model drafting
+  one, could run SQL with the staging write login before anyone approved it. The check now reads the
+  files with Postgres's own parser (pglast) and refuses transaction control; the engine runs exactly the
+  parsed statements, one call each over the extended protocol, on every path; and the scratch build
+  stops, and drops its schema, if a statement ever ended its transaction. Invariant queries and the
+  bench's comparison queries are also sent one statement at a time.
+- The Setup page overflowed on a phone, and its "Done" badge failed colour contrast in light mode.
+
 ## [0.2.0] - 2026-12-22
 
 Amigo is now something you can install and point at your own databases: a
@@ -278,6 +416,7 @@ approves.
 - The checker verifies that first and last names join back to the full name,
   but not where the split happens.
 
-[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kunal768/amigo-migrate/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/kunal768/amigo-migrate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kunal768/amigo-migrate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kunal768/amigo-migrate/releases/tag/v0.1.0

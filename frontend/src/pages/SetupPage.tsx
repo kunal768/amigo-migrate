@@ -3,10 +3,10 @@ import { Link, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
-  ArrowLeft, ArrowRight, BookOpen, Bot, Circle, CircleCheck, CircleX, Database, KeyRound, Loader2, Lock, Play, Plus, Table2,
+  ArrowLeft, ArrowRight, BookOpen, Bot, Circle, CircleCheck, CircleX, Database, KeyRound, Loader2, Lock, Play, Plus, ShieldCheck, Table2,
 } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
-import { useOnboarding, stepHint, type Onboarding, type StepId } from "@/lib/onboarding"
+import { useOnboarding, sourceOf, stepHint, type Onboarding, type SourceInfo, type StepId } from "@/lib/onboarding"
 import { useMe } from "@/components/AppShell"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label"
 import { Select, Switch } from "@/components/form"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { DraftForm } from "@/components/DraftForm"
 
 const DOCS = "https://github.com/kunal768/amigo-migrate/blob/main/docs"
 const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Something went wrong")
@@ -21,11 +22,13 @@ const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "So
 const STEPS: { id: StepId; label: string; icon: typeof Database }[] = [
   { id: "connections", label: "Databases", icon: Database },
   { id: "model", label: "Model", icon: Bot },
-  { id: "tables", label: "Tables", icon: Table2 },
+  { id: "describe", label: "Describe", icon: Table2 },
+  { id: "contract", label: "Approve", icon: ShieldCheck },
   { id: "first_run", label: "First run", icon: Play },
 ]
 
-/** The guided setup: connect databases, choose and test a model, check the tables, start a dry run. */
+/** The guided setup: connect databases, choose and test a model, describe the migration, approve the contract,
+ *  start a dry run. */
 export function SetupPage() {
   const { data: me } = useMe()
   const onboarding = useOnboarding()
@@ -43,7 +46,7 @@ export function SetupPage() {
       <div className="max-w-3xl">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Set up Amigo</h1>
         <p className="mt-2 text-[15px] text-muted-foreground">
-          Four steps before the first run. Everything you enter is saved in this project's <code className="font-mono text-[13px]">.env</code> and
+          Five steps before the first run. Everything you enter is saved in this project's <code className="font-mono text-[13px]">.env</code> and
           config files on the server, and you can change it here later.
         </p>
       </div>
@@ -52,8 +55,8 @@ export function SetupPage() {
           You can see where setup stands. Changing it needs the admin role, so ask an admin to finish the open steps.
         </p>
       )}
-      <div className="mt-6 grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <nav aria-label="Setup steps" data-tour="setup-steps">
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <nav aria-label="Setup steps" data-tour="setup-steps" className="min-w-0">
           <ol className="flex gap-2 overflow-x-auto lg:flex-col">
             {STEPS.map((s, i) => {
               const step = onboarding.data?.steps.find((x) => x.id === s.id)
@@ -78,7 +81,8 @@ export function SetupPage() {
             <>
               {current === "connections" && <DatabasesStep data={onboarding.data} admin={!!admin} />}
               {current === "model" && <ModelStep admin={!!admin} />}
-              {current === "tables" && <TablesStep data={onboarding.data} />}
+              {current === "describe" && <DescribeStep data={onboarding.data} />}
+              {current === "contract" && <ContractStep data={onboarding.data} />}
               {current === "first_run" && <FirstRunStep data={onboarding.data} />}
               <div className="mt-6 flex items-center justify-between gap-3 border-t border-border pt-4">
                 {index > 0 ? <Button variant="outline" size="lg" onClick={() => go(STEPS[index - 1].id)}><ArrowLeft /> Back</Button> : <span />}
@@ -102,7 +106,7 @@ function StepIntro({ title, children, done, hint }: { title: string; children: R
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-xl font-semibold">{title}</h2>
         {done !== undefined && (
-          <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", done ? "bg-ok/10 text-ok" : "bg-muted text-muted-foreground")}>
+          <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", done ? "bg-ok-soft text-foreground" : "bg-muted text-muted-foreground")}>
             {done ? "Done" : "To do"}
           </span>
         )}
@@ -173,8 +177,7 @@ function Supported({ sourceKind, config }: { sourceKind: string; config: string 
       </dl>
       <p className="mt-2 text-[13px] text-muted-foreground">
         This project reads from <strong className="text-foreground">{sourceKind === "mongodb" ? "MongoDB" : "PostgreSQL"}</strong>, as{" "}
-        <code className="font-mono text-[12px]">configs/{config}.toml</code> says. To switch, set{" "}
-        <code className="font-mono text-[12px]">[source] kind = "{sourceKind === "mongodb" ? "postgres" : "mongodb"}"</code> there.{" "}
+        <code className="font-mono text-[12px]">configs/{config}.toml</code> says. An admin can switch it on the Source card.{" "}
         <a className="text-primary underline underline-offset-2" href={`${DOCS}/mongodb.md`} target="_blank" rel="noreferrer">MongoDB sources</a>
       </p>
     </section>
@@ -183,8 +186,8 @@ function Supported({ sourceKind, config }: { sourceKind: string; config: string 
 
 function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
   const step = data.steps.find((s) => s.id === "connections")!
-  const tables = data.steps.find((s) => s.id === "tables")!.detail as { config?: string; source_kind?: string }
-  const kind = tables.source_kind ?? "postgres"
+  const source = sourceOf(data)
+  const kind = source.kind
   const conns = useQuery({ queryKey: ["admin-conns"], queryFn: () => api.get<Conn[]>("/admin/connections"), enabled: admin })
   const dbs = databases(kind)
   return (
@@ -192,7 +195,7 @@ function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
       <StepIntro title="Connect your databases" done={step.done} hint={stepHint(step)}>
         <p>Three databases: the source you migrate from, staging for dry runs, and the target where the data goes. They can live on one server or on several.</p>
       </StepIntro>
-      <Supported sourceKind={kind} config={tables.config ?? "migration"} />
+      <Supported sourceKind={kind} config={source.config} />
       {!admin && (
         <ul className="space-y-2">
           {dbs.map((db) => {
@@ -209,14 +212,70 @@ function DatabasesStep({ data, admin }: { data: Onboarding; admin: boolean }) {
       {admin && conns.isLoading && <Skeleton className="h-64" />}
       {admin && conns.data && (
         <div className="space-y-3">
-          {dbs.map((db) => <DatabaseCard key={db.id} db={db} conns={conns.data} />)}
+          {dbs.map((db) => <DatabaseCard key={`${db.id}-${kind}`} db={db} conns={conns.data}
+            source={db.id === "source" ? source : undefined} />)}
         </div>
       )}
     </div>
   )
 }
 
-function DatabaseCard({ db, conns }: { db: Db; conns: Conn[] }) {
+/** The Source card's engine choice: PostgreSQL or MongoDB (with its database). Saved in the project's checker config. */
+function SourceKind({ source }: { source: SourceInfo }) {
+  const qc = useQueryClient()
+  const [choice, setChoice] = useState<SourceInfo["kind"]>(source.kind)
+  const [database, setDatabase] = useState(source.database ?? "")
+  const switching = choice !== source.kind
+  const changed = switching || (choice === "mongodb" && database.trim() !== (source.database ?? ""))
+  const save = useMutation({
+    mutationFn: () => api.put<{ kind: string; cleared_login: string[]; config_error: string | null }>("/setup/source",
+      { kind: choice, database: choice === "mongodb" ? database.trim() : undefined }),
+    onSuccess: (r) => {
+      for (const key of ["onboarding", "admin-conns", "catalog"]) qc.invalidateQueries({ queryKey: [key] })
+      toast.success(r.kind === "mongodb" ? `The source is now MongoDB, database ${database.trim()}.` : "The source is now PostgreSQL.")
+      if (r.config_error) toast.warning("The tables in the checker config are written for the other kind of source. The Describe step says what to change.")
+    },
+    onError: fail,
+  })
+  const options = [{ id: "postgres", label: "PostgreSQL" }, { id: "mongodb", label: "MongoDB" }] as const
+  return (
+    <form className="space-y-3 border-t border-border p-4" data-testid="source-kind" onSubmit={(e) => { e.preventDefault(); if (changed) save.mutate() }}>
+      <div className="flex flex-wrap items-center gap-3">
+        <span id="source-kind-label" className="text-[13px] font-medium">Reads from</span>
+        <div role="radiogroup" aria-labelledby="source-kind-label" className="inline-flex rounded-lg border border-border p-0.5">
+          {options.map((o) => (
+            <label key={o.id} className={cn("cursor-pointer rounded-md px-3 py-1.5 text-[13px] has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+              choice === o.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
+              <input type="radio" name="source-kind" value={o.id} checked={choice === o.id} onChange={() => setChoice(o.id)} className="sr-only" />
+              {o.label}
+            </label>
+          ))}
+        </div>
+        {choice === "mongodb" && (
+          <div className="flex items-center gap-2">
+            <Label htmlFor="source-database" className="text-[13px]">Database</Label>
+            <Input id="source-database" value={database} onChange={(e) => setDatabase(e.target.value)} className="h-9 w-44 font-mono" autoComplete="off" spellCheck={false} placeholder="shop" />
+          </div>
+        )}
+      </div>
+      {changed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/60 p-3 text-[13px]">
+          <p className="min-w-0 flex-1">
+            {switching
+              ? <>Switching changes <code className="font-mono text-[12px]">[source]</code> in <code className="font-mono text-[12px]">configs/{source.config}.toml</code> and clears the saved source login, so you connect and test the new one.</>
+              : <>Saves the database name in <code className="font-mono text-[12px]">configs/{source.config}.toml</code>.</>}
+          </p>
+          <Button type="submit" disabled={save.isPending || (choice === "mongodb" && !database.trim())}>
+            {save.isPending && <Loader2 className="animate-spin" />} {switching ? `Switch to ${choice === "mongodb" ? "MongoDB" : "PostgreSQL"}` : "Save database"}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => { setChoice(source.kind); setDatabase(source.database ?? "") }}>Cancel</Button>
+        </div>
+      )}
+    </form>
+  )
+}
+
+function DatabaseCard({ db, conns, source }: { db: Db; conns: Conn[]; source?: SourceInfo }) {
   const qc = useQueryClient()
   const slots = db.logins.map((l) => conns.find((c) => c.name === l.slot)).filter((c): c is Conn => !!c)
   const configured = slots.length === db.logins.length && slots.every((c) => c.configured && !c.invalid)
@@ -276,6 +335,7 @@ function DatabaseCard({ db, conns }: { db: Db; conns: Conn[] }) {
           </Button>
         </div>
       </div>
+      {source && <SourceKind source={source} />}
       {shown.length > 0 && !open && <div className="space-y-2 px-4 pb-4">{shown.map(([slot, r]) => <LoginResult key={slot} label={db.logins.find((l) => l.slot === slot)!.label} result={r} />)}</div>}
       {open && (
         <form className="space-y-4 border-t border-border p-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
@@ -356,7 +416,7 @@ function ModelStep({ admin }: { admin: boolean }) {
   const step = data!.steps.find((s) => s.id === "model")!
   const eps = useQuery({ queryKey: ["admin-endpoints"], queryFn: () => api.get<{ default_endpoint: string; endpoints: Record<string, Endpoint> }>("/admin/endpoints"), enabled: admin })
   const [adding, setAdding] = useState(false)
-  const tables = data!.steps.find((s) => s.id === "tables")!.detail as { config?: string }
+  const tables = data!.steps.find((s) => s.id === "describe")!.detail as { config?: string }
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api.get<Catalog>("/catalog"), retry: false })
   const sensitive = catalog.data?.configs.find((c) => c.name === tables.config)?.sensitive ? tables.config ?? null : null
   const choose = useMutation({
@@ -504,45 +564,82 @@ function unique(name: string, existing: string[]) {
 
 interface Catalog { configs: { name: string; title?: string; error?: string; sensitive?: boolean; tables?: { name: string; source_table: string; estimated_rows: number | null; columns: { name: string; sensitive: boolean }[] }[] }[] }
 
-function TablesStep({ data }: { data: Onboarding }) {
-  const step = data.steps.find((s) => s.id === "tables")!
-  const d = step.detail as { config: string; tables: number; error: string | null; source_kind: string }
+function DescribeStep({ data }: { data: Onboarding }) {
+  const step = data.steps.find((s) => s.id === "describe")!
+  const d = step.detail as { config: string; tables: number; error: string | null; source_kind: string; draft: boolean; example?: boolean }
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api.get<Catalog>("/catalog"), retry: false })
   const cfg = catalog.data?.configs.find((c) => c.name === d.config)
   return (
-    <div data-tour="setup-tables">
-      <StepIntro title="Describe the tables to migrate" done={step.done} hint={stepHint(step)}>
+    <div data-tour="setup-describe">
+      <StepIntro title="Describe the migration" done={step.done} hint={stepHint(step)}>
         <p>
-          The checker config lists each table, its key, how source columns map to target columns, and the rules that must hold (an invariant,
-          such as "order totals match"). It lives in <code className="font-mono text-[13px]">configs/{d.config}.toml</code> in your project.
+          Say in plain words what should move and what the rules are. A model drafts the contract: the checker config (tables, keys, how source
+          columns map to target columns, quarantine rules, invariants) and the task description the transform model gets.
         </p>
-        <p>It's the checker's contract, not a prompt, so it's written by a person and reviewed like code. <a className="text-primary underline underline-offset-2" href={`${DOCS}/config.md`} target="_blank" rel="noreferrer">How to write one</a></p>
+        <p>The draft is for review, not for running. You check it on the next step. <a className="text-primary underline underline-offset-2" href={`${DOCS}/drafting.md`} target="_blank" rel="noreferrer">How drafting works</a></p>
       </StepIntro>
       {d.error && (
-        <div role="alert" className="rounded-lg border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-3 text-[13px]">
+        <div role="alert" className="mb-4 rounded-lg border border-bad/30 border-l-4 border-l-bad bg-bad/[0.06] p-3 text-[13px]">
           <p className="font-medium">configs/{d.config}.toml has an error</p>
           <pre className="mt-1 font-mono text-[12px] whitespace-pre-wrap">{d.error}</pre>
         </div>
       )}
-      {cfg?.tables && (
-        <ul className="space-y-2">
-          {cfg.tables.map((t) => (
-            <li key={t.name} className="rounded-lg border border-border bg-card p-3">
-              <p className="font-mono text-[13px]">{t.source_table} → {t.name}</p>
-              <p className="mt-1 flex flex-wrap gap-1">
-                {t.columns.map((c) => (
-                  <span key={c.name} className={cn("inline-flex items-center gap-1 rounded border px-1.5 font-mono text-[11px]", c.sensitive ? "border-warn/40" : "border-border text-muted-foreground")}>
-                    {c.sensitive && <Lock className="size-3 text-warn" aria-label="sensitive" />}{c.name}
-                  </span>
-                ))}
-              </p>
-            </li>
-          ))}
-        </ul>
+      {d.draft ? (
+        <div className="rounded-lg border border-border bg-card p-4 text-[14px]">
+          <p>A draft of <span className="font-mono">{d.config}</span> is waiting for review.</p>
+          <Link to={`/contracts/${d.config}`} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>Review the draft</Link>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-border bg-card p-4"><DraftForm defaultName={d.config} /></div>
       )}
-      <p className="mt-4 text-[13px] text-muted-foreground">
-        Mark columns that hold personal data as sensitive in <Link to="/admin/tags" className="text-primary underline underline-offset-2">Admin, Tags</Link>. Their values never reach a model.
-      </p>
+      {cfg?.tables && !d.error && (
+        <>
+          <h3 className="mt-5 mb-2 text-[14px] font-medium">
+            {d.example ? <>The example <span className="font-mono">amigo init</span> wrote in configs/{d.config}.toml (a draft replaces it)</> : <>The contract now: configs/{d.config}.toml</>}
+          </h3>
+          <ul className="space-y-2">
+            {cfg.tables.map((t) => (
+              <li key={t.name} className="rounded-lg border border-border bg-card p-3">
+                <p className="font-mono text-[13px]">{t.source_table} → {t.name}</p>
+                <p className="mt-1 flex flex-wrap gap-1">
+                  {t.columns.map((c) => (
+                    <span key={c.name} className={cn("inline-flex items-center gap-1 rounded border px-1.5 font-mono text-[11px]", c.sensitive ? "border-warn/40" : "border-border text-muted-foreground")}>
+                      {c.sensitive && <Lock className="size-3 text-warn" aria-label="sensitive" />}{c.name}
+                    </span>
+                  ))}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ContractStep({ data }: { data: Onboarding }) {
+  const step = data.steps.find((s) => s.id === "contract")!
+  const d = step.detail as { config: string; task: string; draft: boolean; approved: boolean; approved_by?: string; problem?: string; ddl_pending?: boolean; ddl_draft?: boolean }
+  return (
+    <div data-tour="setup-contract">
+      <StepIntro title="Review and approve the contract" done={step.done} hint={stepHint(step)}>
+        <p>
+          On the Review screen you see the draft item by item, with the model's reason for each, against the contract approved now (if any).
+          Accept, edit or remove each item, answer the open questions and edit the task description.
+        </p>
+        <p>An approver other than the person who asked for the draft approves it. Runs use only an approved contract whose files still match.</p>
+        <p>If the target has no tables yet, the tables are drafted from the approved contract next, and approved on their own.</p>
+      </StepIntro>
+      <div className="rounded-lg border border-border bg-card p-4 text-[14px]">
+        {d.draft
+          ? <><p>The draft of <span className="font-mono">{d.config}</span> is waiting.</p><Link to={`/contracts/${d.config}`} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>Review the draft</Link></>
+          : d.ddl_pending
+            ? <><p>The contract is approved. The target has no tables yet: {d.ddl_draft ? "its DDL draft is waiting for review." : "draft its DDL from the approved contract."}</p>
+                <Link to={d.ddl_draft ? `/contracts/${d.config}/ddl` : "/contracts"} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>{d.ddl_draft ? "Review the DDL" : "Draft the DDL"}</Link></>
+          : d.approved
+            ? <p><span className="font-mono">configs/{d.config}.toml</span> and <span className="font-mono">tasks/{d.task}.md</span> are approved{d.approved_by && <> by {d.approved_by}</>}.</p>
+            : <><p>{d.problem}</p><Link to="/contracts" className={cn(buttonVariants({ size: "sm", variant: "outline" }), "mt-2")}>Contracts</Link></>}
+      </div>
     </div>
   )
 }

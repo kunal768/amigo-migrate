@@ -71,16 +71,89 @@ def text_tool_call(latency: float, tokens: tuple[int, int]):
 
 
 def private_configs(work: Path) -> tuple[Path, Path]:
-    """Copies of configs/ and the endpoint fixture, so admin edits in the tests
+    """Copies of configs/, tasks/ and the endpoint fixture, so admin edits and approved drafts in the tests
     never touch the repo. Seed paths are made absolute."""
-    configs = work / "configs"
+    configs, tasks = work / "configs", work / "tasks"
     configs.mkdir()
+    tasks.mkdir()
     for f in (REPO / "configs").glob("*.toml"):
         if f.stem != "models":
             (configs / f.name).write_text(f.read_text().replace('"../seed/', f'"{REPO}/seed/'))
+    for f in (REPO / "tasks").glob("*.md"):
+        (tasks / f.name).write_text(f.read_text())
     models = work / "models.toml"
     models.write_text(MODELS.read_text())
     return configs, models
+
+
+def approve_contracts(state_db: Path, configs: Path) -> None:
+    """The seeded contracts, approved by april as `amigo contract approve` records it: runs use only those."""
+    from amigo import contracts
+    from amigo.orchestrator.store import Store
+
+    store = Store(state_db)
+    for name, task in (("demo", "demo"), ("demo_untagged", "demo"), ("shop_mongo", "shop_mongo")):
+        if store.latest_approval(str((configs / f"{name}.toml").resolve())) is None:
+            contracts.record(store, configs / f"{name}.toml", configs.parent / "tasks" / f"{task}.md", "april", via="cli")
+
+
+DRAFT_GOAL = ("Move customers and orders from legacy into app. Amounts become integer cents, and orders whose "
+              "customer is missing go to quarantine.")
+
+
+def seed_draft(state_db: Path, configs: Path, models: Path) -> None:
+    """A draft of `demo` waiting for review, asked for by oscar: the Review screen shows it against the approved
+    demo contract. Drafted through the real drafter, with the stub's answer (tests/fixtures/draft_demo.json)."""
+    from amigo import drafts, profile, review
+    from amigo.checker.config import load_config
+    from amigo.drafter import draft
+    from amigo.models import Completion, load_endpoints
+    from amigo.models.fake import FakeModelClient
+    from amigo.orchestrator.store import Store
+
+    cfg = load_config(configs / "demo.toml")
+    endpoint = load_endpoints(str(models)).endpoints["stub-drafter"]
+    ddl = drafts.relative_ddl({k: getattr(cfg.target_ddl, k) for k in drafts.DDL_FILES}, configs)
+    inputs = drafts.gather(DRAFT_GOAL, profile.source_from_config(cfg), "app", ddl, profile.hidden_columns(cfg), False)
+    answer = "```json\n" + (REPO / "tests" / "fixtures" / "draft_demo.json").read_text() + "\n```"
+    result = draft(inputs, FakeModelClient([Completion(text=answer, input_tokens=9120, output_tokens=2210, latency_s=0.1)]),
+                   endpoint)
+    config_path, _ = drafts.write(result, "demo", configs, configs.parent / "tasks", drafts.header(DRAFT_GOAL, endpoint, result))
+    store = Store(state_db)
+    store.set_draft_request("demo", "oscar", DRAFT_GOAL, endpoint.name, result.usage, review.drafted_contract(config_path))
+    store.add_audit("oscar", "operator", "drafted", None, {"name": "demo", "endpoint": endpoint.name, **result.usage})
+
+
+def seed_ddl_draft(state_db: Path, configs: Path, models: Path) -> None:
+    """demo_first: the demo contract pointed at a target DDL that doesn't exist yet (ddl/demo_first/), approved
+    by april, with its DDL drafted for oscar through the real DDL drafter and its checks (the stub's answer,
+    tests/fixtures/ddl_demo.json), waiting for review: the DDL Review screen and the Target DDL section."""
+    from amigo import contracts, drafts, profile
+    from amigo.checker.config import load_config
+    from amigo.drafter.ddl import draft_ddl
+    from amigo.models import Completion, load_endpoints
+    from amigo.models.fake import FakeModelClient
+    from amigo.orchestrator.store import Store
+
+    planned = drafts.planned_ddl(configs.parent, "demo_first")
+    text = (configs / "demo.toml").read_text()
+    for key, path in planned.items():
+        text = re.sub(rf'^{key} = ".*"$', f'{key} = "{path}"', text, flags=re.MULTILINE)
+    (configs / "demo_first.toml").write_text(text)
+    store = Store(state_db)
+    contracts.record(store, configs / "demo_first.toml", configs.parent / "tasks" / "demo.md", "april", via="cli")
+    cfg = load_config(configs / "demo_first.toml")
+    endpoint = load_endpoints(str(models)).endpoints["stub-ddl"]
+    inputs = drafts.ddl_inputs(cfg, (configs.parent / "tasks" / "demo.md").read_text(), {}, "Money as bigint cents.",
+                               profile.source_from_config(cfg), profile.hidden_columns(cfg), False)
+    answer = "```json\n" + (REPO / "tests" / "fixtures" / "ddl_demo.json").read_text() + "\n```"
+    result = draft_ddl(inputs, FakeModelClient([Completion(text=answer, input_tokens=6480, output_tokens=930, latency_s=0.1)]),
+                       endpoint, check=drafts.ddl_check(inputs.tables))
+    drafts.write_ddl_draft(result.files, configs.parent, "demo_first")
+    store.set_ddl_request("demo_first", "oscar", endpoint.name, result.usage,
+                          {"reasons": result.reasons, "open_questions": result.open_questions}, result.files)
+    store.add_audit("oscar", "operator", "ddl_drafted", None, {"contract": "demo_first", "endpoint": endpoint.name,
+                                                               "attempts": result.attempts, **result.usage})
 
 
 def seed_users(state_db: Path) -> None:
@@ -104,6 +177,7 @@ def seed(state_db: Path, configs: Path, models: Path) -> dict:
     auth = AuthStore(state_db)
     for user, roles in USERS.items():
         auth.create_user(user, PASSWORD, roles)
+    approve_contracts(state_db, configs)
     store = Store(state_db)
     audit = store.add_audit
 
@@ -111,7 +185,8 @@ def seed(state_db: Path, configs: Path, models: Path) -> dict:
         fake = FakeModelClient(script)
         orch = Orchestrator(store, client_factory=lambda ep: fake)
         run_id = orch.start(RunOptions(config_path=str(configs / f"{config}.toml"), models_path=str(models),
-                                       started_by=started_by, **opts))
+                                       task_path=str(configs.parent / "tasks" / "demo.md"), started_by=started_by,
+                                       **opts))
         r = store.get_run(run_id)
         audit(started_by, "operator", "run_started", run_id, {"config": config, "endpoint": r["endpoint"],
               "policy": r["policy"], "dry_run": bool(r["dry_run"]), "config_hash": r["config_hash"]})
@@ -168,16 +243,70 @@ def seed(state_db: Path, configs: Path, models: Path) -> dict:
                           started_by="oscar")["id"]
     print(f"seeded {evaluation}", flush=True)
 
+    seed_draft(state_db, configs, models)
+    seed_ddl_draft(state_db, configs, models)
+
     return {"rolled_back": rolled, "tool_text": tool_text, "failed": failed, "dry": dry, "awaiting": awaiting,
-            "evaluation": evaluation, "password": PASSWORD}
+            "evaluation": evaluation, "password": PASSWORD,
+            # Setup's source switch clears the saved source login; the test reconnects it with this.
+            # The local Docker reader's URL; .seed.json is git-ignored.
+            "source_url": os.environ.get("SOURCE_DSN", "")}
+
+
+DSN_SLOTS = {"source": "SOURCE_DSN", "staging": "STAGING_DSN", "staging_read": "STAGING_READ_DSN",
+             "target_read": "TARGET_READ_DSN", "target_write": "TARGET_WRITE_DSN"}
+
+
+def serve_fresh(work: Path, state_db: Path, args) -> int:
+    """A project made by `amigo init`, with the target's DDL put in ddl/ (as its README asks) and nothing else:
+    no connection saved, no contract. The models file is the test fixture's, kept outside the project's
+    configs/ (the stub server is reachable only through test-only endpoint configs)."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    from amigo import settings
+    from amigo.checker.config import load_config
+    from amigo.engine.dev import reset_target
+    from amigo.project import init_project
+
+    folder = work / "acme"
+    if not folder.exists():
+        init_project(folder, "acme")
+        for name in ("schema", "indexes", "constraints"):
+            (folder / "ddl" / f"{name}.sql").write_text((REPO / "seed" / f"target_{name}.sql").read_text())
+        reset_target(load_config(REPO / "configs" / "demo.toml"))
+        # What a person types on the Setup page, from the development databases: kept in the scratch folder.
+        logins = {slot: conninfo_to_dict(os.environ[env]) for slot, env in DSN_SLOTS.items()}
+        (work / "connections.json").write_text(json.dumps(logins, indent=2))
+        seed_users(state_db)
+    for env in DSN_SLOTS.values():  # the server starts with no connection: Setup connects them
+        os.environ.pop(env, None)
+    models = work / "models.toml"
+    models.write_text(MODELS.read_text().replace('default_endpoint = "vllm-internal"', 'default_endpoint = "stub"'))
+    (work / "expected.json").write_text(json.dumps({}, indent=2))
+
+    from stub_model import make_server
+
+    stub = make_server(args.stub_port, ["correct"])
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+
+    import uvicorn
+
+    from amigo.api.app import create_app
+
+    settings.PROJECT_ROOT = folder
+    app = create_app(state_db=state_db, models_path=models, configs_dir=folder / "configs",
+                     tasks_dir=folder / "tasks", ui_dist=REPO / "frontend" / "dist")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--seed-file", default=str(REPO / "frontend" / "e2e" / ".seed.json"))
-    ap.add_argument("--seed", choices=["full", "users"], default="full",
-                    help="full: five seeded runs; users: only the users (recordings)")
+    ap.add_argument("--seed", choices=["full", "users", "fresh"], default="full",
+                    help="full: five seeded runs; users: only the users (recordings); fresh: a new `amigo init` "
+                         "project with no connections saved, and only the users (the goal-to-cutover recording)")
     ap.add_argument("--work-dir", help="reuse this directory (state DB, configs) instead of a fresh temp dir")
     ap.add_argument("--stub-port", type=int, default=STUB_PORT)
     args = ap.parse_args()
@@ -185,6 +314,8 @@ def main() -> int:
     work.mkdir(parents=True, exist_ok=True)
     state_db = work / "state.sqlite"
     os.environ["AMIGO_STATE_DB"] = str(state_db)
+    if args.seed == "fresh":
+        return serve_fresh(work, state_db, args)
     if (work / "configs").exists():
         configs, models = work / "configs", work / "models.toml"
     else:
@@ -201,6 +332,7 @@ def main() -> int:
             reset_target(load_config(REPO / "configs" / "demo.toml"))
             (work / ".target-reset").touch()
         seed_users(state_db)
+        approve_contracts(state_db, configs)
 
     # The stub model for runs started from the UI: correct SQL; the sabotage path
     # (chosen per run) submits planted bug 1 on attempt 1.
@@ -211,9 +343,13 @@ def main() -> int:
 
     import uvicorn
 
+    # Connections saved from the UI (Setup) go to this scratch folder's .env, never the checkout's.
+    from amigo import settings
     from amigo.api.app import create_app
 
-    app = create_app(state_db=state_db, models_path=models, configs_dir=configs, ui_dist=REPO / "frontend" / "dist")
+    settings.PROJECT_ROOT = work
+    app = create_app(state_db=state_db, models_path=models, configs_dir=configs, tasks_dir=work / "tasks",
+                     ui_dist=REPO / "frontend" / "dist")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 

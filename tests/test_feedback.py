@@ -115,6 +115,32 @@ def test_no_config_expression_reaches_a_prompt(policy, cfg, engine_findings, rep
         assert not leaked, f"{name} under {policy} leaks config expressions: {leaked}"
 
 
+def drafted_config():
+    """A drafted contract for the demo (the stub drafter's answer, validated as the drafter does)."""
+    from amigo.drafter import DraftInputs, validate
+    from amigo.orchestrator.schema import read_schema
+
+    with psycopg.connect(settings.source_dsn(), autocommit=True) as conn:
+        source = read_schema(conn, "legacy")
+    ddl = REPO / "bench" / "datasets" / "demo-planted" / "ddl"
+    inputs = DraftInputs(goal="", source_schema=source, profile={}, target_ddl={
+        "schema_file": ddl / "schema.sql", "indexes_file": ddl / "indexes.sql", "constraints_file": ddl / "constraints.sql"})
+    answer = (REPO / "tests" / "fixtures" / "draft_demo.json").read_text()
+    return validate(f"```json\n{answer}\n```", inputs).config
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_no_drafted_config_expression_reaches_a_prompt(policy, engine_findings, report_findings):
+    """A drafted config counts as a config from configs/ (CLAUDE.md): the same test, on a draft."""
+    drafted = drafted_config()
+    exprs = config_expressions(drafted)
+    assert len(exprs) > 20
+    for name, findings in all_findings(engine_findings, report_findings):
+        text = squash(render(findings, policy, drafted))
+        leaked = sorted(e for e in exprs if re.search(rf"(?<![\w.]){re.escape(e)}(?![\w])", text))
+        assert not leaked, f"{name} under {policy} leaks drafted config expressions: {leaked}"
+
+
 @pytest.mark.parametrize("policy", POLICIES)
 def test_no_tagged_value_reaches_a_prompt_under_any_policy(policy, cfg, engine_findings, report_findings):
     raw = tagged_raw_values(all_findings(engine_findings, report_findings))

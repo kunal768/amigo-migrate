@@ -23,6 +23,20 @@ DATABASES = {"target": settings.target_read_dsn, "staging": settings.staging_rea
 FINAL = {"PASSED", "FAILED", "ERROR"}
 
 
+def load_run_id(store: Store, run_id: str | None) -> str | None:
+    """The run id the quarantine table holds: an orchestrated run (`mig-...`) quarantines rows under its
+    load's engine run id, so look that up; any other id (an `amigo load`, another tool's) is used as is."""
+    if not run_id or not run_id.startswith("mig-"):
+        return run_id
+    try:
+        run = store.get_run(run_id)
+    except LookupError:
+        raise ValueError(f"no run {run_id}") from None
+    if not run.get("load_run_id"):
+        raise ValueError(f"run {run_id} has not loaded the target, so it quarantined nothing there")
+    return run["load_run_id"]
+
+
 def create(store: Store, config_path: str, db: str, schema: str, quarantine_table: str | None,
            quarantine_run_id: str | None, started_by: str) -> str:
     if db not in DATABASES:

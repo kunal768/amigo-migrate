@@ -90,8 +90,8 @@ def load(
         blocking = ledger.blocking_runs(dst, cfg.target_schema)
         if blocking:
             raise EngineError(
-                f"{cfg.target_schema} belongs to an unfinished run {blocking}: "
-                "resume, finalize, cut over or abandon it first"
+                f"{cfg.target_schema} belongs to an unfinished run {blocking}: resume or abandon a loading "
+                "run; finalize a loaded one; cut over or reject a verified one (amigo cutover / amigo reject)"
             )
         chunks, cfg = _plan(src, cfg, mode)
         ddl.recreate_shadow_schema(dst, cfg.target_ddl.schema_file, cfg.target_schema)

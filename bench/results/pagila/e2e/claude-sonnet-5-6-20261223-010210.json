@@ -1,0 +1,389 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-052e056a49da",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T01:02:10+00:00",
+ "finished_at": "2026-12-23T01:05:29+00:00",
+ "dataset": {
+  "name": "pagila",
+  "fingerprint": "4894c89756ff377ff789a5c84c4a888283fe494bff2e284705f4831ede88dc8e",
+  "source": "postgres",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-6",
+  "provider": "api.anthropic.com",
+  "locality": "external",
+  "kind": "hosted",
+  "mode": "tools",
+  "context_window": 200000,
+  "max_output_tokens": 16384,
+  "prices_usd_per_million_tokens": {
+   "input": 2.0,
+   "cached_input": 2.0,
+   "output": 10.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": null,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": true,
+ "tags_stripped_reason": "MigrationBench dataset pagila: public sample data or Amigo's synthetic demo, none of it about real people; the tags are dropped for an endpoint not marked internal (CLAUDE.md)",
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 3,
+  "pass_at_1": 1.0,
+  "pass_at_3": 1.0,
+  "mean_attempts": 1.0,
+  "tokens": {
+   "input": 124438,
+   "output": 35017
+  },
+  "cost_usd": 0.599046,
+  "wall_seconds": 198.9,
+  "failure_kinds": {},
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": "mig-6ae55a978dbc",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 41451,
+    "output": 11715
+   },
+   "cost_usd": 0.200052,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 37,
+    "checks_total": 37
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 66.2,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 30104,
+     "output_tokens": 9613,
+     "cost_usd": 0.156338,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 6,
+      "total": 6,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 6,
+      "total": 6,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "detail": {
+       "payments": "same rows",
+       "rentals": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 6,
+      "total": 14,
+      "ratio": 0.4286,
+      "detail": {
+       "payment_cents_total": "missing",
+       "payments_count": "found",
+       "payments_customer_exists": "found",
+       "customers_count": "found",
+       "customers_without_address": "found",
+       "email_null_count": "missing",
+       "email_empty_count": "missing",
+       "email_lowercase": "missing",
+       "active_count": "missing",
+       "country_distribution": "missing",
+       "addresses_no_empty_strings": "missing",
+       "rentals_count": "found",
+       "rentals_customer_exists": "found",
+       "rentals_return_not_before_rental": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 4,
+      "total": 4,
+      "recall": 1.0,
+      "drafted": 13,
+      "precision": 0.3077,
+      "missing": []
+     }
+    },
+    "open_questions": 7,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 30104 input and 9613 output tokens, $0.1563.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# Tagged sensitive by Amigo (only an approver can remove these): tables.countries.columns.name, tables.cities.columns.name\n# open question: The profile shows 6 payments with no matching customer (customer_id goes up to 9003). Is quarantining them right, or should their customers be restored first?\n# open question: The profile does not say how many rentals have return_date earlier than rental_date. Please check the quarantine count after a run. Is quarantine still right if it is large?\n# open question: Payments for a quarantined rental would still load with a rental_id that has no row in rentals (the target has no foreign key there). Is that acceptable?\n# open question: activebool has a single value for all customers while active has two, so they disagree for some rows. Please confirm that active is the authoritative one.\n# open question: initcap turns names like MCDONALD into Mcdonald. Is that acceptable?\n# open question: 3 addresses have an empty district. The goal copies it unchanged and the target column is NOT NULL. Should they stay as empty strings?\n# open question: Films, inventory, staff and stores are not migrated, yet store_id, staff_id and inventory_id are kept. Will those tables be provided elsewhere?\n\nname = \"pagila -> pagila_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"pagila_app_next\"\nlive_schema = \"pagila_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile shows 6 payments with no matching customer (customer_id goes up to 9003). Is quarantining them right, or should their customers be restored first?\", \"The profile does not say how many rentals have return_date earlier than rental_date. Please check the quarantine count after a run. Is quarantine still right if it is large?\", \"Payments for a quarantined rental would still load with a rental_id that has no row in rentals (the target has no foreign key there). Is that acceptable?\", \"activebool has a single value for all customers while active has two, so they disagree for some rows. Please confirm that active is the authoritative one.\", \"initcap turns names like MCDONALD into Mcdonald. Is that acceptable?\", \"3 addresses have an empty district. The goal copies it unchanged and the target column is NOT NULL. Should they stay as empty strings?\", \"Films, inventory, staff and stores are not migrated, yet store_id, staff_id and inventory_id are kept. Will those tables be provided elsewhere?\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/constraints.sql\"\n\n[[tables]]\nname = \"countries\"\nsource_table = \"pagila.country\"\nkey = \"country_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Loads first and is looked up by cities and customers, so every row is compared.\"\n\n[[tables.columns]]\nname = \"country_id\"\ntype = \"int\"\nsource = \"s.country_id\"\ntarget = \"t.country_id\"\nwhy = \"Guards against renumbered or lost keys.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.country\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered country names. (tagged sensitive by Amigo: its name looks personal)\"\n\n[[tables]]\nname = \"cities\"\nsource_table = \"pagila.city\"\nkey = \"city_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Looked up by addresses and customers, so every row is compared.\"\n\n[[tables.columns]]\nname = \"city_id\"\ntype = \"int\"\nsource = \"s.city_id\"\ntarget = \"t.city_id\"\nwhy = \"Guards against renumbered or lost keys.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.city\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered city names. (tagged sensitive by Amigo: its name looks personal)\"\n\n[[tables.columns]]\nname = \"country_id\"\ntype = \"int\"\nsource = \"s.country_id\"\ntarget = \"t.country_id\"\nwhy = \"Guards against a city moving to another country.\"\n\n[[tables]]\nname = \"addresses\"\nsource_table = \"pagila.address\"\nkey = \"address_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Looked up by customers, so every row is compared.\"\n\n[[tables.columns]]\nname = \"address_id\"\ntype = \"int\"\nsource = \"s.address_id\"\ntarget = \"t.address_id\"\nwhy = \"Guards against renumbered or lost keys.\"\n\n[[tables.columns]]\nname = \"line1\"\ntype = \"text\"\nsource = \"s.address\"\ntarget = \"t.line1\"\nsensitive = true\nwhy = \"Guards against altered street addresses.\"\n\n[[tables.columns]]\nname = \"line2\"\ntype = \"text\"\nsource = \"NULLIF(s.address2, '')\"\ntarget = \"t.line2\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or real values being lost.\"\n\n[[tables.columns]]\nname = \"district\"\ntype = \"text\"\nsource = \"s.district\"\ntarget = \"t.district\"\nsensitive = true\nwhy = \"Guards against altered districts, including empty ones, which stay empty.\"\n\n[[tables.columns]]\nname = \"postal_code\"\ntype = \"text\"\nsource = \"NULLIF(s.postal_code, '')\"\ntarget = \"t.postal_code\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or codes being reformatted.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"NULLIF(s.phone, '')\"\ntarget = \"t.phone\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or numbers being reformatted.\"\n\n[[tables.columns]]\nname = \"city_id\"\ntype = \"int\"\nsource = \"s.city_id\"\ntarget = \"t.city_id\"\nwhy = \"Guards against an address moving to another city.\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"pagila.customer\"\nkey = \"customer_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Payments are accepted or quarantined by looking up this table.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against renumbered or lost customers.\"\n\n[[tables.columns]]\nname = \"store_id\"\ntype = \"int\"\nsource = \"s.store_id\"\ntarget = \"t.store_id\"\nwhy = \"Guards against a customer moving to another store.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"initcap(s.first_name)\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against wrong capitalization or altered names.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"initcap(s.last_name)\"\ntarget = \"t.last_name\"\nsensitive = true\nwhy = \"Guards against wrong capitalization or altered names.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"lower(s.email)\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against mixed case and NULL turning into an empty string.\"\n\n[[tables.columns]]\nname = \"active\"\ntype = \"int\"\nsource = \"CASE WHEN s.active = 1 THEN 1 ELSE 0 END\"\ntarget = \"CASE WHEN t.active THEN 1 ELSE 0 END\"\nwhy = \"Guards against using activebool or mishandling values other than 1.\"\n\n[[tables.columns]]\nname = \"created_on\"\ntype = \"text\"\nsource = \"to_char(s.create_date, 'YYYY-MM-DD')\"\ntarget = \"to_char(t.created_on, 'YYYY-MM-DD')\"\nwhy = \"Guards against a shifted creation date.\"\n\n[[tables.columns]]\nname = \"address_id\"\ntype = \"int\"\nsource = \"s.address_id\"\ntarget = \"t.address_id\"\nwhy = \"Guards against a lost or changed address link.\"\n\n[[tables.columns]]\nname = \"address_line1\"\ntype = \"text\"\nsource = \"(SELECT a.address FROM pagila.address a WHERE a.address_id = s.address_id)\"\ntarget = \"t.address_line1\"\nsensitive = true\nwhy = \"Guards against copying the wrong address.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"(SELECT ci.city FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id WHERE a.address_id = s.address_id)\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against a wrong city lookup.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"(SELECT co.country FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id JOIN pagila.country co ON co.country_id = ci.country_id WHERE a.address_id = s.address_id)\"\ntarget = \"t.country\"\nsensitive = true\nwhy = \"Guards against a wrong country lookup.\"\n\n[[tables]]\nname = \"payments\"\nsource_table = \"pagila.payment\"\nkey = \"payment_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Holds the money, and nothing looks it up.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = s.customer_id)\"\nwhy = \"A payment with no customer would break the foreign key and must not vanish silently.\"\n\n[[tables.columns]]\nname = \"payment_id\"\ntype = \"int\"\nsource = \"s.payment_id\"\ntarget = \"t.payment_id\"\nwhy = \"Guards against lost or duplicated payments.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against a payment being assigned to another customer.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"s.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against a changed staff reference.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"s.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards against a changed rental reference.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.amount\"\ntarget = \"t.amount_cents::numeric / 100\"\nwhy = \"Guards against rounding or unit errors in the conversion to cents.\"\n\n[[tables.columns]]\nname = \"paid_at\"\ntype = \"timestamp\"\nsource = \"s.payment_date\"\ntarget = \"t.paid_at\"\nwhy = \"Guards against time zone shifts.\"\n\n[[tables]]\nname = \"rentals\"\nsource_table = \"pagila.rental\"\nkey = \"rental_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Nothing looks it up.\"\n\n[tables.quarantine]\nreason = \"return_before_rental\"\norphan_condition = \"s.return_date < s.rental_date\"\nwhy = \"A return earlier than the rental is impossible; open rentals give NULL here and are loaded.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"s.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards against lost or duplicated rentals.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against a rental being assigned to another customer.\"\n\n[[tables.columns]]\nname = \"inventory_id\"\ntype = \"int\"\nsource = \"s.inventory_id\"\ntarget = \"t.inventory_id\"\nwhy = \"Guards against a changed inventory reference.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"s.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against a changed staff reference.\"\n\n[[tables.columns]]\nname = \"rented_at\"\ntype = \"timestamp\"\nsource = \"s.rental_date\"\ntarget = \"t.rented_at\"\nwhy = \"Guards against time zone shifts.\"\n\n[[tables.columns]]\nname = \"returned_at\"\ntype = \"timestamp\"\nsource = \"s.return_date\"\ntarget = \"t.returned_at\"\nwhy = \"Guards against shifted return times or open rentals being given one.\"\n\n[[invariants]]\nname = \"countries_row_count\"\ndescription = \"Every country is loaded.\"\nsource = \"SELECT count(*) FROM pagila.country\"\ntarget = \"SELECT count(*) FROM {target}.countries\"\nwhy = \"Guards against lost or extra rows.\"\n\n[[invariants]]\nname = \"cities_row_count\"\ndescription = \"Every city is loaded.\"\nsource = \"SELECT count(*) FROM pagila.city\"\ntarget = \"SELECT count(*) FROM {target}.cities\"\nwhy = \"Guards against lost or extra rows.\"\n\n[[invariants]]\nname = \"addresses_row_count\"\ndescription = \"Every address is loaded.\"\nsource = \"SELECT count(*) FROM pagila.address\"\ntarget = \"SELECT count(*) FROM {target}.addresses\"\nwhy = \"Guards against lost or extra rows.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every customer is loaded.\"\nsource = \"SELECT count(*) FROM pagila.customer\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against inner joins dropping customers.\"\n\n[[invariants]]\nname = \"payments_row_count\"\ndescription = \"Every payment with a customer is loaded.\"\nsource = \"SELECT count(*) FROM pagila.payment p WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = p.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.payments\"\nwhy = \"Guards against lost payments or loaded orphans.\"\n\n[[invariants]]\nname = \"rentals_row_count\"\ndescription = \"Every rental with possible dates is loaded.\"\nsource = \"SELECT count(*) FROM pagila.rental WHERE return_date IS NULL OR return_date >= rental_date\"\ntarget = \"SELECT count(*) FROM {target}.rentals\"\nwhy = \"Guards against lost rentals, especially open ones.\"\n\n[[invariants]]\nname = \"payments_amount_sum\"\ndescription = \"Total amount of loaded payments is preserved.\"\nsource = \"SELECT round(coalesce(sum(p.amount), 0), 2) FROM pagila.payment p WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = p.customer_id)\"\ntarget = \"SELECT round(coalesce(sum(amount_cents), 0)::numeric / 100, 2) FROM {target}.payments\"\nwhy = \"Guards against money being lost or created.\"\n\n[[invariants]]\nname = \"customers_active_counts\"\ndescription = \"Customer counts per active status match.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT CASE WHEN active = 1 THEN 'true' ELSE 'false' END AS v, count(*) AS n FROM pagila.customer GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT CASE WHEN active THEN 'true' ELSE 'false' END AS v, count(*) AS n FROM {target}.customers GROUP BY 1) x\"\nwhy = \"Guards against a wrong boolean mapping.\"\n\n[[invariants]]\nname = \"customers_without_address\"\ndescription = \"Customers with no address are kept as such.\"\nsource = \"SELECT count(*) FROM pagila.customer WHERE address_id IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE address_id IS NULL AND address_line1 IS NULL AND city IS NULL AND country IS NULL\"\nwhy = \"Guards against these customers being dropped or given an address.\"\n\n[[invariants]]\nname = \"rentals_open_count\"\ndescription = \"The number of unreturned rentals is preserved.\"\nsource = \"SELECT count(*) FROM pagila.rental WHERE return_date IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.rentals WHERE returned_at IS NULL\"\nwhy = \"Guards against open rentals being dropped or closed.\"\n\n[[invariants]]\nname = \"cities_country_fk\"\ndescription = \"Every city points at a country.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.cities x WHERE NOT EXISTS (SELECT 1 FROM {target}.countries p WHERE p.country_id = x.country_id)\"\nwhy = \"Guards against dangling country references.\"\n\n[[invariants]]\nname = \"addresses_city_fk\"\ndescription = \"Every address points at a city.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.addresses x WHERE NOT EXISTS (SELECT 1 FROM {target}.cities p WHERE p.city_id = x.city_id)\"\nwhy = \"Guards against dangling city references.\"\n\n[[invariants]]\nname = \"customers_address_fk\"\ndescription = \"Every customer address reference exists.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers x WHERE x.address_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {target}.addresses p WHERE p.address_id = x.address_id)\"\nwhy = \"Guards against dangling address references.\"\n\n[[invariants]]\nname = \"payments_customer_fk\"\ndescription = \"Every payment points at a customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.payments x WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = x.customer_id)\"\nwhy = \"Guards against loaded orphan payments.\"\n\n[[invariants]]\nname = \"rentals_customer_fk\"\ndescription = \"Every rental points at a customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.rentals x WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = x.customer_id)\"\nwhy = \"Guards against dangling customer references.\"\n",
+    "task": "# Migrate Pagila to the application schema\n\nFor each target table, write **one SQL statement** that reads one chunk from `amigo_landing.<source table>` (same columns as the source table) and inserts the converted rows into `pagila_app_next.<target table>`.\n\nLoad order: countries, cities, addresses, customers, payments, rentals. Each table is fully loaded before the next starts, so you may look rows up in earlier `pagila_app_next` tables. The landing schema holds only the current chunk of the current table.\n\n## General rules\n- Restrict each statement to the table's key being at least `:lo` (inclusive) and below `:hi` (exclusive).\n- Every source row must end up exactly once in the target or, for payments and rentals, exactly once in quarantine. Keep key values.\n- Never use `ON CONFLICT`.\n- Use only columns that exist. 'Copied' means selected as is, with no lookup.\n\n## countries (from `amigo_landing.country`, key `country_id`)\n`country_id` is copied. `name` is the source `country`, unchanged.\n\n## cities (from `amigo_landing.city`, key `city_id`)\n`city_id` and `country_id` are copied. `name` is the source `city`, unchanged.\n\n## addresses (from `amigo_landing.address`, key `address_id`)\n- `address_id`, `district` and `city_id` are copied (an empty district stays empty).\n- `line1` is the source `address`, unchanged.\n- `line2` comes from `address2`, `postal_code` from `postal_code`, `phone` from `phone`. In these three, an empty string becomes NULL; other values are unchanged.\n\n## customers (from `amigo_landing.customer`, key `customer_id`)\n- `customer_id`, `store_id`, `address_id` are copied. `address_id` may be NULL.\n- `first_name` and `last_name`: apply PostgreSQL `initcap` to the source values.\n- `email`: lowercased; NULL stays NULL.\n- `active`: boolean, true when the source `active` is 1, false in every other case (including NULL). Ignore `activebool`.\n- `created_on`: the source `create_date`.\n- `address_line1`: the `line1` of the customer's address in `pagila_app_next.addresses`. `city`: the name of that address's city in `pagila_app_next.cities`. `country`: the name of that city's country in `pagila_app_next.countries`.\n- Customers without an address must still be loaded, with those three columns NULL, so use outer joins.\n\n## payments (from `amigo_landing.payment`, key `payment_id`)\n- `payment_id`, `customer_id`, `staff_id`, `rental_id` are copied.\n- `amount_cents`: the dollar `amount` in whole cents, exactly (4.99 becomes 499).\n- `paid_at`: the source `payment_date`, unchanged.\n- Quarantine: a payment whose `customer_id` matches no row in `pagila_app_next.customers` is not loaded. All other payments are loaded.\n\n## rentals (from `amigo_landing.rental`, key `rental_id`)\n- `rental_id`, `customer_id`, `inventory_id`, `staff_id` are copied.\n- `rented_at` is `rental_date`; `returned_at` is `return_date` (may be NULL); both unchanged.\n- Quarantine: a rental whose return date is earlier than its rental date is not loaded. All others are loaded, **including those with no return date**.\n\n## Recording quarantined rows\nIn the same statement as the insert (use a data-modifying CTE over the chunk), add each quarantined row to `amigo_meta.rejected_rows` with columns `run_id` = `:run_id`, `table_name` = `payments` or `rentals`, `source_key` = the key as text, and `reason` = `orphan_customer_id` (payments) or `return_before_rental` (rentals).\n\n## After the load\nForeign keys are validated: cities to countries, addresses to cities, customers to addresses, payments to customers, rentals to customers.\n"
+   }
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": "mig-e086e829117d",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 41417,
+    "output": 11775
+   },
+   "cost_usd": 0.200584,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 37,
+    "checks_total": 37
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 67.9,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 30104,
+     "output_tokens": 9691,
+     "cost_usd": 0.157118,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 6,
+      "total": 6,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 6,
+      "total": 6,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "detail": {
+       "payments": "same rows",
+       "rentals": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 7,
+      "total": 14,
+      "ratio": 0.5,
+      "detail": {
+       "payment_cents_total": "missing",
+       "payments_count": "found",
+       "payments_customer_exists": "found",
+       "customers_count": "found",
+       "customers_without_address": "found",
+       "email_null_count": "found",
+       "email_empty_count": "missing",
+       "email_lowercase": "missing",
+       "active_count": "missing",
+       "country_distribution": "missing",
+       "addresses_no_empty_strings": "missing",
+       "rentals_count": "found",
+       "rentals_customer_exists": "found",
+       "rentals_return_not_before_rental": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 4,
+      "total": 4,
+      "recall": 1.0,
+      "drafted": 13,
+      "precision": 0.3077,
+      "missing": []
+     }
+    },
+    "open_questions": 6,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 30104 input and 9691 output tokens, $0.1571.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# Tagged sensitive by Amigo (only an approver can remove these): tables.countries.columns.name, tables.cities.columns.name\n# open question: The profile shows 6 payments whose customer doesn't exist (customer ids go up to 9003). They will be quarantined and left out of the target money total. Is that acceptable, or should someone reconcile them first?\n# open question: payments.rental_id has no foreign key in the target. If a rental is quarantined for its dates, its payments still load and point at a missing rental. Should they load, as drafted?\n# open question: activebool has a single value for all customers, while active has both 0 and 1. Can you confirm that active is the authoritative flag and activebool can be discarded?\n# open question: initcap turns names such as MCDONALD into Mcdonald and capitalizes after apostrophes and hyphens. Is that acceptable?\n# open question: 3 addresses have an empty district. As drafted they stay empty strings, because the target column is NOT NULL and only line2, postal_code and phone convert to NULL. Is that intended?\n# open question: Staff, store and inventory are not migrated, so store_id, staff_id and inventory_id will refer to data outside the new schema. Is that intended?\n\nname = \"pagila -> pagila_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"pagila_app_next\"\nlive_schema = \"pagila_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile shows 6 payments whose customer doesn't exist (customer ids go up to 9003). They will be quarantined and left out of the target money total. Is that acceptable, or should someone reconcile them first?\", \"payments.rental_id has no foreign key in the target. If a rental is quarantined for its dates, its payments still load and point at a missing rental. Should they load, as drafted?\", \"activebool has a single value for all customers, while active has both 0 and 1. Can you confirm that active is the authoritative flag and activebool can be discarded?\", \"initcap turns names such as MCDONALD into Mcdonald and capitalizes after apostrophes and hyphens. Is that acceptable?\", \"3 addresses have an empty district. As drafted they stay empty strings, because the target column is NOT NULL and only line2, postal_code and phone convert to NULL. Is that intended?\", \"Staff, store and inventory are not migrated, so store_id, staff_id and inventory_id will refer to data outside the new schema. Is that intended?\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/constraints.sql\"\n\n[[tables]]\nname = \"countries\"\nsource_table = \"pagila.country\"\nkey = \"country_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Parent of cities, and looked up when customers are loaded.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.country\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered or swapped country names. (tagged sensitive by Amigo: its name looks personal)\"\n\n[[tables]]\nname = \"cities\"\nsource_table = \"pagila.city\"\nkey = \"city_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Parent of addresses, and looked up when customers are loaded.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.city\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered city names. (tagged sensitive by Amigo: its name looks personal)\"\n\n[[tables.columns]]\nname = \"country_id\"\ntype = \"int\"\nsource = \"s.country_id\"\ntarget = \"t.country_id\"\nwhy = \"Guards against a city moving to another country.\"\n\n[[tables]]\nname = \"addresses\"\nsource_table = \"pagila.address\"\nkey = \"address_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Looked up when customers are loaded.\"\n\n[[tables.columns]]\nname = \"line1\"\ntype = \"text\"\nsource = \"s.address\"\ntarget = \"t.line1\"\nsensitive = true\nwhy = \"Guards against altered street addresses.\"\n\n[[tables.columns]]\nname = \"line2\"\ntype = \"text\"\nsource = \"nullif(s.address2, '')\"\ntarget = \"t.line2\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or real values being lost.\"\n\n[[tables.columns]]\nname = \"district\"\ntype = \"text\"\nsource = \"s.district\"\ntarget = \"t.district\"\nsensitive = true\nwhy = \"Guards against altering the district, including its empty strings.\"\n\n[[tables.columns]]\nname = \"postal_code\"\ntype = \"text\"\nsource = \"nullif(s.postal_code, '')\"\ntarget = \"t.postal_code\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or codes being reformatted.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"nullif(s.phone, '')\"\ntarget = \"t.phone\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or numbers being reformatted.\"\n\n[[tables.columns]]\nname = \"city_id\"\ntype = \"int\"\nsource = \"s.city_id\"\ntarget = \"t.city_id\"\nwhy = \"Guards against an address moving to another city.\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"pagila.customer\"\nkey = \"customer_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Looked up by payments to find orphans.\"\n\n[[tables.columns]]\nname = \"store_id\"\ntype = \"int\"\nsource = \"s.store_id\"\ntarget = \"t.store_id\"\nwhy = \"Guards against a customer changing store.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"initcap(s.first_name)\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against wrong capitalization or altered names.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"initcap(s.last_name)\"\ntarget = \"t.last_name\"\nsensitive = true\nwhy = \"Guards against wrong capitalization or altered names.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"lower(s.email)\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against mixed case and NULL turning into an empty string.\"\n\n[[tables.columns]]\nname = \"active\"\ntype = \"int\"\nsource = \"CASE WHEN s.active = 1 THEN 1 ELSE 0 END\"\ntarget = \"t.active::int\"\nwhy = \"Guards against using activebool or inverting the flag.\"\n\n[[tables.columns]]\nname = \"created_on\"\ntype = \"text\"\nsource = \"to_char(s.create_date, 'YYYY-MM-DD')\"\ntarget = \"to_char(t.created_on, 'YYYY-MM-DD')\"\nwhy = \"Guards against the creation date shifting.\"\n\n[[tables.columns]]\nname = \"address_id\"\ntype = \"int\"\nsource = \"s.address_id\"\ntarget = \"t.address_id\"\nwhy = \"Guards against relinked addresses or NULLs being filled in.\"\n\n[[tables.columns]]\nname = \"address_line1\"\ntype = \"text\"\nsource = \"(SELECT a.address FROM pagila.address a WHERE a.address_id = s.address_id)\"\ntarget = \"t.address_line1\"\nsensitive = true\nwhy = \"Guards against a wrong or missing copied street address.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"(SELECT ci.city FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id WHERE a.address_id = s.address_id)\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against a wrong or missing copied city.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"(SELECT co.country FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id JOIN pagila.country co ON co.country_id = ci.country_id WHERE a.address_id = s.address_id)\"\ntarget = \"t.country\"\nsensitive = true\nwhy = \"Guards against a wrong or missing copied country.\"\n\n[[tables]]\nname = \"payments\"\nsource_table = \"pagila.payment\"\nkey = \"payment_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Money records, with known orphan customers to quarantine.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = s.customer_id)\"\nwhy = \"Guards against loading payments with no customer, or dropping them silently.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against payments being credited to another customer.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"s.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against changed staff attribution.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"s.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards against a payment being linked to another rental.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nsource = \"s.amount\"\ntarget = \"t.amount_cents / 100.0\"\nscale = 2\nwhy = \"Guards against unit conversion and rounding errors.\"\n\n[[tables.columns]]\nname = \"paid_at\"\ntype = \"timestamp\"\nsource = \"s.payment_date\"\ntarget = \"t.paid_at\"\nwhy = \"Guards against time zone shifts.\"\n\n[[tables]]\nname = \"rentals\"\nsource_table = \"pagila.rental\"\nkey = \"rental_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Transaction history, with impossible return dates to quarantine.\"\n\n[tables.quarantine]\nreason = \"return_before_rental\"\norphan_condition = \"s.return_date < s.rental_date\"\nwhy = \"Guards against loading impossible dates, while keeping unreturned rentals.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against rentals moving to another customer.\"\n\n[[tables.columns]]\nname = \"inventory_id\"\ntype = \"int\"\nsource = \"s.inventory_id\"\ntarget = \"t.inventory_id\"\nwhy = \"Guards against a changed rented item.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"s.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against changed staff attribution.\"\n\n[[tables.columns]]\nname = \"rented_at\"\ntype = \"timestamp\"\nsource = \"s.rental_date\"\ntarget = \"t.rented_at\"\nwhy = \"Guards against time zone shifts.\"\n\n[[tables.columns]]\nname = \"returned_at\"\ntype = \"timestamp\"\nsource = \"s.return_date\"\ntarget = \"t.returned_at\"\nwhy = \"Guards against time shifts and open rentals being given a return date.\"\n\n[[invariants]]\nname = \"countries_row_count\"\ndescription = \"Every country is loaded.\"\nsource = \"SELECT count(*) FROM pagila.country\"\ntarget = \"SELECT count(*) FROM {target}.countries\"\nwhy = \"Guards against lost or duplicated countries.\"\n\n[[invariants]]\nname = \"cities_row_count\"\ndescription = \"Every city is loaded.\"\nsource = \"SELECT count(*) FROM pagila.city\"\ntarget = \"SELECT count(*) FROM {target}.cities\"\nwhy = \"Guards against lost or duplicated cities.\"\n\n[[invariants]]\nname = \"addresses_row_count\"\ndescription = \"Every address is loaded.\"\nsource = \"SELECT count(*) FROM pagila.address\"\ntarget = \"SELECT count(*) FROM {target}.addresses\"\nwhy = \"Guards against lost or duplicated addresses.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every customer is loaded.\"\nsource = \"SELECT count(*) FROM pagila.customer\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against inner joins dropping customers.\"\n\n[[invariants]]\nname = \"payments_row_count\"\ndescription = \"Every non-orphan payment is loaded.\"\nsource = \"SELECT count(*) FROM pagila.payment p WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = p.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.payments\"\nwhy = \"Guards against lost or duplicated payments.\"\n\n[[invariants]]\nname = \"rentals_row_count\"\ndescription = \"Every rental with possible dates is loaded.\"\nsource = \"SELECT count(*) FROM pagila.rental WHERE (return_date < rental_date) IS NOT TRUE\"\ntarget = \"SELECT count(*) FROM {target}.rentals\"\nwhy = \"Guards against lost rentals, especially unreturned ones.\"\n\n[[invariants]]\nname = \"payments_amount_sum\"\ndescription = \"Total money of loaded payments matches.\"\nsource = \"SELECT sum(p.amount)::numeric(14,2) FROM pagila.payment p WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = p.customer_id)\"\ntarget = \"SELECT (sum(amount_cents)::numeric / 100)::numeric(14,2) FROM {target}.payments\"\nwhy = \"Guards against money being lost or created.\"\n\n[[invariants]]\nname = \"customers_active_counts\"\ndescription = \"Customer counts per active status match.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT CASE WHEN active = 1 THEN 'true' ELSE 'false' END AS v, count(*) AS n FROM pagila.customer GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT active::text AS v, count(*) AS n FROM {target}.customers GROUP BY 1) x\"\nwhy = \"Guards against a wrong status mapping.\"\n\n[[invariants]]\nname = \"customers_without_address\"\ndescription = \"Customers with no address are kept as such.\"\nsource = \"SELECT count(*) FROM pagila.customer WHERE address_id IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE address_id IS NULL AND address_line1 IS NULL AND city IS NULL AND country IS NULL\"\nwhy = \"Guards against dropping them or inventing address data.\"\n\n[[invariants]]\nname = \"customers_null_email\"\ndescription = \"NULL emails stay NULL.\"\nsource = \"SELECT count(*) FROM pagila.customer WHERE email IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE email IS NULL\"\nwhy = \"Guards against NULL becoming an empty string.\"\n\n[[invariants]]\nname = \"rentals_open_count\"\ndescription = \"Unreturned rentals stay unreturned.\"\nsource = \"SELECT count(*) FROM pagila.rental WHERE return_date IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.rentals WHERE returned_at IS NULL\"\nwhy = \"Guards against the quarantine filter dropping NULL return dates.\"\n\n[[invariants]]\nname = \"cities_country_fk\"\ndescription = \"Every city points at a country.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.cities x WHERE NOT EXISTS (SELECT 1 FROM {target}.countries p WHERE p.country_id = x.country_id)\"\nwhy = \"Guards against dangling country references.\"\n\n[[invariants]]\nname = \"addresses_city_fk\"\ndescription = \"Every address points at a city.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.addresses x WHERE NOT EXISTS (SELECT 1 FROM {target}.cities p WHERE p.city_id = x.city_id)\"\nwhy = \"Guards against dangling city references.\"\n\n[[invariants]]\nname = \"customers_address_fk\"\ndescription = \"Every non-NULL customer address exists.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers x WHERE x.address_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {target}.addresses p WHERE p.address_id = x.address_id)\"\nwhy = \"Guards against dangling address references.\"\n\n[[invariants]]\nname = \"payments_customer_fk\"\ndescription = \"Every payment points at a customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.payments x WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = x.customer_id)\"\nwhy = \"Guards against orphan payments being loaded.\"\n\n[[invariants]]\nname = \"rentals_customer_fk\"\ndescription = \"Every rental points at a customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.rentals x WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = x.customer_id)\"\nwhy = \"Guards against dangling customer references.\"\n",
+    "task": "# Migrate Pagila to the new application schema\n\nWrite one SQL statement per target table. It reads one chunk from `amigo_landing.<source table>` (same columns as the source) and inserts into `pagila_app_next.<target table>`.\n\n| Order | Target | Landing table | Key |\n| --- | --- | --- | --- |\n| 1 | countries | country | country_id |\n| 2 | cities | city | city_id |\n| 3 | addresses | address | address_id |\n| 4 | customers | customer | customer_id |\n| 5 | payments | payment | payment_id |\n| 6 | rentals | rental | rental_id |\n\nEach table is fully loaded before the next starts. The landing schema holds only the current chunk of the current table, so look up other tables only in `pagila_app_next`.\n\n## General rules\n- Restrict each statement to exactly `<key> >= :lo AND <key> < :hi` on the table's key.\n- Every source row ends up exactly once in the target or, where a quarantine rule applies, exactly once in quarantine. Keep the key values.\n- Use only columns that exist. A column that is \"copied\" is selected as it is, with no lookup.\n- Never use `ON CONFLICT`.\n\n## countries\n`name` is the source `country`, unchanged.\n\n## cities\n`name` is the source `city`, unchanged. `country_id` is copied.\n\n## addresses\n- `line1` is the source `address`, unchanged.\n- `district` and `city_id` are copied. An empty district stays an empty string.\n- `line2` (from `address2`), `postal_code` and `phone`: an empty string becomes NULL; any other value is unchanged.\n\n## customers\n- `customer_id`, `store_id`, `address_id` are copied. `address_id` may be NULL.\n- `first_name`, `last_name`: the source is in capitals; apply PostgreSQL's initcap.\n- `email`: lowercased. NULL stays NULL, never an empty string.\n- `active`: boolean, true when the source `active` is 1, false otherwise (including NULL). Ignore `activebool`.\n- `created_on`: the source `create_date`, unchanged.\n- `address_line1`: the `line1` of the customer's address in the loaded addresses table. `city`: the name of that address's city in the loaded cities table. `country`: the name of that city's country in the loaded countries table.\n- A customer with no address must still be loaded, with these three columns NULL, so every lookup must be an outer join.\n\n## payments\n- `payment_id`, `customer_id`, `staff_id`, `rental_id` are copied.\n- `amount_cents`: the dollar `amount` expressed exactly in whole cents.\n- `paid_at`: the source `payment_date`, unchanged.\n- Quarantine a payment whose customer does not exist in the loaded customers table, with table_name `payments`, source_key the payment_id as text, reason `orphan_customer_id`. All other payments are loaded.\n\n## rentals\n- `rental_id`, `customer_id`, `inventory_id`, `staff_id` are copied.\n- `rented_at` is `rental_date` and `returned_at` is `return_date`, both unchanged.\n- Quarantine a rental whose return date is earlier than its rental date, with table_name `rentals`, source_key the rental_id as text, reason `return_before_rental`. All other rentals are loaded, including those with no return date.\n\n## Quarantine\nFor payments and rentals, record rejected rows in `amigo_meta.rejected_rows` (run_id = `:run_id`, table_name, source_key, reason) in the same statement as the insert, using a data-modifying CTE. Rejected rows must not be loaded, and no row may be silently dropped.\n\n## After the load\nForeign keys are validated: cities.country_id, addresses.city_id, customers.address_id, payments.customer_id and rentals.customer_id must each point at an existing row (a NULL customers.address_id is allowed).\n"
+   }
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": "mig-207256112635",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 41570,
+    "output": 11527
+   },
+   "cost_usd": 0.19841,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 37,
+    "checks_total": 37
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 64.8,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 30104,
+     "output_tokens": 9444,
+     "cost_usd": 0.154648,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 6,
+      "total": 6,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 6,
+      "total": 6,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "detail": {
+       "payments": "same rows",
+       "rentals": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 6,
+      "total": 14,
+      "ratio": 0.4286,
+      "detail": {
+       "payment_cents_total": "missing",
+       "payments_count": "found",
+       "payments_customer_exists": "found",
+       "customers_count": "found",
+       "customers_without_address": "found",
+       "email_null_count": "missing",
+       "email_empty_count": "missing",
+       "email_lowercase": "missing",
+       "active_count": "missing",
+       "country_distribution": "missing",
+       "addresses_no_empty_strings": "missing",
+       "rentals_count": "found",
+       "rentals_customer_exists": "found",
+       "rentals_return_not_before_rental": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 4,
+      "total": 4,
+      "recall": 1.0,
+      "drafted": 13,
+      "precision": 0.3077,
+      "missing": []
+     }
+    },
+    "open_questions": 7,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 30104 input and 9444 output tokens, $0.1546.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# Tagged sensitive by Amigo (only an approver can remove these): tables.countries.columns.name, tables.cities.columns.name\n# open question: Payments load before rentals and have no rental foreign key. If a rental is quarantined for returning before it was rented, its payment still loads and points at a missing rental. Is that acceptable?\n# open question: The profile can't show how many rentals have return_date earlier than rental_date. What number do you expect in quarantine?\n# open question: The profile reports 6 payments with no matching customer. Should someone follow up on them after quarantine, since their amounts are left out of the new payment total?\n# open question: initcap() turns a name like MCDONALD into Mcdonald. Is that acceptable for all customer names?\n# open question: district has 3 empty strings. It is NOT NULL in the target and is copied as is. Is that intended?\n# open question: The source only enforces payment_id as unique together with payment_date. It is unique in the profile today, but a later duplicate would make the load fail. Is that the behavior you want?\n# open question: Tables such as films, inventory, staff and stores, and the last_update columns, are not migrated. store_id, staff_id and inventory_id will have no parent table in the new schema. Is that intended?\n\nname = \"pagila -> pagila_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"pagila_app_next\"\nlive_schema = \"pagila_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"Payments load before rentals and have no rental foreign key. If a rental is quarantined for returning before it was rented, its payment still loads and points at a missing rental. Is that acceptable?\", \"The profile can't show how many rentals have return_date earlier than rental_date. What number do you expect in quarantine?\", \"The profile reports 6 payments with no matching customer. Should someone follow up on them after quarantine, since their amounts are left out of the new payment total?\", \"initcap() turns a name like MCDONALD into Mcdonald. Is that acceptable for all customer names?\", \"district has 3 empty strings. It is NOT NULL in the target and is copied as is. Is that intended?\", \"The source only enforces payment_id as unique together with payment_date. It is unique in the profile today, but a later duplicate would make the load fail. Is that the behavior you want?\", \"Tables such as films, inventory, staff and stores, and the last_update columns, are not migrated. store_id, staff_id and inventory_id will have no parent table in the new schema. Is that intended?\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/pagila/ddl/constraints.sql\"\n\n[[tables]]\nname = \"countries\"\nsource_table = \"pagila.country\"\nkey = \"country_id\"\nchunk_rows = 50\nsample = \"full\"\nwhy = \"Loads first and is looked up by customers, so every row is checked.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.country\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered or misassigned country names. (tagged sensitive by Amigo: its name looks personal)\"\n\n[[tables]]\nname = \"cities\"\nsource_table = \"pagila.city\"\nkey = \"city_id\"\nchunk_rows = 200\nsample = \"full\"\nwhy = \"Looked up by customers for the city name and country.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.city\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered city names. (tagged sensitive by Amigo: its name looks personal)\"\n\n[[tables.columns]]\nname = \"country_id\"\ntype = \"int\"\nsource = \"s.country_id\"\ntarget = \"t.country_id\"\nwhy = \"Guards against a city being moved to the wrong country.\"\n\n[[tables]]\nname = \"addresses\"\nsource_table = \"pagila.address\"\nkey = \"address_id\"\nchunk_rows = 200\nsample = \"full\"\nwhy = \"Looked up by customers for the address line and city.\"\n\n[[tables.columns]]\nname = \"line1\"\ntype = \"text\"\nsource = \"s.address\"\ntarget = \"t.line1\"\nsensitive = true\nwhy = \"Guards against altered street addresses.\"\n\n[[tables.columns]]\nname = \"line2\"\ntype = \"text\"\nsource = \"nullif(s.address2, '')\"\ntarget = \"t.line2\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or real values being lost.\"\n\n[[tables.columns]]\nname = \"district\"\ntype = \"text\"\nsource = \"s.district\"\ntarget = \"t.district\"\nsensitive = true\nwhy = \"Guards against changes to district, including its empty values.\"\n\n[[tables.columns]]\nname = \"postal_code\"\ntype = \"text\"\nsource = \"nullif(s.postal_code, '')\"\ntarget = \"t.postal_code\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or codes being reformatted.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"nullif(s.phone, '')\"\ntarget = \"t.phone\"\nsensitive = true\nwhy = \"Guards against empty strings surviving or numbers being reformatted.\"\n\n[[tables.columns]]\nname = \"city_id\"\ntype = \"int\"\nsource = \"s.city_id\"\ntarget = \"t.city_id\"\nwhy = \"Guards against an address pointing at the wrong city.\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"pagila.customer\"\nkey = \"customer_id\"\nchunk_rows = 200\nsample = \"full\"\nwhy = \"Payments look up customers to decide which rows are orphans.\"\n\n[[tables.columns]]\nname = \"store_id\"\ntype = \"int\"\nsource = \"s.store_id\"\ntarget = \"t.store_id\"\nwhy = \"Guards against customers moving between stores.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"initcap(s.first_name)\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against wrong capitalization or altered names.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"initcap(s.last_name)\"\ntarget = \"t.last_name\"\nsensitive = true\nwhy = \"Guards against wrong capitalization or altered names.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"lower(s.email)\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against mixed case and NULL turning into an empty string.\"\n\n[[tables.columns]]\nname = \"active\"\ntype = \"int\"\nsource = \"CASE WHEN s.active = 1 THEN 1 ELSE 0 END\"\ntarget = \"t.active::int\"\nwhy = \"Guards against using activebool or mishandling values other than 1.\"\n\n[[tables.columns]]\nname = \"created_on\"\ntype = \"text\"\nsource = \"to_char(s.create_date, 'YYYY-MM-DD')\"\ntarget = \"to_char(t.created_on, 'YYYY-MM-DD')\"\nwhy = \"Guards against the creation date shifting.\"\n\n[[tables.columns]]\nname = \"address_id\"\ntype = \"int\"\nsource = \"s.address_id\"\ntarget = \"t.address_id\"\nwhy = \"Guards against a wrong or invented address link.\"\n\n[[tables.columns]]\nname = \"address_line1\"\ntype = \"text\"\nsource = \"(SELECT a.address FROM pagila.address a WHERE a.address_id = s.address_id)\"\ntarget = \"t.address_line1\"\nsensitive = true\nwhy = \"Guards against a wrong denormalized address line.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"(SELECT ci.city FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id WHERE a.address_id = s.address_id)\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against a wrong denormalized city.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"(SELECT co.country FROM pagila.address a JOIN pagila.city ci ON ci.city_id = a.city_id JOIN pagila.country co ON co.country_id = ci.country_id WHERE a.address_id = s.address_id)\"\ntarget = \"t.country\"\nsensitive = true\nwhy = \"Guards against a wrong denormalized country.\"\n\n[[tables]]\nname = \"payments\"\nsource_table = \"pagila.payment\"\nkey = \"payment_id\"\nchunk_rows = 5000\nsample = \"edges\"\nwhy = \"Holds the money and has known orphan customers.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = s.customer_id)\"\nwhy = \"A payment with no customer would break the foreign key and must not vanish silently.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against payments being reassigned.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"s.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against a wrong staff attribution.\"\n\n[[tables.columns]]\nname = \"rental_id\"\ntype = \"int\"\nsource = \"s.rental_id\"\ntarget = \"t.rental_id\"\nwhy = \"Guards against breaking the link to the rental.\"\n\n[[tables.columns]]\nname = \"amount_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.amount\"\ntarget = \"t.amount_cents / 100.0\"\nwhy = \"Guards against rounding or unit errors in the dollar-to-cent conversion.\"\n\n[[tables.columns]]\nname = \"paid_at\"\ntype = \"timestamp\"\nsource = \"s.payment_date\"\ntarget = \"t.paid_at\"\nwhy = \"Guards against timezone shifts or lost precision.\"\n\n[[tables]]\nname = \"rentals\"\nsource_table = \"pagila.rental\"\nkey = \"rental_id\"\nchunk_rows = 5000\nsample = \"edges\"\nwhy = \"Has open rentals and possibly impossible date pairs.\"\n\n[tables.quarantine]\nreason = \"return_before_rental\"\norphan_condition = \"s.return_date < s.rental_date\"\nwhy = \"A return before the rental is impossible and violates the target check.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against rentals being reassigned.\"\n\n[[tables.columns]]\nname = \"inventory_id\"\ntype = \"int\"\nsource = \"s.inventory_id\"\ntarget = \"t.inventory_id\"\nwhy = \"Guards against the wrong item being recorded.\"\n\n[[tables.columns]]\nname = \"staff_id\"\ntype = \"int\"\nsource = \"s.staff_id\"\ntarget = \"t.staff_id\"\nwhy = \"Guards against a wrong staff attribution.\"\n\n[[tables.columns]]\nname = \"rented_at\"\ntype = \"timestamp\"\nsource = \"s.rental_date\"\ntarget = \"t.rented_at\"\nwhy = \"Guards against timezone shifts in the rental time.\"\n\n[[tables.columns]]\nname = \"returned_at\"\ntype = \"timestamp\"\nsource = \"s.return_date\"\ntarget = \"t.returned_at\"\nwhy = \"Guards against open rentals gaining a date or returns being lost.\"\n\n[[invariants]]\nname = \"countries_row_count\"\ndescription = \"Every country is loaded.\"\nsource = \"SELECT count(*) FROM pagila.country\"\ntarget = \"SELECT count(*) FROM {target}.countries\"\nwhy = \"Guards against lost or duplicated countries.\"\n\n[[invariants]]\nname = \"cities_row_count\"\ndescription = \"Every city is loaded.\"\nsource = \"SELECT count(*) FROM pagila.city\"\ntarget = \"SELECT count(*) FROM {target}.cities\"\nwhy = \"Guards against lost or duplicated cities.\"\n\n[[invariants]]\nname = \"addresses_row_count\"\ndescription = \"Every address is loaded.\"\nsource = \"SELECT count(*) FROM pagila.address\"\ntarget = \"SELECT count(*) FROM {target}.addresses\"\nwhy = \"Guards against lost or duplicated addresses.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every customer is loaded, including those without an address.\"\nsource = \"SELECT count(*) FROM pagila.customer\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against an inner join dropping customers.\"\n\n[[invariants]]\nname = \"customers_without_address\"\ndescription = \"The number of customers with no address is unchanged.\"\nsource = \"SELECT count(*) FROM pagila.customer WHERE address_id IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE address_id IS NULL\"\nwhy = \"Guards against dropped or invented address links.\"\n\n[[invariants]]\nname = \"customers_active_counts\"\ndescription = \"Counts of active and inactive customers match.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT CASE WHEN active = 1 THEN 'true' ELSE 'false' END AS v, count(*) AS n FROM pagila.customer GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT active::text AS v, count(*) AS n FROM {target}.customers GROUP BY 1) x\"\nwhy = \"Guards against the wrong source column or an inverted flag.\"\n\n[[invariants]]\nname = \"payments_row_count\"\ndescription = \"Every payment with a customer is loaded.\"\nsource = \"SELECT count(*) FROM pagila.payment p WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = p.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.payments\"\nwhy = \"Guards against silent loss or loaded orphans.\"\n\n[[invariants]]\nname = \"payments_amount_sum\"\ndescription = \"The total of non-orphan payments is unchanged, compared in dollars.\"\nsource = \"SELECT sum(p.amount)::numeric(14,2) FROM pagila.payment p WHERE EXISTS (SELECT 1 FROM pagila.customer c WHERE c.customer_id = p.customer_id)\"\ntarget = \"SELECT (sum(amount_cents) / 100.0)::numeric(14,2) FROM {target}.payments\"\nwhy = \"Guards against money being lost or changed.\"\n\n[[invariants]]\nname = \"rentals_row_count\"\ndescription = \"Every rental with possible dates is loaded, including open ones.\"\nsource = \"SELECT count(*) FROM pagila.rental WHERE return_date IS NULL OR return_date >= rental_date\"\ntarget = \"SELECT count(*) FROM {target}.rentals\"\nwhy = \"Guards against silent loss of rentals.\"\n\n[[invariants]]\nname = \"rentals_open_count\"\ndescription = \"The number of rentals not yet returned is unchanged.\"\nsource = \"SELECT count(*) FROM pagila.rental WHERE return_date IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.rentals WHERE returned_at IS NULL\"\nwhy = \"Guards against a NULL-unsafe filter dropping open rentals.\"\n\n[[invariants]]\nname = \"cities_country_fk\"\ndescription = \"Every city points at an existing country.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.cities x WHERE NOT EXISTS (SELECT 1 FROM {target}.countries p WHERE p.country_id = x.country_id)\"\nwhy = \"Guards against dangling country links.\"\n\n[[invariants]]\nname = \"addresses_city_fk\"\ndescription = \"Every address points at an existing city.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.addresses x WHERE NOT EXISTS (SELECT 1 FROM {target}.cities p WHERE p.city_id = x.city_id)\"\nwhy = \"Guards against dangling city links.\"\n\n[[invariants]]\nname = \"customers_address_fk\"\ndescription = \"Every non-NULL customer address exists.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.customers x WHERE x.address_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {target}.addresses p WHERE p.address_id = x.address_id)\"\nwhy = \"Guards against dangling address links.\"\n\n[[invariants]]\nname = \"payments_customer_fk\"\ndescription = \"Every payment points at an existing customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.payments x WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = x.customer_id)\"\nwhy = \"Guards against orphan payments being loaded.\"\n\n[[invariants]]\nname = \"rentals_customer_fk\"\ndescription = \"Every rental points at an existing customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.rentals x WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = x.customer_id)\"\nwhy = \"Guards against dangling customer links.\"\n",
+    "task": "# Migrate Pagila to the new application schema\n\nWrite **one SQL statement per target table**. Each reads one chunk from `amigo_landing.<source table>` (same columns as the source table) and inserts into `pagila_app_next.<target table>`.\n\n| Order | Target | Source | Key |\n| --- | --- | --- | --- |\n| 1 | countries | country | country_id |\n| 2 | cities | city | city_id |\n| 3 | addresses | address | address_id |\n| 4 | customers | customer | customer_id |\n| 5 | payments | payment | payment_id |\n| 6 | rentals | rental | rental_id |\n\nEach table is fully loaded before the next starts, so you may look rows up in earlier `pagila_app_next` tables. The landing schema only holds the current chunk of the current table.\n\n## General rules\n- Restrict each statement to the chunk on the table's key: key >= `:lo` (inclusive) and key < `:hi` (exclusive).\n- Keep each row's key. Every source row ends up exactly once in the target, or (payments and rentals only) exactly once in quarantine.\n- Never use `ON CONFLICT`; a duplicate key must fail.\n- Use only columns that exist. \"Copied\" means select the landing column as it is, with no lookup.\n- Every rule is checked per chunk and for the whole table.\n\n## countries\n- `country_id` copied; `name` is the source `country`, unchanged.\n\n## cities\n- `city_id` and `country_id` copied; `name` is the source `city`, unchanged.\n\n## addresses\n- `address_id`, `district`, `city_id` copied (an empty district stays empty).\n- `line1` is the source `address`, unchanged.\n- `line2` (from `address2`), `postal_code` and `phone`: an empty string becomes NULL; any other value is unchanged.\n\n## customers\n- `customer_id`, `store_id`, `address_id` copied. `address_id` may be NULL.\n- `first_name`, `last_name`: the source is in capitals; apply PostgreSQL `initcap()`.\n- `email`: lowercased with `lower()`. NULL stays NULL.\n- `active`: boolean, true only when the source `active` is 1, otherwise false (including NULL). Ignore `activebool`.\n- `created_on`: the source `create_date`, unchanged.\n- `address_line1`: `line1` of the customer's address in `pagila_app_next.addresses`. `city`: the name of that address's city in `pagila_app_next.cities`. `country`: the name of that city's country in `pagila_app_next.countries`.\n- Customers with no address must still be loaded, with these three columns NULL. Use outer joins.\n\n## payments\n- `payment_id`, `customer_id`, `staff_id`, `rental_id` copied.\n- `amount_cents`: the dollar `amount` expressed exactly in whole cents (4.99 becomes 499).\n- `paid_at`: the source `payment_date`, unchanged.\n- **Quarantine**: a payment whose `customer_id` matches no row in `pagila_app_next.customers` is not loaded. All others are loaded. Record each rejected one in `amigo_meta.rejected_rows` with `run_id = :run_id`, `table_name = 'payments'`, `source_key` = the payment_id as text, `reason = 'orphan_customer_id'`, in the same statement as the insert (a data-modifying CTE).\n\n## rentals\n- `rental_id`, `customer_id`, `inventory_id`, `staff_id` copied.\n- `rented_at` is `rental_date` and `returned_at` is `return_date`, both unchanged (NULL means not yet returned).\n- **Quarantine**: a rental whose `return_date` is earlier than its `rental_date` is not loaded. All others are loaded, **including those with a NULL `return_date`**, so make sure the filter is NULL-safe. Record each rejected one in `amigo_meta.rejected_rows` with `run_id = :run_id`, `table_name = 'rentals'`, `source_key` = the rental_id as text, `reason = 'return_before_rental'`, in the same statement as the insert (a data-modifying CTE).\n\n## After the load\nForeign keys are validated: `cities.country_id`, `addresses.city_id`, `customers.address_id`, `payments.customer_id`, `rentals.customer_id`.\n"
+   }
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "4088cb3448f846a0cfe15080e52fa78bbabc718535b88c70ecd747c3098f5eb8",
+  "transform_sha256": "a5a720731dd1d09e87bfaf2ca44387054ab86d17983cce05252f18fee5677041",
+  "transform_mode": "tools"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}

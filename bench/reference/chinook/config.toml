@@ -1,0 +1,415 @@
+# MigrationBench reference contract for Chinook: chinook.* in the source -> chinook_app.* in the target.
+# Hidden from the transform agent: it sees bench/datasets/chinook/task.md only. The source is Chinook v1.4.5 plus the bad rows
+# in bench/datasets/chinook/bad_rows.sql.
+#
+# Tracks get their genre's name by looking up genres, which load first (sample = "full"); invoice
+# lines are quarantined when their invoice was not loaded (missing, or quarantined itself).
+
+name = "chinook: chinook -> chinook_app"
+source_timezone = "UTC"           # invoice_date and the employee dates are timestamp, no zone
+target_schema = "chinook_app_next"
+live_schema = "chinook_app"
+quarantine_table = "amigo_meta.rejected_rows"
+
+[target_ddl]
+schema_file = "../../datasets/chinook/ddl/schema.sql"
+indexes_file = "../../datasets/chinook/ddl/indexes.sql"
+constraints_file = "../../datasets/chinook/ddl/constraints.sql"
+
+# ---------------------------------------------------------------- genres
+[[tables]]
+name = "genres"
+source_table = "chinook.genre"
+key = "genre_id"
+chunk_rows = 100
+sample = "full"     # parent: tracks look genres up in chinook_app_next
+
+  [[tables.columns]]
+  name = "genre_id"
+  type = "int"
+  source = "s.genre_id"
+  target = "t.genre_id"
+
+  [[tables.columns]]
+  name = "name"
+  type = "text"
+  source = "s.name"
+  target = "t.name"
+
+# --------------------------------------------------------------- artists
+[[tables]]
+name = "artists"
+source_table = "chinook.artist"
+key = "artist_id"
+chunk_rows = 100
+sample = "full"
+
+  [[tables.columns]]
+  name = "artist_id"
+  type = "int"
+  source = "s.artist_id"
+  target = "t.artist_id"
+
+  [[tables.columns]]
+  name = "name"
+  type = "text"
+  source = "s.name"
+  target = "t.name"
+
+# ---------------------------------------------------------------- albums
+[[tables]]
+name = "albums"
+source_table = "chinook.album"
+key = "album_id"
+chunk_rows = 100
+sample = "full"
+
+  [[tables.columns]]
+  name = "album_id"
+  type = "int"
+  source = "s.album_id"
+  target = "t.album_id"
+
+  [[tables.columns]]
+  name = "title"
+  type = "text"
+  source = "s.title"
+  target = "t.title"
+
+  [[tables.columns]]
+  name = "artist_id"
+  type = "int"
+  source = "s.artist_id"
+  target = "t.artist_id"
+
+# ---------------------------------------------------------------- tracks
+[[tables]]
+name = "tracks"
+source_table = "chinook.track"
+key = "track_id"
+chunk_rows = 500
+sample = "edges"
+
+  [[tables.columns]]
+  name = "track_id"
+  type = "int"
+  source = "s.track_id"
+  target = "t.track_id"
+
+  [[tables.columns]]
+  name = "name"
+  type = "text"
+  source = "s.name"
+  target = "t.name"
+
+  [[tables.columns]]
+  name = "album_id"
+  type = "int"
+  source = "s.album_id"
+  target = "t.album_id"
+
+  [[tables.columns]]
+  name = "genre"
+  type = "text"
+  source = "(SELECT g.name FROM chinook.genre g WHERE g.genre_id = s.genre_id)"
+  target = "t.genre"
+
+  [[tables.columns]]
+  name = "composer"
+  type = "text"
+  source = "s.composer"
+  target = "t.composer"
+
+  [[tables.columns]]
+  name = "duration_ms"
+  type = "int"
+  source = "s.milliseconds"
+  target = "t.duration_ms"
+
+  [[tables.columns]]
+  name = "size_bytes"
+  type = "int"
+  source = "s.bytes"
+  target = "t.size_bytes"
+
+  [[tables.columns]]
+  name = "unit_price"
+  type = "numeric"
+  scale = 2
+  source = "s.unit_price"
+  target = "t.unit_price_cents / 100.0"
+
+# ------------------------------------------------------------- customers
+[[tables]]
+name = "customers"
+source_table = "chinook.customer"
+key = "customer_id"
+chunk_rows = 20
+sample = "full"     # parent: invoices look customers up in chinook_app_next
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "s.customer_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "first_name"
+  type = "text"
+  source = "s.first_name"
+  target = "t.first_name"
+
+  [[tables.columns]]
+  name = "last_name"
+  type = "text"
+  source = "s.last_name"
+  target = "t.last_name"
+
+  [[tables.columns]]
+  name = "company"
+  type = "text"
+  source = "s.company"
+  target = "t.company"
+
+  [[tables.columns]]
+  name = "email"
+  type = "text"
+  sensitive = true
+  source = "lower(btrim(s.email))"
+  target = "t.email"
+
+  [[tables.columns]]
+  name = "phone"
+  type = "text"
+  sensitive = true
+  source = "s.phone"
+  target = "t.phone"
+
+  [[tables.columns]]
+  name = "city"
+  type = "text"
+  source = "s.city"
+  target = "t.city"
+
+  [[tables.columns]]
+  name = "country"
+  type = "text"
+  source = "s.country"
+  target = "t.country"
+
+  [[tables.columns]]
+  name = "support_rep_id"
+  type = "int"
+  source = "s.support_rep_id"
+  target = "t.support_rep_id"
+
+# -------------------------------------------------------------- invoices
+[[tables]]
+name = "invoices"
+source_table = "chinook.invoice"
+key = "invoice_id"
+chunk_rows = 100
+sample = "full"     # parent: invoice lines look invoices up in chinook_app_next
+
+  [tables.quarantine]
+  reason = "orphan_customer_id"
+  orphan_condition = """NOT EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)"""
+
+  [[tables.columns]]
+  name = "invoice_id"
+  type = "int"
+  source = "s.invoice_id"
+  target = "t.invoice_id"
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "s.customer_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "invoiced_at"
+  type = "timestamp"
+  source = "s.invoice_date AT TIME ZONE '{source_tz}'"
+  target = "t.invoiced_at"
+
+  [[tables.columns]]
+  name = "billing_country"
+  type = "text"
+  source = "s.billing_country"
+  target = "t.billing_country"
+
+  [[tables.columns]]
+  name = "total"
+  type = "numeric"
+  scale = 2
+  source = "s.total"
+  target = "t.total_cents / 100.0"
+
+# --------------------------------------------------------- invoice_lines
+[[tables]]
+name = "invoice_lines"
+source_table = "chinook.invoice_line"
+key = "invoice_line_id"
+chunk_rows = 500
+sample = "edges"
+
+  [tables.quarantine]
+  reason = "orphan_invoice_id"
+  orphan_condition = """NOT EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c
+                                   ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)"""
+
+  [[tables.columns]]
+  name = "invoice_line_id"
+  type = "int"
+  source = "s.invoice_line_id"
+  target = "t.invoice_line_id"
+
+  [[tables.columns]]
+  name = "invoice_id"
+  type = "int"
+  source = "s.invoice_id"
+  target = "t.invoice_id"
+
+  [[tables.columns]]
+  name = "track_id"
+  type = "int"
+  source = "s.track_id"
+  target = "t.track_id"
+
+  [[tables.columns]]
+  name = "unit_price"
+  type = "numeric"
+  scale = 2
+  source = "s.unit_price"
+  target = "t.unit_price_cents / 100.0"
+
+  [[tables.columns]]
+  name = "quantity"
+  type = "int"
+  source = "s.quantity"
+  target = "t.quantity"
+
+# ----------------------------------------------------------------- invariants
+[[invariants]]
+name = "invoice_cents_total"
+description = "sum(total) * 100 over loaded source invoices = sum(total_cents) on target"
+source = """
+  SELECT sum(s.total * 100)::bigint FROM chinook.invoice s WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)
+"""
+target = """
+  SELECT sum(total_cents)::bigint FROM {target}.invoices
+"""
+
+[[invariants]]
+name = "invoices_count"
+description = "invoices whose customer exists = target invoices"
+source = """
+  SELECT count(*) FROM chinook.invoice s WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)
+"""
+target = """
+  SELECT count(*) FROM {target}.invoices
+"""
+
+[[invariants]]
+name = "invoice_lines_count"
+description = "lines whose invoice is loaded = target lines"
+source = """
+  SELECT count(*) FROM chinook.invoice_line s WHERE EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)
+"""
+target = """
+  SELECT count(*) FROM {target}.invoice_lines
+"""
+
+[[invariants]]
+name = "line_cents_total"
+description = "sum(unit_price * quantity) * 100 over loaded lines = target"
+source = """
+  SELECT sum(s.unit_price * s.quantity * 100)::bigint FROM chinook.invoice_line s WHERE EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)
+"""
+target = """
+  SELECT sum(unit_price_cents * quantity)::bigint FROM {target}.invoice_lines
+"""
+
+[[invariants]]
+name = "invoice_total_matches_lines"
+description = "invoices whose total is not the sum of their lines: same count on both sides"
+source = """
+  SELECT count(*) FROM chinook.invoice i WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = i.customer_id)
+    AND i.total <> (SELECT coalesce(sum(l.unit_price * l.quantity), 0) FROM chinook.invoice_line l WHERE l.invoice_id = i.invoice_id)
+"""
+target = """
+  SELECT count(*) FROM {target}.invoices i
+    WHERE i.total_cents <> (SELECT coalesce(sum(l.unit_price_cents * l.quantity), 0) FROM {target}.invoice_lines l WHERE l.invoice_id = i.invoice_id)
+"""
+
+[[invariants]]
+name = "invoices_customer_exists"
+description = "every invoices.customer_id exists in customers"
+target = """
+  SELECT count(*) FROM {target}.invoices i WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.customer_id = i.customer_id)
+"""
+expected = 0
+
+[[invariants]]
+name = "customers_count"
+description = "source customers = target customers"
+source = """
+  SELECT count(*) FROM chinook.customer
+"""
+target = """
+  SELECT count(*) FROM {target}.customers
+"""
+
+[[invariants]]
+name = "email_null_count"
+description = "customers with a NULL email: same count on both sides"
+source = """
+  SELECT count(*) FROM chinook.customer WHERE email IS NULL
+"""
+target = """
+  SELECT count(*) FROM {target}.customers WHERE email IS NULL
+"""
+
+[[invariants]]
+name = "email_normalized"
+description = "every email is trimmed and lowercase"
+target = """
+  SELECT count(*) FROM {target}.customers WHERE email <> lower(btrim(email))
+"""
+expected = 0
+
+[[invariants]]
+name = "tracks_count"
+description = "source tracks = target tracks"
+source = """
+  SELECT count(*) FROM chinook.track
+"""
+target = """
+  SELECT count(*) FROM {target}.tracks
+"""
+
+[[invariants]]
+name = "tracks_without_genre"
+description = "tracks with no genre are kept, with a NULL genre"
+source = """
+  SELECT count(*) FROM chinook.track WHERE genre_id IS NULL
+"""
+target = """
+  SELECT count(*) FROM {target}.tracks WHERE genre IS NULL
+"""
+
+[[invariants]]
+name = "genre_distribution"
+description = "tracks per genre match ('(none)' for tracks without a genre)"
+source = """
+  SELECT string_agg(genre || '=' || n, ',' ORDER BY genre) FROM (
+    SELECT coalesce(g.name, '(none)') AS genre, count(*) AS n
+    FROM chinook.track t LEFT JOIN chinook.genre g ON g.genre_id = t.genre_id GROUP BY 1
+  ) x
+"""
+target = """
+  SELECT string_agg(genre || '=' || n, ',' ORDER BY genre) FROM (
+    SELECT coalesce(genre, '(none)') AS genre, count(*) AS n FROM {target}.tracks GROUP BY 1
+  ) x
+"""

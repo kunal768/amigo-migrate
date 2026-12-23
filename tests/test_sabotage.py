@@ -9,6 +9,7 @@ import pytest
 from amigo import settings
 from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
 from amigo.orchestrator.store import Store
+from tests.approved import approve
 
 REPO = settings.REPO_ROOT
 
@@ -40,12 +41,14 @@ stub = true
 
 def test_sabotage_is_refused_on_a_real_endpoint(tmp_path):
     orch = Orchestrator(Store(tmp_path / "s.sqlite"))
+    approve(orch.store)
     with pytest.raises(RunRefused, match="stub endpoint"):
         orch.start(RunOptions(sabotage=True))  # configs/models.toml: local-ollama, not a stub
 
 
 def test_sabotage_fails_attempt_1_and_the_retry_passes(tmp_path, stub_port):
     store = Store(tmp_path / "s.sqlite")
+    approve(store)
     orch = Orchestrator(store)
     run_id = orch.start(RunOptions(models_path=models_file(tmp_path, stub_port), sabotage=True, dry_run=True))
     run = store.get_run(run_id)
@@ -60,6 +63,7 @@ def test_sabotage_fails_attempt_1_and_the_retry_passes(tmp_path, stub_port):
 
 def test_without_sabotage_the_stub_is_right_first_time(tmp_path, stub_port):
     store = Store(tmp_path / "s.sqlite")
+    approve(store)
     orch = Orchestrator(store)
     run = orch.run(orch.start(RunOptions(models_path=models_file(tmp_path, stub_port), dry_run=True)))
     assert run["state"] == "SAMPLE_PASSED" and run["attempt"] == 1

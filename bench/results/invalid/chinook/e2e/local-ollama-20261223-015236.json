@@ -1,0 +1,155 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-a33eaf9b05bb",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T01:52:36+00:00",
+ "finished_at": "2026-12-23T01:52:36+00:00",
+ "dataset": {
+  "name": "chinook",
+  "fingerprint": "1136d2ef4e7fc884f9a6688afd0f18edabbcce2da0d0321c2da559b01cf278c2",
+  "source": "postgres",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "local-ollama",
+  "model": "qwen2.5-coder:7b",
+  "provider": "localhost",
+  "locality": "internal",
+  "kind": "local",
+  "mode": "fenced",
+  "context_window": 16384,
+  "max_output_tokens": 4096,
+  "prices_usd_per_million_tokens": {
+   "input": 0.0,
+   "cached_input": 0.0,
+   "output": 0.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": 0.2,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": false,
+ "tags_stripped_reason": null,
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 0,
+  "pass_at_1": 0.0,
+  "pass_at_3": 0.0,
+  "mean_attempts": 0.0,
+  "tokens": {
+   "input": 0,
+   "output": 0
+  },
+  "cost_usd": 0.0,
+  "wall_seconds": 0.4,
+  "failure_kinds": {
+   "draft_invalid": 3
+  },
+  "unavailable": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [],
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_usd": 0.0,
+     "calls": 0,
+     "finish_reasons": []
+    }
+   },
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 0.2
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [],
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_usd": 0.0,
+     "calls": 0,
+     "finish_reasons": []
+    }
+   },
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 0.1
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [],
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "cost_usd": 0.0,
+     "calls": 0,
+     "finish_reasons": []
+    }
+   },
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 0.1
+  }
+ ]
+}

@@ -17,8 +17,8 @@
    protected: changes reach it only through a pull request with green checks.
 
 A nightly workflow (`.github/workflows/nightly.yml`) runs the seed gate, the
-whole Python suite and the API gate on the full ~1.1M-row seed in Docker. Run
-it by hand from the Actions tab before a release. Dependabot opens weekly
+whole Python suite and the API gate on the full ~1.1M-row seed in Docker, then
+loads the MigrationBench datasets and runs `make bench-reference`. Run it by hand from the Actions tab before a release. Dependabot opens weekly
 updates for Python, npm and GitHub Actions dependencies; they go through the
 same checks.
 

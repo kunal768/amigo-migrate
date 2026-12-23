@@ -24,6 +24,11 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   Under `masked`, other text and timestamps are replaced with
   shape-preserving fakes, and numbers are sent as they are. Tables with
   tagged columns can only use endpoints marked `internal`.
+  The one exception is MigrationBench, on its own datasets only (public
+  sample data and Amigo's synthetic demo): `amigo bench` drops a contract's
+  tags in memory for an endpoint not marked `internal`, and the result file
+  says so (`tags_stripped`). No other run can ask for it, and a bench run on
+  an `internal` endpoint keeps them ([bench/README.md](https://github.com/kunal768/amigo-migrate/blob/main/bench/README.md)).
 - **API responses never contain raw values of tagged columns,** for any role,
   with one exception that is off by default: **revealing a sample row.** An
   admin can allow chosen roles to reveal the raw tagged values of one failing
@@ -36,6 +41,18 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
       uv run amigo admin settings --reveal-roles approver   # or the switch on the Admin page
       uv run amigo admin settings --reveal-roles none       # nobody (the default)
+- **Source profiles hold no text values by default** ([profiling](profile.md)):
+  counts, rates and lengths, plus the min and max of numbers and dates, which
+  are real values. Nothing is computed from a tagged column: it holds its name
+  and type only, in the saved profile and in every API response, for any role.
+  An admin can turn on `profile-top-values`, which adds the
+  most common values of low-cardinality columns, never for tagged columns or
+  columns whose names look personal; the change is audited. Before a profile
+  reaches a model, tagged columns are cut to name and type, for every
+  endpoint. For an endpoint not marked `internal`, personal-looking columns are
+  cut the same way and top values are removed.
+
+      uv run amigo admin settings --profile-top-values on    # off is the default
 - **Data from the database is marked untrusted** in prompts, and the model is
   told not to follow instructions inside it.
 - **Roles and separation of duties.** Amigo has four roles: `viewer` (read
@@ -71,6 +88,30 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   on a public address without secure cookies.
 - **Runs use a snapshot.** A run keeps the checker config, endpoint and task
   it started with, including when it resumes.
+- **Runs use only an approved contract.** Approving a contract records the
+  SHA-256 of its config, its parsed checker config, its target DDL and its
+  task, with who approved it and when. A run refuses to start, and a resumed
+  run stops, if any of them differ. The approver must be a different user
+  from the one who requested the draft (when separation of duties is on).
+  A drafted sensitive tag counts from the moment the draft exists; only an
+  approver can remove one, and the removal is audited.
+  See [Reviewing and approving](review.md).
+- **A drafted target DDL is approved on its own.** It may hold only
+  `CREATE TABLE`, `CREATE TYPE ... AS ENUM`, `CREATE INDEX`, `ALTER TABLE ...
+  ADD/VALIDATE CONSTRAINT` and `COMMENT ON` its own objects, with unqualified
+  names, no `GRANT`, `REVOKE`, `DROP`, role or function statements, and no
+  function calls but a short list of plain built-ins. The check reads the
+  files with Postgres's own parser (pglast), refuses transaction control
+  (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like), and the engine
+  then runs exactly the parsed statements, one call each over the extended
+  protocol, which refuses a string holding a second statement. It is
+  built in a scratch schema that is always rolled back (the build stops if a
+  statement ever ended its transaction), then approved by an
+  approver (separation of duties applies), and a run needs both approvals.
+  It runs only in `amigo/engine/ddl.py` with the target's write login, never
+  through a connection a model holds. The model sees the contract's table and
+  column names, never its mapping expressions. See
+  [Drafting the target DDL](target-ddl.md).
 - **Quarantined rows are kept until you prune them.** Rows a run set aside
   (`amigo_meta.rejected_rows`) and its chunk ledger stay in the destination
   database as an audit record, also for runs that failed. They can hold

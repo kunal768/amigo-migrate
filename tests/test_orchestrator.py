@@ -15,6 +15,7 @@ from amigo.orchestrator import runner as orch_runner
 from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
 from amigo.orchestrator.states import TRANSITIONS, InvalidTransition, check_transition
 from amigo.orchestrator.store import Store
+from tests.approved import approve
 from tests.test_feedback import config_expressions, squash
 
 REPO = settings.REPO_ROOT
@@ -47,6 +48,7 @@ def orchestrate(tmp_path, script, **opts):
     (the local endpoint's default is fenced SQL; see configs/models.toml)."""
     fake = FakeModelClient(script)
     store = Store(tmp_path / "state.sqlite")
+    approve(store, opts.get("config_path", "configs/demo.toml"), opts.get("task_path", "tasks/demo.md"))
     orch = Orchestrator(store, client_factory=lambda ep: fake)
     run_id = orch.start(RunOptions(**{"use_tools": True, **opts}))
     return orch, store, fake, run_id
@@ -135,6 +137,7 @@ def test_sensitive_tables_refuse_an_external_endpoint(tmp_path):
     models.write_text((REPO / "configs" / "models.toml").read_text().replace(
         'locality = "internal"', 'locality = "external"'))
     store = Store(tmp_path / "state.sqlite")
+    approve(store)
     with pytest.raises(RunRefused, match="internal endpoints"):
         Orchestrator(store, client_factory=lambda ep: FakeModelClient([])).start(RunOptions(models_path=str(models)))
     with sqlite_rows(tmp_path / "state.sqlite") as rows:
@@ -197,6 +200,7 @@ def external_models(tmp_path) -> str:
 
 def test_the_default_demo_config_refuses_external_endpoints(tmp_path):
     store = Store(tmp_path / "state.sqlite")
+    approve(store)
     with pytest.raises(RunRefused, match="customers"):
         Orchestrator(store, client_factory=lambda ep: FakeModelClient([])).start(
             RunOptions(config_path="configs/demo.toml", models_path=external_models(tmp_path)))
@@ -204,6 +208,7 @@ def test_the_default_demo_config_refuses_external_endpoints(tmp_path):
 
 def test_the_untagged_synthetic_config_may_use_external_endpoints(tmp_path):
     store = Store(tmp_path / "state.sqlite")
+    approve(store, "configs/demo_untagged.toml")
     run_id = Orchestrator(store, client_factory=lambda ep: FakeModelClient([])).start(
         RunOptions(config_path="configs/demo_untagged.toml", models_path=external_models(tmp_path)))
     assert store.get_run(run_id)["locality"] == "external"

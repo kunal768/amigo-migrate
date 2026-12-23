@@ -1,6 +1,6 @@
 [project]
 name = "amigo-migrate"
-version = "0.2.0"
+version = "0.3.0"
 description = "Amigo: a harness for AI-written data migrations, with chunked loading, plain-code verification and approved cutover."
 readme = "README.md"
 keywords = ["data-migration", "postgresql", "llm", "ai-agents", "etl", "data-validation"]
@@ -26,6 +26,7 @@ dependencies = [
     "uvicorn[standard]",
     "httpx>=0.29.0",
     "tomlkit>=0.15.3",
+    "pglast>=8.9",
 ]
 
 [project.optional-dependencies]

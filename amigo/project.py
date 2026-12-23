@@ -12,6 +12,15 @@ class InitError(RuntimeError):
     pass
 
 
+def is_example(path: Path) -> bool:
+    """Whether a file is still exactly what `amigo init` wrote there (with any project name)."""
+    template = TEMPLATES / path.parent.name / path.name
+    if not template.is_file() or not path.is_file():
+        return False
+    pattern = "(.*?)".join(re.escape(part) for part in template.read_text().split("{name}"))
+    return re.fullmatch(pattern, path.read_text(), flags=re.DOTALL) is not None
+
+
 def init_project(folder: str | Path, name: str | None = None) -> list[Path]:
     """Create the project's files. Refuses to overwrite anything. Returns the files written."""
     folder = Path(folder).resolve()

@@ -42,6 +42,10 @@ nav:
   - The demo: demo.md
   - Guides:
       - Projects and configuration: config.md
+      - Profiling the source: profile.md
+      - Drafting a contract: drafting.md
+      - Reviewing and approving: review.md
+      - Drafting the target DDL: target-ddl.md
       - Connecting models: models.md
       - Verify mode: verify.md
       - MongoDB sources: mongodb.md

@@ -28,6 +28,20 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `GET` | `/api/runs/{run_id}/report` | read | The final check's report |
 | `POST` | `/api/runs/{run_id}/reveal` | reveal | Raw values of tagged columns in one sample row of a failed check (a role an admin allowed; audited) |
 | `POST` | `/api/verifications/{ver_id}/reveal` | reveal | Raw values of tagged columns in one sample row of a verification (a role an admin allowed; audited) |
+| `POST` | `/api/profile` | operate | Profile the source through its read-only login, save it with the project, and return it |
+| `GET` | `/api/profile` | read | A saved profile by name, else the most recent; and the names of all saved profiles |
+| `POST` | `/api/drafts` | operate | A model drafts the contract: configs/<name>.draft.toml and tasks/<name>.draft.md |
+| `GET` | `/api/drafts` | read | Drafts waiting for review |
+| `GET` | `/api/drafts/{name}` | read | A draft for the Review screen: the draft, the approved contract it would replace (or null), the open questions, and the tags only an approver may remove |
+| `PUT` | `/api/drafts/{name}` | operate or decide | Save edits into the draft |
+| `POST` | `/api/drafts/{name}/approve` | decide | Approve the draft as edited: writes configs/<name>.toml and tasks/<name>.md, records their SHA-256 with who and when |
+| `DELETE` | `/api/drafts/{name}` | operate or decide | Discard a draft: deletes its files and the draft request |
+| `GET` | `/api/ddl` | read | Approved contracts whose target DDL is still to be drafted or approved (an empty target) |
+| `POST` | `/api/drafts/{name}/ddl` | operate | A model drafts the target DDL of an approved contract, for an empty target: ddl/<name>.draft/ |
+| `GET` | `/api/drafts/{name}/ddl` | read | A DDL draft for the Review screen: the three files, the tables and columns the contract needs, the model's reason per table, and the DDL already approved (or null) |
+| `PUT` | `/api/drafts/{name}/ddl` | operate or decide | Save edits into the DDL draft |
+| `POST` | `/api/drafts/{name}/ddl/approve` | decide | Approve the DDL as edited: writes the files the contract's target_ddl names and records their SHA-256 |
+| `DELETE` | `/api/drafts/{name}/ddl` | operate or decide | Discard a DDL draft: deletes ddl/<name>.draft/ and the request |
 | `POST` | `/api/verifications` | operate | The checker alone, against a target another tool loaded, on the server's read connections |
 | `GET` | `/api/verifications` | read | Every verification, newest first |
 | `GET` | `/api/verifications/{ver_id}` | read | One verification: state, each table's chunks, and the report |
@@ -48,6 +62,7 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `GET` | `/api/admin/connections` | admin | The database connections and where each points, never with passwords |
 | `PUT` | `/api/admin/connections/{name}` | admin | Save a connection to the project's .env (a blank password keeps the saved one; audited) |
 | `POST` | `/api/admin/connections/{name}/test` | admin | Try a connection, the form's values or the saved ones: does it connect, and is a read-only role really read-only |
+| `PUT` | `/api/setup/source` | admin | Switch the project's source between PostgreSQL and MongoDB: rewrites only the [source] table of its checker config |
 | `GET` | `/api/admin/endpoints` | admin | Model endpoints from the models file (never keys) |
 | `POST` | `/api/admin/endpoints/{name}/key` | admin | Save an endpoint's API key to the project's .env |
 | `POST` | `/api/admin/endpoints/{name}/test` | admin | Send the endpoint one short request: does it answer, and can it make tool calls |

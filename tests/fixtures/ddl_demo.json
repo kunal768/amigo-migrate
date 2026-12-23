@@ -1,0 +1,18 @@
+{
+ "tables": [
+  {
+   "name": "customers",
+   "why": "one row per legacy customer; last_name, email and phone may be NULL, as in the source"
+  },
+  {
+   "name": "orders",
+   "why": "amounts in whole cents as bigint, status as an enum of the four codes; the customer foreign key is added after the load"
+  }
+ ],
+ "schema_sql": "CREATE TYPE order_status AS ENUM ('pending', 'paid', 'shipped', 'cancelled');\n\nCREATE TABLE customers (\n    id          bigint      PRIMARY KEY,\n    first_name  text        NOT NULL,\n    last_name   text,                    -- NULL for one-word names\n    email       text,\n    phone       text,\n    created_at  timestamptz NOT NULL\n);\n\nCREATE TABLE orders (\n    id            bigint       PRIMARY KEY,\n    customer_id   bigint       NOT NULL,\n    amount_cents  bigint       NOT NULL CHECK (amount_cents >= 0),\n    status        order_status NOT NULL,\n    placed_at     timestamptz  NOT NULL\n);\n",
+ "indexes_sql": "CREATE INDEX orders_customer_id_idx ON orders (customer_id);\n",
+ "constraints_sql": "ALTER TABLE orders\n    ADD CONSTRAINT orders_customer_id_fkey\n    FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT orders_customer_id_fkey;\n",
+ "open_questions": [
+  "Should orders.placed_at keep the source's time zone, or is an instant (timestamptz) enough?"
+ ]
+}

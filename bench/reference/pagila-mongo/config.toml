@@ -1,0 +1,211 @@
+# MigrationBench reference contract for pagila-mongo: the MongoDB collection pagila.customers (built
+# from Pagila by bench/datasets/pagila-mongo/build.py) -> pagila_mongo_app.customers and .payments.
+# Hidden from the transform agent: it sees bench/datasets/pagila-mongo/task.md only. docs/mongodb.md describes document paths.
+# First written for the real-data test (docs/findings/real-data-test-2026-12.md).
+#
+# Document tables can't have quarantine rules, and their invariants can only compare with a fixed
+# value, so the expected numbers below were computed from the collection when it was built.
+name = "pagila-mongo: MongoDB customers -> pagila_mongo_app"
+source_timezone = "UTC"
+target_schema = "pagila_mongo_app_next"
+live_schema = "pagila_mongo_app"
+quarantine_table = "amigo_meta.rejected_rows"
+
+[source]
+kind = "mongodb"
+database = "pagila"
+
+[target_ddl]
+schema_file = "../../datasets/pagila-mongo/ddl/schema.sql"
+indexes_file = "../../datasets/pagila-mongo/ddl/indexes.sql"
+constraints_file = "../../datasets/pagila-mongo/ddl/constraints.sql"
+
+# ---------------------------------------------------- customers: one row per document
+[[tables]]
+name = "customers"
+source_table = "customers"
+key = "_id"
+target_key = "customer_id"
+chunk_rows = 100
+sample = "full"     # payments look customers up
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "store_id"
+  type = "int"
+  source = "store_id"
+  target = "t.store_id"
+
+  [[tables.columns]]
+  # The source holds capitals and a path can't be transformed, so the target is compared in
+  # capitals; the invariant names_initcap checks the case.
+  name = "first_name"
+  type = "text"
+  source = "first_name"
+  target = "upper(t.first_name)"
+
+  [[tables.columns]]
+  name = "last_name"
+  type = "text"
+  source = "last_name"
+  target = "upper(t.last_name)"
+
+  [[tables.columns]]
+  name = "email"
+  type = "text"
+  source = "email"
+  target = "t.email"
+  sensitive = true
+
+  [[tables.columns]]
+  name = "active"
+  type = "text"
+  source = "active"
+  target = "t.active::text"
+
+  [[tables.columns]]
+  name = "created_at"
+  type = "timestamp"
+  source = "created_at"
+  target = "t.created_at"
+
+  [[tables.columns]]
+  name = "address_line1"
+  type = "text"
+  source = "address.line1"
+  target = "t.address_line1"
+  sensitive = true
+
+  [[tables.columns]]
+  name = "postal_code"
+  type = "text"
+  source = "address.postal_code"
+  target = "t.postal_code"
+
+  [[tables.columns]]
+  name = "city"
+  type = "text"
+  source = "address.city"
+  target = "t.city"
+
+  [[tables.columns]]
+  name = "country"
+  type = "text"
+  source = "address.country"
+  target = "t.country"
+
+# ------------------------------------------- payments: one row per element of `payments`
+[[tables]]
+name = "payments"
+source_table = "customers"
+key = "_id"
+rows = "payments"
+target_key = "customer_id"
+chunk_rows = 100
+sample = "edges"
+
+  [[tables.columns]]
+  name = "customer_id"
+  type = "int"
+  source = "_id"
+  target = "t.customer_id"
+
+  [[tables.columns]]
+  name = "position"
+  type = "int"
+  source = "payments.#"
+  target = "t.position"
+
+  [[tables.columns]]
+  name = "payment_id"
+  type = "int"
+  source = "payments.payment_id"
+  target = "t.payment_id"
+
+  [[tables.columns]]
+  name = "staff_id"
+  type = "int"
+  source = "payments.staff_id"
+  target = "t.staff_id"
+
+  [[tables.columns]]
+  name = "rental_id"
+  type = "int"
+  source = "payments.rental_id"
+  target = "t.rental_id"
+
+  [[tables.columns]]
+  name = "amount"
+  type = "numeric"
+  scale = 2
+  source = "payments.amount"
+  target = "t.amount_cents / 100.0"
+
+  [[tables.columns]]
+  name = "paid_at"
+  type = "timestamp"
+  source = "payments.paid_at"
+  target = "t.paid_at"
+
+# ----------------------------------------------------------------- invariants
+[[invariants]]
+name = "customers_count"
+description = "one customer per document (599 documents)"
+target = "SELECT count(*) FROM {target}.customers"
+expected = 599
+
+[[invariants]]
+name = "payments_count"
+description = "one payment per element of payments (15,998 elements)"
+target = "SELECT count(*) FROM {target}.payments"
+expected = 15998
+
+[[invariants]]
+name = "payment_cents_total"
+description = "sum of amount_cents = sum of the documents' amounts in cents (6,719,102)"
+target = "SELECT sum(amount_cents) FROM {target}.payments"
+expected = 6719102
+
+[[invariants]]
+name = "payments_customer_exists"
+description = "every payments.customer_id exists in customers"
+target = """
+  SELECT count(*) FROM {target}.payments p
+  WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.customer_id = p.customer_id)
+"""
+expected = 0
+
+[[invariants]]
+name = "email_null_count"
+description = "3 documents have no email; they stay NULL"
+target = "SELECT count(*) FROM {target}.customers WHERE email IS NULL"
+expected = 3
+
+[[invariants]]
+name = "email_empty_count"
+description = "no missing email turned into an empty string"
+target = "SELECT count(*) FROM {target}.customers WHERE email = ''"
+expected = 0
+
+[[invariants]]
+name = "names_initcap"
+description = "first and last names are stored with initcap()"
+target = "SELECT count(*) FROM {target}.customers WHERE first_name <> initcap(first_name) OR last_name <> initcap(last_name)"
+expected = 0
+
+[[invariants]]
+name = "customers_without_address"
+description = "4 documents have no address; they are kept, with NULL address fields"
+target = "SELECT count(*) FROM {target}.customers WHERE country IS NULL AND city IS NULL AND address_line1 IS NULL"
+expected = 4
+
+[[invariants]]
+name = "country_count"
+description = "107 distinct countries"
+target = "SELECT count(DISTINCT country) FROM {target}.customers"
+expected = 107

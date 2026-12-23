@@ -1,0 +1,383 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-0a8415742ba0",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T00:58:20+00:00",
+ "finished_at": "2026-12-23T01:01:35+00:00",
+ "dataset": {
+  "name": "chinook",
+  "fingerprint": "1136d2ef4e7fc884f9a6688afd0f18edabbcce2da0d0321c2da559b01cf278c2",
+  "source": "postgres",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "claude-sonnet-5-6",
+  "model": "claude-sonnet-5-6",
+  "provider": "api.anthropic.com",
+  "locality": "external",
+  "kind": "hosted",
+  "mode": "tools",
+  "context_window": 200000,
+  "max_output_tokens": 16384,
+  "prices_usd_per_million_tokens": {
+   "input": 2.0,
+   "cached_input": 2.0,
+   "output": 10.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": null,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": true,
+ "tags_stripped_reason": "MigrationBench dataset chinook: public sample data or Amigo's synthetic demo, none of it about real people; the tags are dropped for an endpoint not marked internal (CLAUDE.md)",
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 3,
+  "pass_at_1": 1.0,
+  "pass_at_3": 1.0,
+  "mean_attempts": 1.0,
+  "tokens": {
+   "input": 81001,
+   "output": 35493
+  },
+  "cost_usd": 0.516932,
+  "wall_seconds": 195.1,
+  "failure_kinds": {},
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": "mig-dfe0c6b6ff96",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 27005,
+    "output": 11566
+   },
+   "cost_usd": 0.16967,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 38,
+    "checks_total": 38
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 64.5,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 19660,
+     "output_tokens": 9391,
+     "cost_usd": 0.13323,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 7,
+      "total": 7,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 7,
+      "total": 7,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "detail": {
+       "invoices": "same rows",
+       "invoice_lines": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 8,
+      "total": 12,
+      "ratio": 0.6667,
+      "detail": {
+       "invoice_cents_total": "missing",
+       "invoices_count": "found",
+       "invoice_lines_count": "found",
+       "line_cents_total": "missing",
+       "invoice_total_matches_lines": "found",
+       "invoices_customer_exists": "found",
+       "customers_count": "found",
+       "email_null_count": "found",
+       "email_normalized": "missing",
+       "tracks_count": "found",
+       "tracks_without_genre": "found",
+       "genre_distribution": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 8,
+      "precision": 0.25,
+      "missing": []
+     }
+    },
+    "open_questions": 4,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 19660 input and 9391 output tokens, $0.1332.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# Tagged sensitive by Amigo (only an approver can remove these): tables.genres.columns.name, tables.artists.columns.name, tables.tracks.columns.name\n# open question: The profile shows 3 invoices with no matching customer and 2 invoice lines with no matching invoice. Lines belonging to the 3 orphan invoices will be quarantined too. Is it acceptable for that revenue to be left out of the new application, or should the source be fixed first?\n# open question: The target has no place for employees, media types, playlists, track media_type_id, customer address, state, postal_code and fax, or the billing address fields other than country. Is it intended to drop them, and will the source be kept or archived?\n# open question: customers.support_rep_id is carried over, but employees are not migrated. Where should this id point in the new application?\n# open question: An email made only of spaces would become an empty string after trimming. The profile has no email statistics. Should such a value load as NULL instead? The current contract applies the trim and lowercase rule as written.\n\nname = \"chinook -> chinook_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"chinook_app_next\"\nlive_schema = \"chinook_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile shows 3 invoices with no matching customer and 2 invoice lines with no matching invoice. Lines belonging to the 3 orphan invoices will be quarantined too. Is it acceptable for that revenue to be left out of the new application, or should the source be fixed first?\", \"The target has no place for employees, media types, playlists, track media_type_id, customer address, state, postal_code and fax, or the billing address fields other than country. Is it intended to drop them, and will the source be kept or archived?\", \"customers.support_rep_id is carried over, but employees are not migrated. Where should this id point in the new application?\", \"An email made only of spaces would become an empty string after trimming. The profile has no email statistics. Should such a value load as NULL instead? The current contract applies the trim and lowercase rule as written.\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/constraints.sql\"\n\n[[tables]]\nname = \"genres\"\nsource_table = \"chinook.genre\"\nkey = \"genre_id\"\nchunk_rows = 10\nsample = \"full\"\nwhy = \"Loads first and tracks looks genre names up in it.\"\n\n[[tables.columns]]\nname = \"genre_id\"\ntype = \"int\"\nsource = \"s.genre_id\"\ntarget = \"t.genre_id\"\nwhy = \"Guards against renumbered or lost keys.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered genre names, which tracks copy. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables]]\nname = \"artists\"\nsource_table = \"chinook.artist\"\nkey = \"artist_id\"\nchunk_rows = 100\nsample = \"edges\"\nwhy = \"Parent of albums; copied unchanged.\"\n\n[[tables.columns]]\nname = \"artist_id\"\ntype = \"int\"\nsource = \"s.artist_id\"\ntarget = \"t.artist_id\"\nwhy = \"Guards against broken album references.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against truncated or altered names. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables]]\nname = \"albums\"\nsource_table = \"chinook.album\"\nkey = \"album_id\"\nchunk_rows = 100\nsample = \"edges\"\nwhy = \"Parent of tracks; copied unchanged.\"\n\n[[tables.columns]]\nname = \"album_id\"\ntype = \"int\"\nsource = \"s.album_id\"\ntarget = \"t.album_id\"\nwhy = \"Guards against broken track references.\"\n\n[[tables.columns]]\nname = \"title\"\ntype = \"text\"\nsource = \"s.title\"\ntarget = \"t.title\"\nwhy = \"Guards against truncated or altered titles.\"\n\n[[tables.columns]]\nname = \"artist_id\"\ntype = \"int\"\nsource = \"s.artist_id\"\ntarget = \"t.artist_id\"\nwhy = \"Guards against an album moving to another artist.\"\n\n[[tables]]\nname = \"tracks\"\nsource_table = \"chinook.track\"\nkey = \"track_id\"\nchunk_rows = 500\nsample = \"edges\"\nwhy = \"Denormalizes the genre name and converts price to cents.\"\n\n[[tables.columns]]\nname = \"track_id\"\ntype = \"int\"\nsource = \"s.track_id\"\ntarget = \"t.track_id\"\nwhy = \"Guards against broken invoice line references.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered track names. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables.columns]]\nname = \"album_id\"\ntype = \"int\"\nsource = \"s.album_id\"\ntarget = \"t.album_id\"\nwhy = \"Guards against a track moving to another album.\"\n\n[[tables.columns]]\nname = \"genre\"\ntype = \"text\"\nsource = \"(SELECT g.name FROM chinook.genre g WHERE g.genre_id = s.genre_id)\"\ntarget = \"t.genre\"\nwhy = \"Guards against a wrong genre lookup.\"\n\n[[tables.columns]]\nname = \"composer\"\ntype = \"text\"\nsource = \"s.composer\"\ntarget = \"t.composer\"\nwhy = \"Guards against NULL composers becoming empty strings or text being altered.\"\n\n[[tables.columns]]\nname = \"duration_ms\"\ntype = \"int\"\nsource = \"s.milliseconds\"\ntarget = \"t.duration_ms\"\nwhy = \"Guards against unit conversion or swapped columns.\"\n\n[[tables.columns]]\nname = \"size_bytes\"\ntype = \"int\"\nsource = \"s.bytes\"\ntarget = \"t.size_bytes\"\nwhy = \"Guards against unit conversion or swapped columns.\"\n\n[[tables.columns]]\nname = \"unit_price_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.unit_price\"\ntarget = \"t.unit_price_cents / 100.0\"\nwhy = \"Guards against rounding or unit errors in prices.\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"chinook.customer\"\nkey = \"customer_id\"\nchunk_rows = 20\nsample = \"full\"\nwhy = \"Invoices look customers up to find orphans.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against invoices pointing at the wrong customer.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"s.first_name\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against altered or swapped names.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"s.last_name\"\ntarget = \"t.last_name\"\nsensitive = true\nwhy = \"Guards against altered or swapped names.\"\n\n[[tables.columns]]\nname = \"company\"\ntype = \"text\"\nsource = \"s.company\"\ntarget = \"t.company\"\nwhy = \"Guards against lost company names or NULLs becoming empty.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"lower(btrim(s.email))\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against unnormalized emails and NULLs becoming empty strings.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"s.phone\"\ntarget = \"t.phone\"\nsensitive = true\nwhy = \"Guards against altered phone numbers.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"s.city\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against lost or altered address data.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"s.country\"\ntarget = \"t.country\"\nwhy = \"Guards against lost or altered country values.\"\n\n[[tables.columns]]\nname = \"support_rep_id\"\ntype = \"int\"\nsource = \"s.support_rep_id\"\ntarget = \"t.support_rep_id\"\nwhy = \"Guards against losing the support rep assignment.\"\n\n[[tables]]\nname = \"invoices\"\nsource_table = \"chinook.invoice\"\nkey = \"invoice_id\"\nchunk_rows = 100\nsample = \"full\"\nwhy = \"Invoice lines look invoices up to find orphans.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)\"\nwhy = \"Invoices without a customer would break the foreign key and must not vanish silently.\"\n\n[[tables.columns]]\nname = \"invoice_id\"\ntype = \"int\"\nsource = \"s.invoice_id\"\ntarget = \"t.invoice_id\"\nwhy = \"Guards against broken invoice line references.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against an invoice moving to another customer.\"\n\n[[tables.columns]]\nname = \"invoiced_at\"\ntype = \"timestamp\"\nsource = \"s.invoice_date\"\ntarget = \"t.invoiced_at\"\nwhy = \"Guards against time zone shifts of UTC source times.\"\n\n[[tables.columns]]\nname = \"billing_country\"\ntype = \"text\"\nsource = \"s.billing_country\"\ntarget = \"t.billing_country\"\nwhy = \"Guards against the country being looked up from the customer instead of copied.\"\n\n[[tables.columns]]\nname = \"total_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.total\"\ntarget = \"t.total_cents / 100.0\"\nwhy = \"Guards against rounding or unit errors in money.\"\n\n[[tables]]\nname = \"invoice_lines\"\nsource_table = \"chinook.invoice_line\"\nkey = \"invoice_line_id\"\nchunk_rows = 500\nsample = \"edges\"\nwhy = \"Loads last; depends on which invoices were loaded.\"\n\n[tables.quarantine]\nreason = \"orphan_invoice_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)\"\nwhy = \"Covers lines of missing invoices and of invoices that were themselves quarantined.\"\n\n[[tables.columns]]\nname = \"invoice_line_id\"\ntype = \"int\"\nsource = \"s.invoice_line_id\"\ntarget = \"t.invoice_line_id\"\nwhy = \"Guards against lost or duplicated lines.\"\n\n[[tables.columns]]\nname = \"invoice_id\"\ntype = \"int\"\nsource = \"s.invoice_id\"\ntarget = \"t.invoice_id\"\nwhy = \"Guards against a line moving to another invoice.\"\n\n[[tables.columns]]\nname = \"track_id\"\ntype = \"int\"\nsource = \"s.track_id\"\ntarget = \"t.track_id\"\nwhy = \"Guards against a line pointing at the wrong track.\"\n\n[[tables.columns]]\nname = \"unit_price_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.unit_price\"\ntarget = \"t.unit_price_cents / 100.0\"\nwhy = \"Guards against rounding or unit errors, or using the track's current price.\"\n\n[[tables.columns]]\nname = \"quantity\"\ntype = \"int\"\nsource = \"s.quantity\"\ntarget = \"t.quantity\"\nwhy = \"Guards against altered quantities.\"\n\n[[invariants]]\nname = \"genres_row_count\"\ndescription = \"All genres are loaded\"\nsource = \"SELECT count(*) FROM chinook.genre\"\ntarget = \"SELECT count(*) FROM {target}.genres\"\nwhy = \"Guards against lost or duplicated rows.\"\n\n[[invariants]]\nname = \"artists_row_count\"\ndescription = \"All artists are loaded\"\nsource = \"SELECT count(*) FROM chinook.artist\"\ntarget = \"SELECT count(*) FROM {target}.artists\"\nwhy = \"Guards against lost or duplicated rows.\"\n\n[[invariants]]\nname = \"albums_row_count\"\ndescription = \"All albums are loaded\"\nsource = \"SELECT count(*) FROM chinook.album\"\ntarget = \"SELECT count(*) FROM {target}.albums\"\nwhy = \"Guards against lost or duplicated rows.\"\n\n[[invariants]]\nname = \"tracks_row_count\"\ndescription = \"All tracks are loaded, including those without a genre\"\nsource = \"SELECT count(*) FROM chinook.track\"\ntarget = \"SELECT count(*) FROM {target}.tracks\"\nwhy = \"Guards against an inner join dropping tracks.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"All customers are loaded\"\nsource = \"SELECT count(*) FROM chinook.customer\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against lost or duplicated rows.\"\n\n[[invariants]]\nname = \"invoices_row_count\"\ndescription = \"All non-orphan invoices are loaded\"\nsource = \"SELECT count(*) FROM chinook.invoice i WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = i.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.invoices\"\nwhy = \"Guards against dropped good invoices or loaded orphans.\"\n\n[[invariants]]\nname = \"invoice_lines_row_count\"\ndescription = \"All lines of loaded invoices are loaded\"\nsource = \"SELECT count(*) FROM chinook.invoice_line l JOIN chinook.invoice i ON i.invoice_id = l.invoice_id JOIN chinook.customer c ON c.customer_id = i.customer_id\"\ntarget = \"SELECT count(*) FROM {target}.invoice_lines\"\nwhy = \"Guards against dropped good lines or loaded orphans.\"\n\n[[invariants]]\nname = \"track_price_sum\"\ndescription = \"Track prices add up\"\nsource = \"SELECT sum(unit_price) FROM chinook.track\"\ntarget = \"SELECT sum(unit_price_cents) / 100.0 FROM {target}.tracks\"\nwhy = \"Guards against money conversion errors.\"\n\n[[invariants]]\nname = \"invoice_total_sum\"\ndescription = \"Totals of loadable invoices add up\"\nsource = \"SELECT sum(i.total) FROM chinook.invoice i WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = i.customer_id)\"\ntarget = \"SELECT sum(total_cents) / 100.0 FROM {target}.invoices\"\nwhy = \"Guards against revenue being lost or changed.\"\n\n[[invariants]]\nname = \"invoice_line_amount_sum\"\ndescription = \"Price times quantity of loadable lines adds up\"\nsource = \"SELECT sum(l.unit_price * l.quantity) FROM chinook.invoice_line l JOIN chinook.invoice i ON i.invoice_id = l.invoice_id JOIN chinook.customer c ON c.customer_id = i.customer_id\"\ntarget = \"SELECT sum(unit_price_cents * quantity) / 100.0 FROM {target}.invoice_lines\"\nwhy = \"Guards against errors in line prices or quantities.\"\n\n[[invariants]]\nname = \"tracks_without_genre\"\ndescription = \"The number of tracks with no genre name is unchanged\"\nsource = \"SELECT count(*) FROM chinook.track t LEFT JOIN chinook.genre g ON g.genre_id = t.genre_id WHERE g.name IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.tracks WHERE genre IS NULL\"\nwhy = \"Guards against failed lookups or placeholder genres.\"\n\n[[invariants]]\nname = \"customers_null_email\"\ndescription = \"The number of NULL emails is unchanged\"\nsource = \"SELECT count(*) FROM chinook.customer WHERE email IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE email IS NULL\"\nwhy = \"Guards against NULL emails becoming empty strings.\"\n\n[[invariants]]\nname = \"albums_artist_fk\"\ndescription = \"Every album has its artist\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.albums a WHERE NOT EXISTS (SELECT 1 FROM {target}.artists p WHERE p.artist_id = a.artist_id)\"\nwhy = \"Guards against foreign key validation failing after load.\"\n\n[[invariants]]\nname = \"tracks_album_fk\"\ndescription = \"Every track album exists\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.tracks t WHERE t.album_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {target}.albums p WHERE p.album_id = t.album_id)\"\nwhy = \"Guards against foreign key validation failing after load.\"\n\n[[invariants]]\nname = \"invoices_customer_fk\"\ndescription = \"Every invoice has its customer\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoices i WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = i.customer_id)\"\nwhy = \"Guards against orphan invoices being loaded.\"\n\n[[invariants]]\nname = \"invoice_lines_invoice_fk\"\ndescription = \"Every line has its invoice\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoice_lines l WHERE NOT EXISTS (SELECT 1 FROM {target}.invoices p WHERE p.invoice_id = l.invoice_id)\"\nwhy = \"Guards against orphan lines being loaded.\"\n\n[[invariants]]\nname = \"invoice_lines_track_fk\"\ndescription = \"Every line has its track\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoice_lines l WHERE NOT EXISTS (SELECT 1 FROM {target}.tracks p WHERE p.track_id = l.track_id)\"\nwhy = \"Guards against foreign key validation failing after load.\"\n",
+    "task": "# Migrate Chinook to the new application schema\n\nWrite one SQL statement per target table. Each reads one chunk from `amigo_landing.<source table>` (same columns as the source) and inserts into `chinook_app_next.<target table>`.\n\nLoad order: genres, artists, albums, tracks, customers, invoices, invoice_lines. Each table is fully loaded before the next starts, so you may look rows up in earlier `chinook_app_next` tables. Landing only holds the current chunk of the current table.\n\n## General rules\n- Restrict each statement to exactly `<key> >= :lo AND <key> < :hi` on the table's key.\n- Every source row ends up exactly once in the target, or (invoices and invoice lines only) exactly once in quarantine. Keep key values.\n- Never use `ON CONFLICT`: a duplicate key must fail.\n- Money becomes integer cents, exactly (0.99 dollars is 99).\n- A column described as copied is selected as it is, never looked up elsewhere.\n\n## genres (from `genre`, key `genre_id`)\nCopy `genre_id` and `name`.\n\n## artists (from `artist`, key `artist_id`)\nCopy `artist_id` and `name`.\n\n## albums (from `album`, key `album_id`)\nCopy `album_id`, `title`, `artist_id`.\n\n## tracks (from `track`, key `track_id`)\n- Copy `track_id`, `name`, `album_id`, `composer`.\n- `duration_ms` is `milliseconds` and `size_bytes` is `bytes`, both unchanged.\n- `unit_price_cents` is `unit_price` in cents.\n- `genre` is the name of the track's genre in `chinook_app_next.genres`. Tracks with a NULL `genre_id` must still load, with a NULL `genre` (outer join).\n\n## customers (from `customer`, key `customer_id`)\n- Copy `customer_id`, `first_name`, `last_name`, `company`, `phone`, `city`, `country`, `support_rep_id`.\n- `email` is trimmed of surrounding spaces and lowercased. A NULL email stays NULL, never an empty string.\n\n## invoices (from `invoice`, key `invoice_id`)\n- Copy `invoice_id`, `customer_id`, `billing_country`.\n- `invoiced_at` is `invoice_date`, a timestamp without zone that holds UTC time; interpret it as UTC.\n- `total_cents` is `total` in cents.\n- Quarantine: an invoice whose `customer_id` matches no row in `chinook_app_next.customers` is not loaded. All others are loaded.\n- For each quarantined invoice insert into `amigo_meta.rejected_rows` (`run_id`, `table_name`, `source_key`, `reason`): `:run_id`, `'invoices'`, the `invoice_id` as text, `'orphan_customer_id'`.\n- Do the rejection insert and the load in the same statement, using a data-modifying CTE over the chunk.\n\n## invoice_lines (from `invoice_line`, key `invoice_line_id`)\n- Copy `invoice_line_id`, `invoice_id`, `track_id`, `quantity`.\n- `unit_price_cents` is the line's `unit_price` in cents.\n- Quarantine: a line whose invoice is not in `chinook_app_next.invoices` (missing, or itself quarantined) is not loaded. All others are loaded.\n- For each quarantined line insert into `amigo_meta.rejected_rows`: `:run_id`, `'invoice_lines'`, the `invoice_line_id` as text, `'orphan_invoice_id'`, in the same statement as the load.\n"
+   }
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": "mig-52277a38ba58",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 26991,
+    "output": 12322
+   },
+   "cost_usd": 0.177202,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 38,
+    "checks_total": 38
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 67.3,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 19660,
+     "output_tokens": 10216,
+     "cost_usd": 0.14148,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 7,
+      "total": 7,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 7,
+      "total": 7,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "detail": {
+       "invoices": "same rows",
+       "invoice_lines": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 7,
+      "total": 12,
+      "ratio": 0.5833,
+      "detail": {
+       "invoice_cents_total": "missing",
+       "invoices_count": "found",
+       "invoice_lines_count": "found",
+       "line_cents_total": "missing",
+       "invoice_total_matches_lines": "found",
+       "invoices_customer_exists": "found",
+       "customers_count": "found",
+       "email_null_count": "found",
+       "email_normalized": "missing",
+       "tracks_count": "found",
+       "tracks_without_genre": "missing",
+       "genre_distribution": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 8,
+      "precision": 0.25,
+      "missing": []
+     }
+    },
+    "open_questions": 6,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 19660 input and 10216 output tokens, $0.1415.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# Tagged sensitive by Amigo (only an approver can remove these): tables.genres.columns.name, tables.artists.columns.name, tables.tracks.columns.name\n# open question: 3 invoices point at customers that don't exist and will be quarantined, along with their lines. Should this revenue be left out, or should the customers be restored or replaced with a placeholder first?\n# open question: 2 invoice_id values or rows in invoice_line point at no invoice (the profile reports 2 orphan rows). Is quarantining them enough, or should they be investigated at the source before the migration?\n# open question: The target has no place for customer address, state, postal code and fax, invoice billing address, city, state and postal code, or track media type. Is it intended to drop them, and do any need archiving, for example billing addresses for accounting?\n# open question: The employee, media_type, playlist and playlist_track tables are not migrated. Is that intended?\n# open question: customers.support_rep_id is copied but the target has no employees table, so it will refer to nothing there. Should it be kept as is?\n# open question: Should invoice totals equal the sum of their lines? The contract preserves both as they are in the source and does not check that they agree.\n\nname = \"chinook -> chinook_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"chinook_app_next\"\nlive_schema = \"chinook_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"3 invoices point at customers that don't exist and will be quarantined, along with their lines. Should this revenue be left out, or should the customers be restored or replaced with a placeholder first?\", \"2 invoice_id values or rows in invoice_line point at no invoice (the profile reports 2 orphan rows). Is quarantining them enough, or should they be investigated at the source before the migration?\", \"The target has no place for customer address, state, postal code and fax, invoice billing address, city, state and postal code, or track media type. Is it intended to drop them, and do any need archiving, for example billing addresses for accounting?\", \"The employee, media_type, playlist and playlist_track tables are not migrated. Is that intended?\", \"customers.support_rep_id is copied but the target has no employees table, so it will refer to nothing there. Should it be kept as is?\", \"Should invoice totals equal the sum of their lines? The contract preserves both as they are in the source and does not check that they agree.\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/constraints.sql\"\n\n[[tables]]\nname = \"genres\"\nsource_table = \"chinook.genre\"\nkey = \"genre_id\"\nchunk_rows = 1000\nsample = \"full\"\nwhy = \"Loads first and is looked up by tracks for the genre name.\"\n\n[[tables.columns]]\nname = \"genre_id\"\ntype = \"int\"\nsource = \"s.genre_id\"\ntarget = \"t.genre_id\"\nwhy = \"Guards against renumbered or lost genre keys.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered genre names, which tracks copy. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables]]\nname = \"artists\"\nsource_table = \"chinook.artist\"\nkey = \"artist_id\"\nchunk_rows = 1000\nsample = \"edges\"\nwhy = \"Straight copy; parent of albums.\"\n\n[[tables.columns]]\nname = \"artist_id\"\ntype = \"int\"\nsource = \"s.artist_id\"\ntarget = \"t.artist_id\"\nwhy = \"Guards against renumbered keys that would break album links.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered or lost artist names. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables]]\nname = \"albums\"\nsource_table = \"chinook.album\"\nkey = \"album_id\"\nchunk_rows = 1000\nsample = \"edges\"\nwhy = \"Straight copy; parent of tracks.\"\n\n[[tables.columns]]\nname = \"album_id\"\ntype = \"int\"\nsource = \"s.album_id\"\ntarget = \"t.album_id\"\nwhy = \"Guards against renumbered keys that would break track links.\"\n\n[[tables.columns]]\nname = \"title\"\ntype = \"text\"\nsource = \"s.title\"\ntarget = \"t.title\"\nwhy = \"Guards against altered or truncated titles.\"\n\n[[tables.columns]]\nname = \"artist_id\"\ntype = \"int\"\nsource = \"s.artist_id\"\ntarget = \"t.artist_id\"\nwhy = \"Guards against albums moving to another artist.\"\n\n[[tables]]\nname = \"tracks\"\nsource_table = \"chinook.track\"\nkey = \"track_id\"\nchunk_rows = 1000\nsample = \"edges\"\nwhy = \"Renames columns, converts money to cents and replaces genre_id with the genre name.\"\n\n[[tables.columns]]\nname = \"track_id\"\ntype = \"int\"\nsource = \"s.track_id\"\ntarget = \"t.track_id\"\nwhy = \"Guards against renumbered keys that would break invoice lines.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered track names. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables.columns]]\nname = \"album_id\"\ntype = \"int\"\nsource = \"s.album_id\"\ntarget = \"t.album_id\"\nwhy = \"Guards against tracks moving to another album.\"\n\n[[tables.columns]]\nname = \"genre\"\ntype = \"text\"\nsource = \"(SELECT g.name FROM chinook.genre g WHERE g.genre_id = s.genre_id)\"\ntarget = \"t.genre\"\nwhy = \"Guards against a wrong genre lookup, including for tracks with no genre.\"\n\n[[tables.columns]]\nname = \"composer\"\ntype = \"text\"\nsource = \"s.composer\"\ntarget = \"t.composer\"\nwhy = \"Guards against lost composers or NULLs turned into empty strings.\"\n\n[[tables.columns]]\nname = \"duration_ms\"\ntype = \"int\"\nsource = \"s.milliseconds\"\ntarget = \"t.duration_ms\"\nwhy = \"Guards against a unit change or a swap with size.\"\n\n[[tables.columns]]\nname = \"size_bytes\"\ntype = \"int\"\nsource = \"s.bytes\"\ntarget = \"t.size_bytes\"\nwhy = \"Guards against a unit change or a swap with duration.\"\n\n[[tables.columns]]\nname = \"unit_price_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.unit_price\"\ntarget = \"t.unit_price_cents / 100.0\"\nwhy = \"Guards against rounding or unit errors in prices.\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"chinook.customer\"\nkey = \"customer_id\"\nchunk_rows = 1000\nsample = \"full\"\nwhy = \"Looked up by invoices to find orphans; email is normalized.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against renumbered keys that would break invoice links.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsensitive = true\nsource = \"s.first_name\"\ntarget = \"t.first_name\"\nwhy = \"Guards against altered first names.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsensitive = true\nsource = \"s.last_name\"\ntarget = \"t.last_name\"\nwhy = \"Guards against altered last names.\"\n\n[[tables.columns]]\nname = \"company\"\ntype = \"text\"\nsource = \"s.company\"\ntarget = \"t.company\"\nwhy = \"Guards against lost company names or changed NULLs.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsensitive = true\nsource = \"lower(btrim(s.email))\"\ntarget = \"t.email\"\nwhy = \"Guards against unnormalized emails and NULLs turned into empty strings.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsensitive = true\nsource = \"s.phone\"\ntarget = \"t.phone\"\nwhy = \"Guards against altered or reformatted phone numbers.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsensitive = true\nsource = \"s.city\"\ntarget = \"t.city\"\nwhy = \"Guards against altered cities.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"s.country\"\ntarget = \"t.country\"\nwhy = \"Guards against altered countries.\"\n\n[[tables.columns]]\nname = \"support_rep_id\"\ntype = \"int\"\nsource = \"s.support_rep_id\"\ntarget = \"t.support_rep_id\"\nwhy = \"Guards against losing the support rep assignment.\"\n\n[[tables]]\nname = \"invoices\"\nsource_table = \"chinook.invoice\"\nkey = \"invoice_id\"\nchunk_rows = 100\nsample = \"full\"\nwhy = \"Looked up by invoice lines; has orphans, a time zone conversion and money in cents.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)\"\nwhy = \"Keeps invoices with no customer out of the target without silently dropping them.\"\n\n[[tables.columns]]\nname = \"invoice_id\"\ntype = \"int\"\nsource = \"s.invoice_id\"\ntarget = \"t.invoice_id\"\nwhy = \"Guards against renumbered keys that would break line links.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nwhy = \"Guards against invoices moving to another customer.\"\n\n[[tables.columns]]\nname = \"invoiced_at\"\ntype = \"timestamp\"\nsource = \"s.invoice_date\"\ntarget = \"t.invoiced_at\"\nwhy = \"Guards against a time zone shift of the UTC source times.\"\n\n[[tables.columns]]\nname = \"billing_country\"\ntype = \"text\"\nsource = \"s.billing_country\"\ntarget = \"t.billing_country\"\nwhy = \"Guards against the customer's country replacing the billing country.\"\n\n[[tables.columns]]\nname = \"total_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.total\"\ntarget = \"t.total_cents / 100.0\"\nwhy = \"Guards against rounding or unit errors in totals.\"\n\n[[tables]]\nname = \"invoice_lines\"\nsource_table = \"chinook.invoice_line\"\nkey = \"invoice_line_id\"\nchunk_rows = 1000\nsample = \"edges\"\nwhy = \"Lines of missing or quarantined invoices must be quarantined.\"\n\n[tables.quarantine]\nreason = \"orphan_invoice_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)\"\nwhy = \"Catches lines whose invoice is missing or was itself quarantined.\"\n\n[[tables.columns]]\nname = \"invoice_line_id\"\ntype = \"int\"\nsource = \"s.invoice_line_id\"\ntarget = \"t.invoice_line_id\"\nwhy = \"Guards against renumbered or duplicated lines.\"\n\n[[tables.columns]]\nname = \"invoice_id\"\ntype = \"int\"\nsource = \"s.invoice_id\"\ntarget = \"t.invoice_id\"\nwhy = \"Guards against lines moving to another invoice.\"\n\n[[tables.columns]]\nname = \"track_id\"\ntype = \"int\"\nsource = \"s.track_id\"\ntarget = \"t.track_id\"\nwhy = \"Guards against lines pointing at another track.\"\n\n[[tables.columns]]\nname = \"unit_price_cents\"\ntype = \"numeric\"\nscale = 2\nsource = \"s.unit_price\"\ntarget = \"t.unit_price_cents / 100.0\"\nwhy = \"Guards against rounding errors or taking the track's current price.\"\n\n[[tables.columns]]\nname = \"quantity\"\ntype = \"int\"\nsource = \"s.quantity\"\ntarget = \"t.quantity\"\nwhy = \"Guards against altered quantities.\"\n\n[[invariants]]\nname = \"genres_row_count\"\ndescription = \"Every genre is loaded once.\"\nsource = \"SELECT count(*) FROM chinook.genre\"\ntarget = \"SELECT count(*) FROM {target}.genres\"\nwhy = \"Guards against dropped or duplicated genres.\"\n\n[[invariants]]\nname = \"artists_row_count\"\ndescription = \"Every artist is loaded once.\"\nsource = \"SELECT count(*) FROM chinook.artist\"\ntarget = \"SELECT count(*) FROM {target}.artists\"\nwhy = \"Guards against dropped or duplicated artists.\"\n\n[[invariants]]\nname = \"albums_row_count\"\ndescription = \"Every album is loaded once.\"\nsource = \"SELECT count(*) FROM chinook.album\"\ntarget = \"SELECT count(*) FROM {target}.albums\"\nwhy = \"Guards against dropped or duplicated albums.\"\n\n[[invariants]]\nname = \"tracks_row_count\"\ndescription = \"Every track is loaded once, with or without a genre.\"\nsource = \"SELECT count(*) FROM chinook.track\"\ntarget = \"SELECT count(*) FROM {target}.tracks\"\nwhy = \"Guards against an inner join dropping tracks with no genre.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every customer is loaded once.\"\nsource = \"SELECT count(*) FROM chinook.customer\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against dropped or duplicated customers.\"\n\n[[invariants]]\nname = \"invoices_row_count\"\ndescription = \"Every invoice with a customer is loaded once.\"\nsource = \"SELECT count(*) FROM chinook.invoice s WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.invoices\"\nwhy = \"Guards against lost invoices or loaded orphans.\"\n\n[[invariants]]\nname = \"invoice_lines_row_count\"\ndescription = \"Every line of a loadable invoice is loaded once.\"\nsource = \"SELECT count(*) FROM chinook.invoice_line s WHERE EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)\"\ntarget = \"SELECT count(*) FROM {target}.invoice_lines\"\nwhy = \"Guards against lost lines or loaded orphans.\"\n\n[[invariants]]\nname = \"track_price_sum\"\ndescription = \"The sum of track prices is preserved.\"\nsource = \"SELECT sum(unit_price)::numeric(14,2) FROM chinook.track\"\ntarget = \"SELECT (sum(unit_price_cents) / 100.0)::numeric(14,2) FROM {target}.tracks\"\nwhy = \"Guards against price conversion errors across the whole table.\"\n\n[[invariants]]\nname = \"invoice_total_sum\"\ndescription = \"The sum of totals of loadable invoices is preserved.\"\nsource = \"SELECT sum(s.total)::numeric(14,2) FROM chinook.invoice s WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)\"\ntarget = \"SELECT (sum(total_cents) / 100.0)::numeric(14,2) FROM {target}.invoices\"\nwhy = \"Guards against lost or altered revenue.\"\n\n[[invariants]]\nname = \"invoice_line_amount_sum\"\ndescription = \"The sum of price times quantity over loadable lines is preserved.\"\nsource = \"SELECT sum(s.unit_price * s.quantity)::numeric(14,2) FROM chinook.invoice_line s WHERE EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)\"\ntarget = \"SELECT (sum(unit_price_cents * quantity) / 100.0)::numeric(14,2) FROM {target}.invoice_lines\"\nwhy = \"Guards against lost or altered line amounts.\"\n\n[[invariants]]\nname = \"tracks_per_genre\"\ndescription = \"Track counts per genre name, including no genre, match.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v COLLATE \\\"C\\\") FROM (SELECT coalesce(g.name::text, '(null)') AS v, count(*) AS n FROM chinook.track s LEFT JOIN chinook.genre g ON g.genre_id = s.genre_id GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v COLLATE \\\"C\\\") FROM (SELECT coalesce(genre, '(null)') AS v, count(*) AS n FROM {target}.tracks GROUP BY 1) x\"\nwhy = \"Guards against a wrong or lossy genre lookup.\"\n\n[[invariants]]\nname = \"customer_null_emails\"\ndescription = \"The number of customers without an email is unchanged.\"\nsource = \"SELECT count(*) FROM chinook.customer WHERE email IS NULL\"\ntarget = \"SELECT count(*) FROM {target}.customers WHERE email IS NULL\"\nwhy = \"Guards against NULL emails becoming strings.\"\n\n[[invariants]]\nname = \"albums_artist_fk\"\ndescription = \"Every album points at an existing artist.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.albums a WHERE NOT EXISTS (SELECT 1 FROM {target}.artists p WHERE p.artist_id = a.artist_id)\"\nwhy = \"Guards against dangling albums.\"\n\n[[invariants]]\nname = \"tracks_album_fk\"\ndescription = \"Every non-null track album exists.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.tracks t WHERE t.album_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {target}.albums p WHERE p.album_id = t.album_id)\"\nwhy = \"Guards against dangling tracks.\"\n\n[[invariants]]\nname = \"invoices_customer_fk\"\ndescription = \"Every invoice points at an existing customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoices i WHERE NOT EXISTS (SELECT 1 FROM {target}.customers p WHERE p.customer_id = i.customer_id)\"\nwhy = \"Guards against loaded orphan invoices.\"\n\n[[invariants]]\nname = \"invoice_lines_invoice_fk\"\ndescription = \"Every line points at a loaded invoice.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoice_lines l WHERE NOT EXISTS (SELECT 1 FROM {target}.invoices p WHERE p.invoice_id = l.invoice_id)\"\nwhy = \"Guards against loaded orphan lines.\"\n\n[[invariants]]\nname = \"invoice_lines_track_fk\"\ndescription = \"Every line points at an existing track.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoice_lines l WHERE NOT EXISTS (SELECT 1 FROM {target}.tracks p WHERE p.track_id = l.track_id)\"\nwhy = \"Guards against lines for tracks that were not loaded.\"\n",
+    "task": "# Migrate Chinook to the new application schema\n\nWrite one SQL statement per target table. It reads one chunk from `amigo_landing.<source table>` and inserts into `chinook_app_next.<target table>`.\n\n## General rules\n- Restrict the chunk to exactly `<key> >= :lo AND <key> < :hi` on the table's key.\n- Tables load in this order, each fully before the next: genres, artists, albums, tracks, customers, invoices, invoice_lines. The landing schema holds only the current chunk of the current table, so look things up only in `chinook_app_next` tables loaded earlier.\n- Keep key values. Every source row ends up exactly once, either in the target or (invoices and invoice lines only) in quarantine.\n- Never use `ON CONFLICT`.\n- Money in the source is in dollars with two decimals. Store it as a whole number of cents, exactly (0.99 becomes 99).\n- \"Copied\" means selected unchanged from the landing table, with no lookup.\n\n## genres (from `genre`, key `genre_id`)\n`genre_id` and `name` are copied.\n\n## artists (from `artist`, key `artist_id`)\n`artist_id` and `name` are copied.\n\n## albums (from `album`, key `album_id`)\n`album_id`, `title` and `artist_id` are copied.\n\n## tracks (from `track`, key `track_id`)\n- `track_id`, `name`, `album_id` and `composer` are copied.\n- `duration_ms` is the source `milliseconds`; `size_bytes` is the source `bytes`.\n- `unit_price_cents` is `unit_price` in cents.\n- `genre` is the name of the track's genre in `chinook_app_next.genres`. Tracks without a genre must still load, with a NULL genre, so use an outer join.\n\n## customers (from `customer`, key `customer_id`)\n- `customer_id`, `first_name`, `last_name`, `company`, `phone`, `city`, `country` and `support_rep_id` are copied.\n- `email` is trimmed of surrounding spaces and lowercased. A NULL email stays NULL, never an empty string.\n\n## invoices (from `invoice`, key `invoice_id`)\n- `invoice_id`, `customer_id` and `billing_country` are copied.\n- `invoiced_at` is `invoice_date`, a timestamp without time zone that holds UTC time. Interpret it as UTC.\n- `total_cents` is `total` in cents.\n- Quarantine: an invoice whose `customer_id` is not in `chinook_app_next.customers` is not loaded. Record it with reason `orphan_customer_id` and table name `invoices`. Load every other invoice.\n\n## invoice_lines (from `invoice_line`, key `invoice_line_id`)\n- `invoice_line_id`, `invoice_id`, `track_id` and `quantity` are copied.\n- `unit_price_cents` is the line's `unit_price` in cents.\n- Quarantine: a line whose invoice is not in `chinook_app_next.invoices` (missing, or quarantined) is not loaded. Record it with reason `orphan_invoice_id` and table name `invoice_lines`. Load every other line.\n\n## Recording quarantined rows\nInsert into `amigo_meta.rejected_rows` the columns `run_id` (`:run_id`), `table_name`, `source_key` (the row's key as text) and `reason`. Do this in the same statement as the target insert, using a data-modifying CTE over the same chunk.\n\n## After the load\nForeign keys are validated: albums to artists, tracks to albums, invoices to customers, and invoice lines to invoices and tracks.\n"
+   }
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": "mig-9031d29a9912",
+   "outcome": "passed",
+   "attempts": 1,
+   "attempt_results": [
+    {
+     "attempt": 1,
+     "failure": null,
+     "failed_checks": []
+    }
+   ],
+   "malformed_calls": 0,
+   "model_calls": 1,
+   "tokens": {
+    "input": 27005,
+    "output": 11605
+   },
+   "cost_usd": 0.17006,
+   "failure_reason": null,
+   "grade": {
+    "passed": true,
+    "failed_checks": [],
+    "failure": null,
+    "checks_passed": 38,
+    "checks_total": 38
+   },
+   "failure_kinds": [],
+   "failed_checks": [],
+   "wall_seconds": 63.3,
+   "draft": {
+    "valid": true,
+    "attempts": 1,
+    "usage": {
+     "input_tokens": 19660,
+     "output_tokens": 9510,
+     "cost_usd": 0.13442,
+     "calls": 1,
+     "finish_reasons": [
+      "stop"
+     ]
+    },
+    "compare": {
+     "tables": {
+      "found": 7,
+      "total": 7,
+      "ratio": 1.0,
+      "missing": [],
+      "extra": []
+     },
+     "keys": {
+      "right": 7,
+      "total": 7,
+      "ratio": 1.0,
+      "wrong": []
+     },
+     "rules": {
+      "found": 2,
+      "total": 2,
+      "ratio": 1.0,
+      "detail": {
+       "invoices": "same rows",
+       "invoice_lines": "same rows"
+      }
+     },
+     "invariants": {
+      "found": 6,
+      "total": 12,
+      "ratio": 0.5,
+      "detail": {
+       "invoice_cents_total": "missing",
+       "invoices_count": "found",
+       "invoice_lines_count": "found",
+       "line_cents_total": "missing",
+       "invoice_total_matches_lines": "found",
+       "invoices_customer_exists": "found",
+       "customers_count": "found",
+       "email_null_count": "missing",
+       "email_normalized": "missing",
+       "tracks_count": "found",
+       "tracks_without_genre": "missing",
+       "genre_distribution": "missing"
+      }
+     },
+     "sensitive_tags": {
+      "found": 2,
+      "total": 2,
+      "recall": 1.0,
+      "drafted": 8,
+      "precision": 0.25,
+      "missing": []
+     }
+    },
+    "open_questions": 4,
+    "config": "# Drafted by claude-sonnet-5-6 (claude-sonnet-5-6, external) from the goal:\n#   (the dataset's task.md)\n# 1 attempt(s), 19660 input and 9510 output tokens, $0.1344.\n# A draft: a person reviews and approves it before any run uses it. Every item has a `why`.\n# Tagged sensitive by Amigo (only an approver can remove these): tables.genres.columns.name, tables.artists.columns.name, tables.tracks.columns.name\n# open question: The profile shows 3 invoices with no customer and 2 lines with no invoice. Lines belonging to those 3 invoices will also be quarantined, so expect more than 2 rejected lines. Is that acceptable, or should the source be fixed first?\n# open question: The target has no place for customer address, state, postal code or fax, billing address, city, state or postal code, track media type, or the employee, media_type, playlist and playlist_track tables. Is it intended to drop all of these?\n# open question: customers.support_rep_id is copied, but employees are not migrated and the target has no foreign key for it. Will that id still mean something in the new application?\n# open question: I tagged customer names, email, phone and city as sensitive, but not company, country, billing_country or track composer. Should any of these also be tagged?\n\nname = \"chinook -> chinook_app\"\nsource_timezone = \"UTC\"\ntarget_schema = \"chinook_app_next\"\nlive_schema = \"chinook_app\"\nquarantine_table = \"amigo_meta.rejected_rows\"\nopen_questions = [\"The profile shows 3 invoices with no customer and 2 lines with no invoice. Lines belonging to those 3 invoices will also be quarantined, so expect more than 2 rejected lines. Is that acceptable, or should the source be fixed first?\", \"The target has no place for customer address, state, postal code or fax, billing address, city, state or postal code, track media type, or the employee, media_type, playlist and playlist_track tables. Is it intended to drop all of these?\", \"customers.support_rep_id is copied, but employees are not migrated and the target has no foreign key for it. Will that id still mean something in the new application?\", \"I tagged customer names, email, phone and city as sensitive, but not company, country, billing_country or track composer. Should any of these also be tagged?\"]\n\n[source]\nkind = \"postgres\"\n\n[target_ddl]\nschema_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/schema.sql\"\nindexes_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/indexes.sql\"\nconstraints_file = \"/Users/kunalsahni/Desktop/amigo-migrate/bench/datasets/chinook/ddl/constraints.sql\"\n\n[[tables]]\nname = \"genres\"\nsource_table = \"chinook.genre\"\nkey = \"genre_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Loads first and is looked up by tracks, so every genre must be right.\"\n\n[[tables.columns]]\nname = \"genre_id\"\ntype = \"int\"\nsource = \"s.genre_id\"\ntarget = \"t.genre_id\"\nsensitive = false\nwhy = \"Guards against renumbered or lost keys.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered genre names, which tracks copy. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables]]\nname = \"artists\"\nsource_table = \"chinook.artist\"\nkey = \"artist_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Parent of albums, copied unchanged with no lookup.\"\n\n[[tables.columns]]\nname = \"artist_id\"\ntype = \"int\"\nsource = \"s.artist_id\"\ntarget = \"t.artist_id\"\nsensitive = false\nwhy = \"Guards against renumbered keys that would break albums.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against truncated or altered artist names. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables]]\nname = \"albums\"\nsource_table = \"chinook.album\"\nkey = \"album_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Parent of tracks, copied unchanged with no lookup.\"\n\n[[tables.columns]]\nname = \"album_id\"\ntype = \"int\"\nsource = \"s.album_id\"\ntarget = \"t.album_id\"\nsensitive = false\nwhy = \"Guards against renumbered keys that would break tracks.\"\n\n[[tables.columns]]\nname = \"title\"\ntype = \"text\"\nsource = \"s.title\"\ntarget = \"t.title\"\nsensitive = false\nwhy = \"Guards against truncated or altered titles.\"\n\n[[tables.columns]]\nname = \"artist_id\"\ntype = \"int\"\nsource = \"s.artist_id\"\ntarget = \"t.artist_id\"\nsensitive = false\nwhy = \"Guards against albums moving to another artist.\"\n\n[[tables]]\nname = \"tracks\"\nsource_table = \"chinook.track\"\nkey = \"track_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Converts money and replaces the genre id with the genre name.\"\n\n[[tables.columns]]\nname = \"track_id\"\ntype = \"int\"\nsource = \"s.track_id\"\ntarget = \"t.track_id\"\nsensitive = false\nwhy = \"Guards against renumbered keys that would break invoice lines.\"\n\n[[tables.columns]]\nname = \"name\"\ntype = \"text\"\nsource = \"s.name\"\ntarget = \"t.name\"\nsensitive = true\nwhy = \"Guards against altered track names. (tagged sensitive by Amigo: it reads name, a tagged or personal-looking source column)\"\n\n[[tables.columns]]\nname = \"album_id\"\ntype = \"int\"\nsource = \"s.album_id\"\ntarget = \"t.album_id\"\nsensitive = false\nwhy = \"Guards against tracks moving to another album.\"\n\n[[tables.columns]]\nname = \"genre\"\ntype = \"text\"\nsource = \"(SELECT g.name FROM chinook.genre g WHERE g.genre_id = s.genre_id)\"\ntarget = \"t.genre\"\nsensitive = false\nwhy = \"Guards against a wrong lookup, and keeps NULL for tracks without a genre.\"\n\n[[tables.columns]]\nname = \"composer\"\ntype = \"text\"\nsource = \"s.composer\"\ntarget = \"t.composer\"\nsensitive = false\nwhy = \"Guards against NULLs becoming empty strings or names being altered.\"\n\n[[tables.columns]]\nname = \"duration_ms\"\ntype = \"int\"\nsource = \"s.milliseconds\"\ntarget = \"t.duration_ms\"\nsensitive = false\nwhy = \"Guards against a unit change or swapped columns.\"\n\n[[tables.columns]]\nname = \"size_bytes\"\ntype = \"int\"\nsource = \"s.bytes\"\ntarget = \"t.size_bytes\"\nsensitive = false\nwhy = \"Guards against a unit change or swapped columns.\"\n\n[[tables.columns]]\nname = \"unit_price_cents\"\ntype = \"numeric\"\nsource = \"s.unit_price\"\ntarget = \"t.unit_price_cents::numeric / 100\"\nscale = 2\nsensitive = false\nwhy = \"Guards against rounding or factor-of-100 errors.\"\n\n[[tables]]\nname = \"customers\"\nsource_table = \"chinook.customer\"\nkey = \"customer_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Looked up by invoices and holds personal data with an email cleanup.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nsensitive = false\nwhy = \"Guards against renumbered keys that would orphan invoices.\"\n\n[[tables.columns]]\nname = \"first_name\"\ntype = \"text\"\nsource = \"s.first_name\"\ntarget = \"t.first_name\"\nsensitive = true\nwhy = \"Guards against altered or swapped names.\"\n\n[[tables.columns]]\nname = \"last_name\"\ntype = \"text\"\nsource = \"s.last_name\"\ntarget = \"t.last_name\"\nsensitive = true\nwhy = \"Guards against altered or swapped names.\"\n\n[[tables.columns]]\nname = \"company\"\ntype = \"text\"\nsource = \"s.company\"\ntarget = \"t.company\"\nsensitive = false\nwhy = \"Guards against NULLs becoming empty strings.\"\n\n[[tables.columns]]\nname = \"email\"\ntype = \"text\"\nsource = \"lower(btrim(s.email))\"\ntarget = \"t.email\"\nsensitive = true\nwhy = \"Guards against missed trimming or lowercasing, and NULL turned into empty.\"\n\n[[tables.columns]]\nname = \"phone\"\ntype = \"text\"\nsource = \"s.phone\"\ntarget = \"t.phone\"\nsensitive = true\nwhy = \"Guards against reformatted or lost phone numbers.\"\n\n[[tables.columns]]\nname = \"city\"\ntype = \"text\"\nsource = \"s.city\"\ntarget = \"t.city\"\nsensitive = true\nwhy = \"Guards against altered address data.\"\n\n[[tables.columns]]\nname = \"country\"\ntype = \"text\"\nsource = \"s.country\"\ntarget = \"t.country\"\nsensitive = false\nwhy = \"Guards against altered country values.\"\n\n[[tables.columns]]\nname = \"support_rep_id\"\ntype = \"int\"\nsource = \"s.support_rep_id\"\ntarget = \"t.support_rep_id\"\nsensitive = false\nwhy = \"Guards against losing the support assignment.\"\n\n[[tables]]\nname = \"invoices\"\nsource_table = \"chinook.invoice\"\nkey = \"invoice_id\"\nchunk_rows = 10000\nsample = \"full\"\nwhy = \"Looked up by invoice lines and carries money, time and orphan rows.\"\n\n[tables.quarantine]\nreason = \"orphan_customer_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = s.customer_id)\"\nwhy = \"Guards against loading invoices with no customer, or dropping them silently.\"\n\n[[tables.columns]]\nname = \"invoice_id\"\ntype = \"int\"\nsource = \"s.invoice_id\"\ntarget = \"t.invoice_id\"\nsensitive = false\nwhy = \"Guards against renumbered keys that would orphan lines.\"\n\n[[tables.columns]]\nname = \"customer_id\"\ntype = \"int\"\nsource = \"s.customer_id\"\ntarget = \"t.customer_id\"\nsensitive = false\nwhy = \"Guards against invoices moving to another customer.\"\n\n[[tables.columns]]\nname = \"invoiced_at\"\ntype = \"timestamp\"\nsource = \"s.invoice_date\"\ntarget = \"t.invoiced_at\"\nsensitive = false\nwhy = \"Guards against a time zone shift when reading UTC values.\"\n\n[[tables.columns]]\nname = \"billing_country\"\ntype = \"text\"\nsource = \"s.billing_country\"\ntarget = \"t.billing_country\"\nsensitive = false\nwhy = \"Guards against altered billing country.\"\n\n[[tables.columns]]\nname = \"total_cents\"\ntype = \"numeric\"\nsource = \"s.total\"\ntarget = \"t.total_cents::numeric / 100\"\nscale = 2\nsensitive = false\nwhy = \"Guards against rounding or factor-of-100 errors.\"\n\n[[tables]]\nname = \"invoice_lines\"\nsource_table = \"chinook.invoice_line\"\nkey = \"invoice_line_id\"\nchunk_rows = 10000\nsample = \"edges\"\nwhy = \"Carries money and must follow its invoice into quarantine.\"\n\n[tables.quarantine]\nreason = \"orphan_invoice_id\"\norphan_condition = \"NOT EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = s.invoice_id)\"\nwhy = \"Guards against loading lines whose invoice is missing or was itself quarantined.\"\n\n[[tables.columns]]\nname = \"invoice_line_id\"\ntype = \"int\"\nsource = \"s.invoice_line_id\"\ntarget = \"t.invoice_line_id\"\nsensitive = false\nwhy = \"Guards against lost or duplicated lines.\"\n\n[[tables.columns]]\nname = \"invoice_id\"\ntype = \"int\"\nsource = \"s.invoice_id\"\ntarget = \"t.invoice_id\"\nsensitive = false\nwhy = \"Guards against lines moving to another invoice.\"\n\n[[tables.columns]]\nname = \"track_id\"\ntype = \"int\"\nsource = \"s.track_id\"\ntarget = \"t.track_id\"\nsensitive = false\nwhy = \"Guards against lines pointing at another track.\"\n\n[[tables.columns]]\nname = \"unit_price_cents\"\ntype = \"numeric\"\nsource = \"s.unit_price\"\ntarget = \"t.unit_price_cents::numeric / 100\"\nscale = 2\nsensitive = false\nwhy = \"Guards against rounding or factor-of-100 errors.\"\n\n[[tables.columns]]\nname = \"quantity\"\ntype = \"int\"\nsource = \"s.quantity\"\ntarget = \"t.quantity\"\nsensitive = false\nwhy = \"Guards against altered quantities.\"\n\n[[invariants]]\nname = \"genres_row_count\"\ndescription = \"Every genre is loaded.\"\nsource = \"SELECT count(*) FROM chinook.genre\"\ntarget = \"SELECT count(*) FROM {target}.genres\"\nwhy = \"Guards against lost or duplicated genres.\"\n\n[[invariants]]\nname = \"artists_row_count\"\ndescription = \"Every artist is loaded.\"\nsource = \"SELECT count(*) FROM chinook.artist\"\ntarget = \"SELECT count(*) FROM {target}.artists\"\nwhy = \"Guards against lost or duplicated artists.\"\n\n[[invariants]]\nname = \"albums_row_count\"\ndescription = \"Every album is loaded.\"\nsource = \"SELECT count(*) FROM chinook.album\"\ntarget = \"SELECT count(*) FROM {target}.albums\"\nwhy = \"Guards against lost or duplicated albums.\"\n\n[[invariants]]\nname = \"tracks_row_count\"\ndescription = \"Every track is loaded, including those without a genre.\"\nsource = \"SELECT count(*) FROM chinook.track\"\ntarget = \"SELECT count(*) FROM {target}.tracks\"\nwhy = \"Guards against an inner join dropping tracks.\"\n\n[[invariants]]\nname = \"customers_row_count\"\ndescription = \"Every customer is loaded.\"\nsource = \"SELECT count(*) FROM chinook.customer\"\ntarget = \"SELECT count(*) FROM {target}.customers\"\nwhy = \"Guards against lost customers, which would orphan invoices.\"\n\n[[invariants]]\nname = \"invoices_row_count\"\ndescription = \"Every invoice with a customer is loaded.\"\nsource = \"SELECT count(*) FROM chinook.invoice i WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = i.customer_id)\"\ntarget = \"SELECT count(*) FROM {target}.invoices\"\nwhy = \"Guards against valid invoices being dropped or orphans loaded.\"\n\n[[invariants]]\nname = \"invoice_lines_row_count\"\ndescription = \"Every line of a loadable invoice is loaded.\"\nsource = \"SELECT count(*) FROM chinook.invoice_line l WHERE EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = l.invoice_id)\"\ntarget = \"SELECT count(*) FROM {target}.invoice_lines\"\nwhy = \"Guards against valid lines being dropped or orphans loaded.\"\n\n[[invariants]]\nname = \"tracks_price_sum\"\ndescription = \"Total of track prices is preserved.\"\nsource = \"SELECT sum(unit_price) FROM chinook.track\"\ntarget = \"SELECT sum(unit_price_cents)::numeric / 100 FROM {target}.tracks\"\nwhy = \"Guards against money conversion errors across the table.\"\n\n[[invariants]]\nname = \"invoices_total_sum\"\ndescription = \"Total of loadable invoices is preserved.\"\nsource = \"SELECT sum(i.total) FROM chinook.invoice i WHERE EXISTS (SELECT 1 FROM chinook.customer c WHERE c.customer_id = i.customer_id)\"\ntarget = \"SELECT sum(total_cents)::numeric / 100 FROM {target}.invoices\"\nwhy = \"Guards against lost or altered revenue.\"\n\n[[invariants]]\nname = \"invoice_lines_amount_sum\"\ndescription = \"Sum of price times quantity on loadable lines is preserved.\"\nsource = \"SELECT sum(l.unit_price * l.quantity) FROM chinook.invoice_line l WHERE EXISTS (SELECT 1 FROM chinook.invoice i JOIN chinook.customer c ON c.customer_id = i.customer_id WHERE i.invoice_id = l.invoice_id)\"\ntarget = \"SELECT sum(unit_price_cents::numeric * quantity) / 100 FROM {target}.invoice_lines\"\nwhy = \"Guards against altered line prices or quantities.\"\n\n[[invariants]]\nname = \"tracks_per_genre\"\ndescription = \"Track counts per genre name match, including no genre.\"\nsource = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT coalesce(g.name::text, '(null)') AS v, count(*) AS n FROM chinook.track tr LEFT JOIN chinook.genre g ON g.genre_id = tr.genre_id GROUP BY 1) x\"\ntarget = \"SELECT string_agg(v || '=' || n, ',' ORDER BY v) FROM (SELECT coalesce(genre, '(null)') AS v, count(*) AS n FROM {target}.tracks GROUP BY 1) x\"\nwhy = \"Guards against a wrong genre lookup.\"\n\n[[invariants]]\nname = \"albums_artist_fk\"\ndescription = \"Every album has its artist.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.albums a WHERE NOT EXISTS (SELECT 1 FROM {target}.artists r WHERE r.artist_id = a.artist_id)\"\nwhy = \"Guards against a foreign key failing after the load.\"\n\n[[invariants]]\nname = \"tracks_album_fk\"\ndescription = \"Every non-null track album exists.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.tracks t WHERE t.album_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {target}.albums a WHERE a.album_id = t.album_id)\"\nwhy = \"Guards against tracks pointing at missing albums.\"\n\n[[invariants]]\nname = \"invoices_customer_fk\"\ndescription = \"Every invoice has its customer.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoices i WHERE NOT EXISTS (SELECT 1 FROM {target}.customers c WHERE c.customer_id = i.customer_id)\"\nwhy = \"Guards against orphan invoices being loaded.\"\n\n[[invariants]]\nname = \"invoice_lines_invoice_fk\"\ndescription = \"Every line has its invoice.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoice_lines l WHERE NOT EXISTS (SELECT 1 FROM {target}.invoices i WHERE i.invoice_id = l.invoice_id)\"\nwhy = \"Guards against orphan lines being loaded.\"\n\n[[invariants]]\nname = \"invoice_lines_track_fk\"\ndescription = \"Every line has its track.\"\nexpected = 0\ntarget = \"SELECT count(*) FROM {target}.invoice_lines l WHERE NOT EXISTS (SELECT 1 FROM {target}.tracks t WHERE t.track_id = l.track_id)\"\nwhy = \"Guards against lines pointing at missing tracks.\"\n",
+    "task": "# Migrate `chinook` to `chinook_app`\n\nWrite one SQL statement per target table. Each reads one chunk from `amigo_landing.<source table>` (same columns as the source) and inserts into `chinook_app_next.<target table>`.\n\nTables load in this order: genres, artists, albums, tracks, customers, invoices, invoice_lines. Each finishes before the next starts, so you may look rows up in earlier `chinook_app_next` tables. The landing schema holds only the current chunk of the current table.\n\n## General rules\n- Restrict each statement to `<key> >= :lo AND <key> < :hi` on the table's key (lower bound inclusive, upper exclusive).\n- Keep key values. Each source row ends up exactly once, either in the target or (invoices and invoice lines only) in quarantine.\n- Never use `ON CONFLICT`.\n- Copied columns are selected as they are, with no lookup. NULLs stay NULL.\n- Money in dollars (two decimals) is stored as whole cents in an integer, exactly (0.99 becomes 99).\n\n## Tables\n\n### genres (from `genre`, key `genre_id`)\nCopy `genre_id` and `name`.\n\n### artists (from `artist`, key `artist_id`)\nCopy `artist_id` and `name`.\n\n### albums (from `album`, key `album_id`)\nCopy `album_id`, `title` and `artist_id`.\n\n### tracks (from `track`, key `track_id`)\n- Copy `track_id`, `name`, `album_id`, `composer`.\n- `duration_ms` is the source `milliseconds`; `size_bytes` is the source `bytes`; both unchanged.\n- `unit_price_cents` is `unit_price` in cents.\n- `genre` is the name of the track's genre, looked up in `chinook_app_next.genres`. Tracks without a genre must still load, with a NULL `genre`.\n\n### customers (from `customer`, key `customer_id`)\n- Copy `customer_id`, `first_name`, `last_name`, `company`, `phone`, `city`, `country`, `support_rep_id`.\n- `email` is the source email with surrounding spaces removed and lowercased. A NULL email stays NULL, not an empty string.\n\n### invoices (from `invoice`, key `invoice_id`)\n- Copy `invoice_id`, `customer_id`, `billing_country`.\n- `invoiced_at` is `invoice_date`, a timestamp without time zone that holds UTC. Interpret it as UTC.\n- `total_cents` is `total` in cents.\n- Quarantine: an invoice whose customer is not in `chinook_app_next.customers` must not be loaded. Record it with table name `invoices`, source key the `invoice_id` as text, and reason `orphan_customer_id`. Load all others.\n\n### invoice_lines (from `invoice_line`, key `invoice_line_id`)\n- Copy `invoice_line_id`, `invoice_id`, `track_id`, `quantity`.\n- `unit_price_cents` is `unit_price` in cents.\n- Quarantine: a line whose invoice is not in `chinook_app_next.invoices` (missing or quarantined) must not be loaded. Record it with table name `invoice_lines`, source key the `invoice_line_id` as text, and reason `orphan_invoice_id`. Load all others.\n\n## Recording quarantined rows\nInsert into `amigo_meta.rejected_rows` the columns `run_id` (use `:run_id`), `table_name`, `source_key` and `reason`. Do this in the same statement as the load, using a data-modifying CTE over the chunk. The rejected set and the loaded set must be exact complements.\n"
+   }
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "4088cb3448f846a0cfe15080e52fa78bbabc718535b88c70ecd747c3098f5eb8",
+  "transform_sha256": "a5a720731dd1d09e87bfaf2ca44387054ab86d17983cce05252f18fee5677041",
+  "transform_mode": "tools"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}

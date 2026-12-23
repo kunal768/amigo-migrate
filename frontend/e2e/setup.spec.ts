@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test"
-import { login } from "./helpers"
+import { login, seeds } from "./helpers"
+
+// Screenshots of a flow, step by step, next to the per-screen set that screens.spec.ts writes.
+const flowShot = (page: import("@playwright/test").Page, name: string) =>
+  page.screenshot({ path: new URL(`./screenshots/flow/${name}.png`, import.meta.url).pathname, fullPage: true })
 
 // The Setup page and the guided tour (issue #54), against the real API: the e2e server's connections are set,
 // its source and staging roles are real, and the stub model server answers model tests.
@@ -16,6 +20,44 @@ test("the Setup page shows three databases, says what Amigo connects to, and Tes
   await expect(staging.getByRole("status").filter({ hasText: "Loader login (read-write)" })).toContainText("can create schemas")
   await staging.getByRole("button", { name: "Change" }).click()
   await expect(staging.getByText("the checker reads with the second, which can't write")).toBeVisible()
+})
+
+test("an admin switches the source to MongoDB and back on the Source card, then reconnects it", async ({ page }) => {
+  await login(page, "ada")
+  await page.goto("/setup?step=connections")
+  const card = page.getByTestId("db-source")
+  const kind = page.getByTestId("source-kind")
+  await expect(card.getByText("PostgreSQL", { exact: true }).first()).toBeVisible()
+  await kind.getByText("MongoDB", { exact: true }).click()
+  await expect(kind).toContainText("clears the saved source login")
+  await expect(kind.getByRole("button", { name: "Switch to MongoDB" })).toBeDisabled() // needs a database name
+  await kind.getByLabel("Database").fill("shop")
+  await flowShot(page, "source-switch-1-mongodb-picked")
+  await kind.getByRole("button", { name: "Switch to MongoDB" }).click()
+  await expect(page.getByText("The source is now MongoDB, database shop.")).toBeVisible()
+  await expect(page.getByTestId("supported-sources")).toContainText("This project reads from MongoDB")
+  await expect(card.getByText("MongoDB", { exact: true }).first()).toBeVisible() // the card is for the new kind
+  await expect(page.getByTestId("source-kind").getByLabel("Database")).toHaveValue("shop")
+  await flowShot(page, "source-switch-2-now-mongodb")
+  // The demo's tables are written for PostgreSQL, so the Describe step now says what to change.
+  await page.goto("/setup?step=describe")
+  await expect(page.getByText("keyed on _id").first()).toBeVisible()
+  await flowShot(page, "source-switch-3-tables-step-says-what-to-change")
+
+  await page.goto("/setup?step=connections")
+  await page.getByTestId("source-kind").getByText("PostgreSQL", { exact: true }).click()
+  await page.getByTestId("source-kind").getByRole("button", { name: "Switch to PostgreSQL" }).click()
+  await expect(page.getByText("The source is now PostgreSQL.")).toBeVisible()
+  const source = page.getByTestId("db-source")
+  await expect(source).toContainText("Not connected yet") // switching cleared the saved login
+  await flowShot(page, "source-switch-4-back-to-postgres-login-cleared")
+  const connect = source.getByRole("button", { name: "Connect" })
+  if (await connect.isVisible()) await connect.click() // the form may already be open for a card with no login
+  await source.getByRole("switch", { name: "Paste connection URLs instead" }).click()
+  await source.getByRole("textbox", { name: "Connection URL" }).fill(seeds().source_url)
+  await source.getByRole("button", { name: "Save and test" }).click()
+  await expect(source.getByRole("status").filter({ hasText: "Read-only login" })).toContainText("The role is read-only")
+  await flowShot(page, "source-switch-5-reconnected-and-tested")
 })
 
 test("the model step tests an endpoint and offers presets for adding one", async ({ page }) => {
@@ -43,7 +85,8 @@ test("until setup is done, Runs shows the checklist and New run stays off", asyn
   await page.route("**/api/onboarding", (r) => r.fulfill({ json: { ready: false, steps: [
     { id: "connections", title: "Connect your databases", done: false, detail: { source: false, staging: true, staging_read: true, target_read: true, target_write: true } },
     { id: "model", title: "Choose a model", done: true, detail: { default_endpoint: "vllm-internal", model: "m", needs_key: false, tested: true } },
-    { id: "tables", title: "Describe the tables to migrate", done: true, detail: { config: "demo", tables: 2, error: null, source_kind: "postgres" } },
+    { id: "describe", title: "Describe the migration", done: true, detail: { config: "demo", tables: 2, error: null, source_kind: "postgres", draft: false } },
+    { id: "contract", title: "Review and approve the contract", done: true, detail: { config: "demo", task: "demo", draft: false, approved: true, approved_by: "april" } },
     { id: "first_run", title: "Start a dry run", done: false, detail: {} },
   ] } }))
   await login(page, "ada")

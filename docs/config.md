@@ -11,7 +11,7 @@ An Amigo project is a folder. `amigo init` creates one:
 | `configs/migration.toml` | The checker config: tables, column mapping, quarantine rules, invariants. |
 | `configs/models.toml` | Model endpoints and per-run budgets ([docs/models.md](models.md)). |
 | `tasks/migration.md` | The task description the agent reads. |
-| `ddl/` | The target's tables, indexes and foreign keys, applied to the shadow schema each run. |
+| `ddl/` | The target's tables, indexes and foreign keys, applied to the shadow schema each run. For a target with no tables yet, `ddl/<name>/` can be drafted and approved ([Drafting the target DDL](target-ddl.md)). |
 | `.env.example` | The connection strings and keys to put in `.env`. |
 
 The CLI and the server use the folder named by `AMIGO_PROJECT`, else the
@@ -103,7 +103,7 @@ Every `source_table` must be in the same source schema.
 | Field | Meaning |
 | --- | --- |
 | `reason` | The reason recorded with each quarantined row. |
-| `orphan_condition` | SQL over `s` on the real source: true when the row must be set aside rather than loaded. The checker requires the quarantined keys to be exactly these. |
+| `orphan_condition` | SQL over `s` on the real source: true when the row must be set aside rather than loaded. The checker requires the quarantined keys to be exactly these. A rule that comes out NULL (a comparison with a NULL column, such as `s.return_date < s.rental_date` for a rental not yet returned) means the row is loaded, as a transform's `WHERE` reads it. |
 
 ### `[[invariants]]`
 

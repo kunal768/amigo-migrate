@@ -21,11 +21,11 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from amigo import connections, settings
+from amigo import connections, contracts, ddl_review, drafts, review, settings
 from amigo.api import configs as config_edit
 from amigo.api import visibility
 from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal, SetupCodeError
-from amigo.checker.config import Config
+from amigo.checker.config import Config, load_config
 from amigo.cutover import CutoverError
 from amigo.engine import writer_setup
 from amigo.engine.connections import connect_reader
@@ -37,6 +37,7 @@ from amigo.orchestrator import verification
 from amigo.orchestrator.runner import Orchestrator, RunOptions, RunRefused
 from amigo.orchestrator.states import STOPS, InvalidTransition
 from amigo.orchestrator.store import Store
+from amigo.project import is_example
 
 log = logging.getLogger("amigo.api")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -46,6 +47,7 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 SSE_POLL_S = 0.25
 SSE_HEARTBEAT_S = 15.0
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+SOURCE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$-]{0,62}$")  # a Postgres schema or MongoDB database
 
 
 # ============================================================ run worker
@@ -108,6 +110,11 @@ class SetupBody(BaseModel):
     password: str
 
 
+class SourceBody(BaseModel):
+    kind: str
+    database: str | None = None
+
+
 class StartRunBody(BaseModel):
     config: str = "demo"
     task: str = "demo"
@@ -156,6 +163,55 @@ class NewTokenBody(BaseModel):
 class SettingsBody(BaseModel):
     separation_of_duties: bool | None = None
     reveal_roles: list[str] | None = None  # roles allowed to reveal tagged values; [] for nobody
+    profile_top_values: bool | None = None  # profiles list top values of low-cardinality columns
+
+
+class ProfileBody(BaseModel):
+    """What to profile. Default: the source of the project's checker config (or of `config`)."""
+
+    config: str | None = None
+    schemas: list[str] | None = None  # Postgres source schemas
+    mongodb: str | None = None        # a MongoDB source database
+
+
+class ReviewBody(BaseModel):
+    """The Review screen's state: the contract as edited (items carry `why`), the task, the answers."""
+
+    contract: dict
+    task: str
+    answers: dict[str, str] = {}
+
+
+class ApproveContractBody(ReviewBody):
+    confirm: str  # the draft's name, retyped
+
+
+class DdlDraftBody(BaseModel):
+    """Draft the target DDL of an approved contract (an empty target)."""
+
+    note: str = ""                   # anything the DDL should follow, in plain words
+    endpoint: str | None = None
+    force: bool = False              # replace a DDL draft waiting for review
+
+
+class DdlBody(BaseModel):
+    files: dict[str, str]            # schema_file, indexes_file, constraints_file -> SQL
+
+
+class ApproveDdlBody(DdlBody):
+    confirm: str                     # the contract's name, retyped
+
+
+class DraftBody(BaseModel):
+    """A drafted contract: the goal in plain English, and where to draft from and for."""
+
+    name: str
+    goal: str
+    endpoint: str | None = None       # default: the models file's default_endpoint
+    schema_name: str | None = None    # Postgres source schema; default: the project config's
+    mongodb: str | None = None        # a MongoDB source database instead
+    target_schema: str = "app"        # the live target schema; its DDL comes from the project config
+    force: bool = False
 
 
 class RevealBody(BaseModel):
@@ -242,6 +298,19 @@ def create_app(
                     audit(who, ",".join(sorted(who.roles)), "denied", run_id, permission=permission,
                           method=request.method, path=request.url.path)
                 raise HTTPException(403, f"requires the {permission!r} permission; you have {sorted(who.roles)}")
+            return who, role
+        return dep
+
+    def require_any(*permissions: str):
+        """Either permission will do (editing a draft: operators and approvers)."""
+        def dep(request: Request, who: Principal = Depends(principal)) -> tuple[Principal, str]:
+            role = next((r for p in permissions if (r := who.acting_role(p))), None)
+            if role is None:
+                if request.method in MUTATING:
+                    audit(who, ",".join(sorted(who.roles)), "denied", None, permission=" or ".join(permissions),
+                          method=request.method, path=request.url.path)
+                raise HTTPException(403, f"requires the {' or '.join(map(repr, permissions))} permission; "
+                                         f"you have {sorted(who.roles)}")
             return who, role
         return dep
 
@@ -345,12 +414,7 @@ def create_app(
 
     def missing_connections(config_file: Path, *, verify: bool = False) -> list[str]:
         """The connections a run (or a verification) needs that aren't set yet, by title."""
-        from amigo.checker.config import load_config
-
-        try:
-            kind = load_config(config_file).source.kind
-        except (ValueError, OSError):
-            kind = "postgres"
+        kind = source_of(config_file)[0]
         names = ["source_mongodb" if kind == "mongodb" else "source", "target_read"]
         if not verify:
             names += ["staging", "staging_read"]
@@ -360,6 +424,10 @@ def create_app(
             missing.append(writer_setup.SLOT.title)
         return missing
 
+    def source_of(config_file: Path) -> tuple[str, str | None]:
+        """A checker config's source kind and (MongoDB) database, from [source] even if its tables don't validate."""
+        return config_edit.read_source(config_file)
+
     def refuse_unless_connected(config_file: Path, *, verify: bool = False) -> None:
         if missing := missing_connections(config_file, verify=verify):
             raise HTTPException(409, {"message": "Connect these databases first, on the Setup page: "
@@ -367,16 +435,12 @@ def create_app(
         # Grants change after setup (a restored dump can grant CREATE on public to everyone), so the
         # read-only logins are checked again at every start. A database that is down is left to the
         # run itself, which reports it.
-        from amigo.checker.config import load_config
-
-        try:
-            postgres_source = load_config(config_file).source.kind != "mongodb"
-        except (ValueError, OSError):
-            postgres_source = True
-        reads = (["source"] if postgres_source else []) + (["target_read"] if verify else ["staging_read", "target_read"])
+        kind, database = source_of(config_file)
+        reads = ["source_mongodb" if kind == "mongodb" else "source"] + (
+            ["target_read"] if verify else ["staging_read", "target_read"])
         for name in reads:
             slot = connections.SLOTS[name]
-            result = connections.test(slot)
+            result = connections.test(slot, database=database if slot.kind == "mongodb" else None)
             record_test(name, result)
             if result.get("not_read_only"):
                 raise HTTPException(409, {"message": f"{slot.title}: {result['message']}", "setup": True,
@@ -429,10 +493,9 @@ def create_app(
         steps = []
         config_name = settings.project().get("config", "migration")
         config_file = configs_dir / f"{config_name}.toml"
-        source_kind, config_error, tables = "postgres", None, 0
+        (source_kind, source_database), config_error, tables = source_of(config_file), None, 0
         try:
-            cfg = load_config(config_file)
-            source_kind, tables = cfg.source.kind, len(cfg.tables)
+            tables = len(load_config(config_file).tables)
         except (ValueError, OSError) as exc:
             config_error = str(exc)[:300]
         wanted = ["source_mongodb" if source_kind == "mongodb" else "source", "staging", "staging_read",
@@ -457,16 +520,32 @@ def create_app(
         except (ValueError, OSError) as exc:
             model_ok, tested, model_detail = False, False, {"error": str(exc)[:300]}
         steps.append({"id": "model", "title": "Choose a model", "done": model_ok and tested, "detail": model_detail})
-        steps.append({"id": "tables", "title": "Describe the tables to migrate",
-                      "done": config_error is None and tables > 0,
-                      "detail": {"config": config_name, "tables": tables, "error": config_error,
-                                 "source_kind": source_kind}})
-        # Runs need the databases, a usable model and valid tables. An untested model shows as open on the
-        # checklist but doesn't block a run.
-        ready = steps[0]["done"] and model_ok and steps[2]["done"]
+        draft = (configs_dir / f"{config_name}.draft.toml").is_file()
+        example = is_example(config_file)  # amigo init's example config describes nothing yet
+        steps.append({"id": "describe", "title": "Describe the migration",
+                      "done": (config_error is None and tables > 0 and not example) or draft,
+                      "detail": {"config": config_name, "tables": tables, "error": config_error, "draft": draft,
+                                 "example": example,
+                                 "source_kind": source_kind, "source_database": source_database}})
+        task_name = settings.project().get("task", config_name)
+        approval = (contracts.status(store, config_file, tasks_dir / f"{task_name}.md") if config_error is None
+                    else {"approved": False, "problem": config_error})
+        ddl_pending = config_error is None and contracts.ddl_pending(store, config_file)
+        steps.append({"id": "contract", "title": "Review and approve the contract", "done": approval["approved"],
+                      "detail": {"config": config_name, "task": task_name, "draft": draft, **approval,
+                                 "ddl_pending": ddl_pending,
+                                 "ddl_draft": ddl_pending and drafts.ddl_draft_paths(configs_dir.parent, config_name)["schema_file"].is_file()}})
+        # Runs need the databases, a usable model and an approved contract. An untested model shows as open on
+        # the checklist but doesn't block a run.
+        ready = steps[0]["done"] and model_ok and steps[3]["done"]
         steps.append({"id": "first_run", "title": "Start a dry run", "done": bool(store.list_runs(limit=1)),
                       "detail": {}})
         return {"ready": ready, "steps": steps}
+
+    def approved_task(config_path: Path) -> Path | None:
+        """The task a config was approved with (None: no approval yet)."""
+        latest = store.latest_approval(str(config_path.resolve()))
+        return Path(latest["task_path"]) if latest else None
 
     @app.get("/api/catalog")
     def catalog(_=Depends(require("read"))):
@@ -496,6 +575,7 @@ def create_app(
                     "quarantine": t.quarantine.reason if t.quarantine else None,
                 } for t in cfg.tables],
                 "invariants": [i.name for i in cfg.invariants],
+                "approval": contracts.status(store, path, approved_task(path)),
             })
         return {
             "configs": configs,
@@ -685,6 +765,321 @@ def create_app(
         except LookupError:
             raise HTTPException(404, f"no verification {ver_id}") from None
 
+    profiles_dir = configs_dir.parent / "profiles"
+
+    def every_tag() -> set[tuple[str, str]]:
+        """The tagged source columns of every contract in configs/, drafts included (a drafted tag counts
+        from the moment the draft exists). A config that doesn't load adds none."""
+        from amigo import profile
+
+        hide: set[tuple[str, str]] = set()
+        for path in sorted(configs_dir.glob("*.toml")):
+            if path.stem == "models":
+                continue
+            try:
+                hide |= profile.hidden_columns(load_config(path))
+            except (ValueError, OSError):
+                continue
+        return hide
+
+    @app.post("/api/profile")
+    def create_profile(body: ProfileBody, ctx=Depends(require("operate"))):
+        """Profile the source through its read-only login, save it with the project, and return it. No raw
+        values unless an admin turned on profile_top_values, and never for tagged columns."""
+        from amigo import profile
+
+        who, role = ctx
+        name = body.config or settings.project().get("config", "migration")
+        if not NAME.match(name) or name == "models" or not (configs_dir / f"{name}.toml").exists():
+            raise HTTPException(404, "unknown config")
+        try:
+            cfg = load_config(configs_dir / f"{name}.toml")
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, f"the checker config doesn't load: {str(exc).splitlines()[0]}") from None
+        if body.mongodb and body.schemas:
+            raise HTTPException(400, "give schemas or mongodb, not both")
+        bad = [s for s in (body.schemas or []) + ([body.mongodb] if body.mongodb else []) if not SOURCE_NAME.match(s)]
+        if bad:
+            raise HTTPException(400, f"invalid schema or database name {bad[0]!r}")
+        if body.mongodb:
+            source = profile.ProfileSource("mongodb", database=body.mongodb)
+        elif body.schemas:
+            source = profile.ProfileSource("postgres", schemas=body.schemas)
+        else:
+            source = profile.source_from_config(cfg)
+        top = auth.get_settings()["profile_top_values"]
+        try:
+            result = profile.build_profile(source, top_values=top, hide=profile.hidden_columns(cfg))
+        except (profile.ProfileError, RuntimeError, psycopg.Error) as exc:
+            audit(who, role, "profile_failed", profile=source.name, error=str(exc).splitlines()[0][:300])
+            raise HTTPException(400, f"profiling failed: {str(exc).splitlines()[0]}") from None
+        profile.save(result, profiles_dir)
+        audit(who, role, "profiled", profile=result["name"], raw_values=result["raw_values"],
+              tables=len(result["tables"]))
+        return profile.without_tagged(result, profile.hidden_columns(cfg) | every_tag())
+
+    @app.get("/api/profile")
+    def get_profile(name: str | None = None, _=Depends(require("read"))):
+        """A saved profile by name, else the most recent; and the names of all saved profiles."""
+        from amigo import profile
+
+        try:
+            found = profile.load(name, profiles_dir)
+        except profile.ProfileError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if found is None:
+            raise HTTPException(404, "no profile yet: POST /api/profile or amigo profile")
+        # Cut tagged columns with every contract's tags as they are now, drafts included: a column tagged
+        # after the profile was saved shows its name and type only, like one tagged before.
+        return {"profile": profile.without_tagged(found, every_tag()), "saved": profile.saved(profiles_dir)}
+
+    @app.post("/api/drafts")
+    def create_draft(body: DraftBody, ctx=Depends(require("operate"))):
+        """A model drafts the contract: configs/<name>.draft.toml and tasks/<name>.draft.md. The target
+        DDL is the project config's (its live schema must be target_schema). A draft is for review: no run
+        uses it until a person approves it."""
+        from amigo import profile
+        from amigo.drafter import DraftError, draft
+
+        who, role = ctx
+        if not drafts.NAME.match(body.name):
+            raise HTTPException(400, "invalid draft name: lower-case letters, digits and _")
+        if not body.goal.strip() or len(body.goal) > 4000:
+            raise HTTPException(400, "give a goal of at most 4,000 characters")
+        names = [n for n in (body.schema_name, body.mongodb, body.target_schema) if n]
+        if any(not SOURCE_NAME.match(n) for n in names) or (body.schema_name and body.mongodb):
+            raise HTTPException(400, "invalid schema or database name (give schema_name or mongodb, not both)")
+        config_file = configs_dir / f"{settings.project().get('config', 'migration')}.toml"
+        project_cfg = load_config(config_file) if config_file.is_file() else None
+        if (project_cfg is None or project_cfg.live_schema != body.target_schema) and not drafts.target_is_empty(body.target_schema):
+            raise HTTPException(400, f"no target DDL for {body.target_schema}: the project config's live schema "
+                                     "must be the target (or use amigo draft --target-ddl)")
+        if body.mongodb:
+            source = profile.ProfileSource("mongodb", database=body.mongodb)
+        elif body.schema_name:
+            source = profile.ProfileSource("postgres", schemas=[body.schema_name])
+        elif project_cfg is not None:
+            source = profile.source_from_config(project_cfg)
+        else:
+            raise HTTPException(400, "no source: give schema_name or mongodb (the project has no config to read it from)")
+        models = load_endpoints(models_path)
+        endpoint = models.endpoints.get(body.endpoint or models.default_endpoint)
+        if endpoint is None:
+            raise HTTPException(404, "unknown endpoint")
+        ddl = (drafts.relative_ddl({k: getattr(project_cfg.target_ddl, k) for k in drafts.DDL_FILES}, configs_dir)
+               if project_cfg is not None and project_cfg.live_schema == body.target_schema else {})
+        try:
+            planned = drafts.relative_ddl(drafts.planned_ddl(configs_dir.parent, body.name), configs_dir)
+            tagged = profile.hidden_columns(project_cfg) if project_cfg is not None else set()
+            inputs = drafts.gather(body.goal, source, body.target_schema, ddl, tagged,
+                                   auth.get_settings()["profile_top_values"], planned=planned)
+            result = draft(inputs, (client_factory or OpenAICompatibleClient)(endpoint), endpoint,
+                           max_cost_usd=models.budgets.max_cost_usd)
+            config_path, task_path = drafts.write(result, body.name, configs_dir, tasks_dir,
+                                                  drafts.header(body.goal, endpoint, result), force=body.force)
+        except DraftError as exc:
+            audit(who, role, "draft_failed", name=body.name, endpoint=endpoint.name, errors=exc.errors[:20], **exc.usage)
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors[:20], "usage": exc.usage}) from None
+        except (drafts.DraftRefused, profile.ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        store.set_draft_request(body.name, who.username, body.goal, endpoint.name, result.usage,
+                                review.drafted_contract(config_path))
+        audit(who, role, "drafted", name=body.name, endpoint=endpoint.name, attempts=result.attempts,
+              tables=len(result.config.tables), open_questions=len(result.open_questions),
+              forced_tags=result.forced_tags, **result.usage)
+        return {"name": body.name, "config": config_path.name, "task": task_path.name, "attempts": result.attempts,
+                "tables": [t.name for t in result.config.tables], "invariants": len(result.config.invariants),
+                "open_questions": result.open_questions, "forced_tags": result.forced_tags, "usage": result.usage}
+
+    review_paths = review.Paths(configs_dir, tasks_dir)
+
+    @app.get("/api/drafts")
+    def list_drafts(_=Depends(require("read"))):
+        """Drafts waiting for review."""
+        return review.list_drafts(review_paths, store)
+
+    def load_review(name: str) -> dict:
+        try:
+            return review.load(review_paths, store, name)
+        except review.ReviewError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except FileNotFoundError:
+            raise HTTPException(404, f"no draft {name}") from None
+
+    @app.get("/api/drafts/{name}")
+    def get_draft(name: str, _=Depends(require("read"))):
+        """A draft for the Review screen: the draft, the approved contract it would replace (or null), the
+        open questions, and the tags only an approver may remove. A contract holds no data values."""
+        return load_review(name)
+
+    @app.put("/api/drafts/{name}")
+    def save_draft(name: str, body: ReviewBody, ctx=Depends(require_any("operate", "decide"))):
+        """Save edits into the draft. Removing a sensitive tag (or the column that has it) needs an approver."""
+        who, role = ctx
+        load_review(name)
+        try:
+            saved = review.save(review_paths, store, name, body.contract, body.task, body.answers,
+                                may_remove_tags=who.acting_role("decide") is not None)
+        except PermissionError as exc:
+            audit(who, role, "denied", None, reason="sensitive_tag_removal", contract=name, detail=str(exc))
+            raise HTTPException(403, str(exc)) from None
+        except review.ReviewError as exc:
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        for tag in saved["removed_tags"]:
+            audit(who, who.acting_role("decide"), "sensitive_tag_removed", contract=name, column=tag, stage="draft")
+        audit(who, role, "draft_edited", contract=name)
+        return load_review(name)
+
+    @app.post("/api/drafts/{name}/approve")
+    def approve_draft(name: str, body: ApproveContractBody, ctx=Depends(require("decide"))):
+        """Approve the draft as edited: writes configs/<name>.toml and tasks/<name>.md, records their SHA-256
+        with who and when. The approver can't be the person who asked for the draft (separation of duties)."""
+        who, role = ctx
+        current = load_review(name)
+        if body.confirm != name:
+            raise HTTPException(400, "confirm must be the draft's name, retyped")
+        request = current["request"] or {}
+        if auth.get_settings()["separation_of_duties"] and request.get("requested_by") == who.username:
+            audit(who, role, "denied", None, reason="separation_of_duties", attempted="approve_contract", contract=name)
+            raise HTTPException(403, "separation of duties: the person who asked for a draft can't approve it")
+        try:
+            done = review.approve(review_paths, store, name, body.contract, body.task, body.answers, who.username)
+        except review.ReviewError as exc:
+            audit(who, role, "approve_contract_refused", contract=name, reason=str(exc), errors=exc.errors[:20])
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        approval = done["approval"]
+        for tag in done["removed_tags"]:
+            audit(who, role, "sensitive_tag_removed", contract=name, column=tag, stage="approval")
+        audit(who, role, "contract_approved", contract=name, requested_by=request.get("requested_by"),
+              config_sha256=approval["config_sha256"], task_sha256=approval["task_sha256"],
+              ddl_sha256=approval["ddl_sha256"], answers=approval["answers"], **done["changes"])
+        return {"name": name, "approved_by": who.username, "approved_at": approval["ts"],
+                "config_sha256": approval["config_sha256"], "task_sha256": approval["task_sha256"]}
+
+    @app.delete("/api/drafts/{name}")
+    def discard_draft(name: str, ctx=Depends(require_any("operate", "decide"))):
+        """Discard a draft: deletes its files and the draft request."""
+        who, role = ctx
+        load_review(name)
+        review.discard(review_paths, store, name)
+        audit(who, role, "draft_discarded", contract=name)
+        return {"name": name}
+
+    def load_ddl_review(name: str) -> dict:
+        try:
+            return ddl_review.load(configs_dir, store, name)
+        except review.ReviewError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except ddl_review.NoContract as exc:
+            raise HTTPException(409, str(exc)) from None
+        except FileNotFoundError:
+            raise HTTPException(404, f"no DDL draft for {name}") from None
+
+    def ddl_files(body: DdlBody) -> dict[str, str]:
+        if set(body.files) != set(drafts.DDL_FILES):
+            raise HTTPException(422, "files must hold schema_file, indexes_file and constraints_file")
+        return body.files
+
+    @app.get("/api/ddl")
+    def list_ddl(_=Depends(require("read"))):
+        """Approved contracts whose target DDL is still to be drafted or approved (an empty target)."""
+        return ddl_review.list_pending(configs_dir, store)
+
+    @app.post("/api/drafts/{name}/ddl")
+    def draft_target_ddl(name: str, body: DdlDraftBody, ctx=Depends(require("operate"))):
+        """A model drafts the target DDL of an approved contract, for an empty target: ddl/<name>.draft/. It is
+        built in a rolled-back scratch schema on staging and compared with the contract before it is saved."""
+        from amigo import profile
+        from amigo.drafter import DraftError
+        from amigo.drafter.ddl import draft_ddl
+
+        who, role = ctx
+        if len(body.note) > 4000:
+            raise HTTPException(400, "give a note of at most 4,000 characters")
+        try:
+            config_path, cfg, approval = ddl_review.approved_contract(configs_dir, store, name)
+        except review.ReviewError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except ddl_review.NoContract as exc:
+            raise HTTPException(409, str(exc)) from None
+        if not contracts.ddl_pending(store, config_path):
+            raise HTTPException(409, f"the target DDL of {name} is already approved; a contract with a target that "
+                                     "has tables doesn't need one drafted")
+        models = load_endpoints(models_path)
+        endpoint = models.endpoints.get(body.endpoint or models.default_endpoint)
+        if endpoint is None:
+            raise HTTPException(404, "unknown endpoint")
+        try:
+            inputs = drafts.ddl_inputs(cfg, Path(approval["task_path"]).read_text(), approval["answers"] or {},
+                                       body.note, profile.source_from_config(cfg), profile.hidden_columns(cfg),
+                                       auth.get_settings()["profile_top_values"])
+            result = draft_ddl(inputs, (client_factory or OpenAICompatibleClient)(endpoint), endpoint,
+                               check=drafts.ddl_check(inputs.tables), max_cost_usd=models.budgets.max_cost_usd)
+            drafts.write_ddl_draft(result.files, configs_dir.parent, name, force=body.force)
+        except DraftError as exc:
+            audit(who, role, "ddl_draft_failed", contract=name, endpoint=endpoint.name, errors=exc.errors[:20],
+                  **exc.usage)
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors[:20], "usage": exc.usage}) from None
+        except (drafts.DraftRefused, profile.ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        store.set_ddl_request(name, who.username, endpoint.name, result.usage,
+                              {"reasons": result.reasons, "open_questions": result.open_questions}, result.files)
+        audit(who, role, "ddl_drafted", contract=name, endpoint=endpoint.name, attempts=result.attempts,
+              open_questions=len(result.open_questions), **result.usage)
+        return {"name": name, "attempts": result.attempts, "open_questions": result.open_questions,
+                "usage": result.usage}
+
+    @app.get("/api/drafts/{name}/ddl")
+    def get_ddl_draft(name: str, _=Depends(require("read"))):
+        """A DDL draft for the Review screen: the three files, the tables and columns the contract needs,
+        the model's reason per table, and the DDL already approved (or null)."""
+        return load_ddl_review(name)
+
+    @app.put("/api/drafts/{name}/ddl")
+    def save_ddl_draft(name: str, body: DdlBody, ctx=Depends(require_any("operate", "decide"))):
+        """Save edits into the DDL draft. They must pass the static check and build in a scratch schema."""
+        who, role = ctx
+        load_ddl_review(name)
+        try:
+            ddl_review.save(configs_dir, store, name, ddl_files(body))
+        except review.ReviewError as exc:
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        audit(who, role, "ddl_edited", contract=name)
+        return load_ddl_review(name)
+
+    @app.post("/api/drafts/{name}/ddl/approve")
+    def approve_ddl_draft(name: str, body: ApproveDdlBody, ctx=Depends(require("decide"))):
+        """Approve the DDL as edited: writes the files the contract's target_ddl names and records their
+        SHA-256. The approver can't be the person who asked for the DDL draft (separation of duties)."""
+        who, role = ctx
+        current = load_ddl_review(name)
+        if body.confirm != name:
+            raise HTTPException(400, "confirm must be the contract's name, retyped")
+        request = current["request"] or {}
+        if auth.get_settings()["separation_of_duties"] and request.get("requested_by") == who.username:
+            audit(who, role, "denied", None, reason="separation_of_duties", attempted="approve_ddl", contract=name)
+            raise HTTPException(403, "separation of duties: the person who asked for a DDL draft can't approve it")
+        try:
+            done = ddl_review.approve(configs_dir, store, name, ddl_files(body), who.username)
+        except review.ReviewError as exc:
+            audit(who, role, "approve_ddl_refused", contract=name, reason=str(exc), errors=exc.errors[:20])
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        approval = done["approval"]
+        audit(who, role, "ddl_approved", contract=name, requested_by=request.get("requested_by"),
+              ddl_sha256=approval["ddl_sha256"], contract_approval_id=approval["approval_id"],
+              edited_files=done["edited_files"])
+        return {"name": name, "approved_by": who.username, "approved_at": approval["ts"],
+                "ddl_sha256": approval["ddl_sha256"]}
+
+    @app.delete("/api/drafts/{name}/ddl")
+    def discard_ddl_draft(name: str, ctx=Depends(require_any("operate", "decide"))):
+        """Discard a DDL draft: deletes ddl/<name>.draft/ and the request."""
+        who, role = ctx
+        load_ddl_review(name)
+        ddl_review.discard(configs_dir, store, name)
+        audit(who, role, "ddl_draft_discarded", contract=name)
+        return {"name": name}
+
     @app.post("/api/verifications", status_code=202)
     def start_verification(body: StartVerifyBody, ctx=Depends(require("operate"))):
         """The checker alone, against a target another tool loaded, on the server's read connections."""
@@ -692,11 +1087,16 @@ def create_app(
         if not NAME.match(body.config) or body.config == "models" or not (configs_dir / f"{body.config}.toml").exists():
             raise HTTPException(404, "unknown config")
         refuse_unless_connected(configs_dir / f"{body.config}.toml", verify=True)
+        try:
+            quarantine_run_id = verification.load_run_id(store, body.run_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         ver_id = verification.create(store, str(configs_dir / f"{body.config}.toml"), body.db, body.target_schema,
-                                     body.quarantine_table, body.run_id, who.username)
+                                     body.quarantine_table, quarantine_run_id, who.username)
         v = store.get_verification(ver_id)
         audit(who, role, "verify_started", ver_id, config=body.config, db=body.db, target_schema=body.target_schema,
-              quarantine_table=body.quarantine_table, quarantine_run_id=body.run_id, config_hash=v["config_hash"])
+              quarantine_table=body.quarantine_table, quarantine_run_id=quarantine_run_id, given_run_id=body.run_id,
+              config_hash=v["config_hash"])
         worker.submit(ver_id, lambda: verification.run(store, ver_id))
         return {"id": ver_id, "state": v["state"]}
 
@@ -900,12 +1300,45 @@ def create_app(
         slot = connection_slot(name)
         values = body.model_dump(exclude_none=True) if body else None
         try:
-            result = writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(slot, values)
+            database = source_of(configs_dir / f"{settings.project().get('config', 'migration')}.toml")[1]
+            result = writer_setup.test(values) if slot is writer_setup.SLOT else connections.test(
+                slot, values, database=database if slot.kind == "mongodb" else None)
         except (connections.ConnectionDetailsError, psycopg.ProgrammingError) as exc:
             return {"ok": False, "message": str(exc)}
         if not values:  # a test of the saved connection: Setup's checklist goes by its result
             record_test(name, result)
         return result
+
+    @app.put("/api/setup/source")
+    def put_source(body: SourceBody, ctx=Depends(require("admin"))):
+        """Switch the project's source between PostgreSQL and MongoDB: rewrites only the [source] table of
+        its checker config. Switching kind clears the saved source login, and either source's last Test."""
+        who, role = ctx
+        name = settings.project().get("config", "migration")
+        try:
+            path = config_edit.config_path(configs_dir, name)
+            old_kind = source_of(path)[0]
+            diff = config_edit.set_source(path, body.kind, body.database)
+        except config_edit.ConfigEditError as exc:
+            audit(who, role, "source_change_rejected", config=name, kind=body.kind, reason=str(exc))
+            raise HTTPException(400, str(exc)) from None
+        cleared = []
+        if old_kind != body.kind:
+            slot = connections.SLOTS["source_mongodb" if old_kind == "mongodb" else "source"]
+            connections.clear(slot)
+            cleared.append(slot.name)
+        auth.forget_connection_tests(["source", "source_mongodb"])
+        from amigo.checker.config import load_config
+
+        try:
+            load_config(path)
+            config_error = None
+        except (ValueError, OSError) as exc:  # tables written for the other kind of source
+            config_error = str(exc)[:300]
+        kind, database = source_of(path)
+        audit(who, role, "source_changed", config=name, kind=kind, database=database, cleared_login=cleared, diff=diff)
+        return {"config": name, "kind": kind, "database": database, "cleared_login": cleared,
+                "config_error": config_error, "diff": diff}
 
     @app.get("/api/admin/endpoints")
     def list_endpoints(_=Depends(require("admin"))):
@@ -987,15 +1420,23 @@ def create_app(
         """Tag or untag a column as sensitive."""
         who, role = ctx
         try:
-            diff = config_edit.set_column_tag(config_edit.config_path(configs_dir, body.config),
-                                              body.table, body.column, body.sensitive)
+            path = config_edit.config_path(configs_dir, body.config)
+            before = contracts.status(store, path, approved_task(path))
+            diff = config_edit.set_column_tag(path, body.table, body.column, body.sensitive)
         except config_edit.ConfigEditError as exc:
             audit(who, role, "column_tag_rejected", config=body.config, table=body.table, column=body.column,
                   reason=str(exc))
             raise HTTPException(400, str(exc)) from None
+        # Adding a tag only hides more from models: an approved contract stays approved (a new record, via
+        # "tags"). Removing one changes what models may see: the contract needs an approver again.
+        if before["approved"] and body.sensitive and diff:
+            latest = store.latest_approval(str(path.resolve()))
+            contracts.record(store, path, latest["task_path"], who.username, via="tags",
+                             requested_by=latest["requested_by"], answers=latest["answers"])
+        approval = contracts.status(store, path, approved_task(path))
         audit(who, role, "column_tag_changed", config=body.config, table=body.table, column=body.column,
-              sensitive=body.sensitive, diff=diff)
-        return {"diff": diff}
+              sensitive=body.sensitive, diff=diff, contract_approved=approval["approved"])
+        return {"diff": diff, "approval": approval}
 
     # ------------------------------------------------------------ the UI (same origin)
 

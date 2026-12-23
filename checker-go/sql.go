@@ -45,9 +45,11 @@ func orderedHash(value, orderBy, where string) string {
 		value, orderBy, where)
 }
 
+// orphanCondition is the table's quarantine rule. A rule that comes out NULL means "load the row", as
+// in the Python checker (amigo/checker/queries.py).
 func orphanCondition(t Table) string {
 	if t.Quarantine != nil {
-		return t.Quarantine.OrphanCondition
+		return "coalesce((" + t.Quarantine.OrphanCondition + "), false)"
 	}
 	return "false"
 }

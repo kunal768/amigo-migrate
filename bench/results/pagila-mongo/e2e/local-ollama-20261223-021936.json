@@ -1,0 +1,215 @@
+{
+ "format": "migrationbench/1",
+ "id": "bench-7fbb075096bc",
+ "amigo_version": "0.2.0",
+ "date": "2026-12-23T02:19:36+00:00",
+ "finished_at": "2026-12-23T02:42:13+00:00",
+ "dataset": {
+  "name": "pagila-mongo",
+  "fingerprint": "adba2479bcf405cad313db843aa1a6fbef98fe772995e0a116af6d7646fe484d",
+  "source": "mongodb",
+  "seed_scale": null
+ },
+ "track": "e2e",
+ "endpoint": {
+  "name": "local-ollama",
+  "model": "qwen2.5-coder:7b",
+  "provider": "localhost",
+  "locality": "internal",
+  "kind": "local",
+  "mode": "fenced",
+  "context_window": 16384,
+  "max_output_tokens": 4096,
+  "prices_usd_per_million_tokens": {
+   "input": 0.0,
+   "cached_input": 0.0,
+   "output": 0.0
+  }
+ },
+ "settings": {
+  "max_attempts": 3,
+  "temperature": 0.2,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "budgets": {
+   "max_tokens": 400000,
+   "max_cost_usd": 2.0,
+   "max_wall_seconds": 3600.0,
+   "context_fraction": 0.9
+  },
+  "draft_max_cost_usd": 1.0,
+  "policy": "masked"
+ },
+ "tags_stripped": false,
+ "tags_stripped_reason": null,
+ "summary": {
+  "runs": 3,
+  "counted": 3,
+  "passed": 0,
+  "pass_at_1": 0.0,
+  "pass_at_3": 0.0,
+  "mean_attempts": 0.0,
+  "tokens": {
+   "input": 31407,
+   "output": 10187
+  },
+  "cost_usd": 0.0,
+  "wall_seconds": 1357.3,
+  "failure_kinds": {
+   "draft_invalid": 3
+  },
+  "unavailable": 0,
+  "not_run": 0
+ },
+ "runs": [
+  {
+   "index": 1,
+   "seed": 1,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [
+     "tables.customers.source_table: no collection by that name in the source",
+     "tables.payments.source_table: no collection by that name in the source",
+     "tables.0.columns.0.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.0.columns.5.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.0.columns.6.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.0.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.1.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.4.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.5.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.6.type: Input should be 'text', 'int', 'numeric' or 'timestamp'"
+    ],
+    "usage": {
+     "input_tokens": 10469,
+     "output_tokens": 3338,
+     "cost_usd": 0.0,
+     "calls": 2,
+     "finish_reasons": [
+      "stop",
+      "stop"
+     ]
+    }
+   },
+   "tokens": {
+    "input": 10469,
+    "output": 3338
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 509.6
+  },
+  {
+   "index": 2,
+   "seed": 2,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [
+     "tables.0.columns.0.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.0.columns.5.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.0.columns.6.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.0.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.1.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.4.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.5.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.6.type: Input should be 'text', 'int', 'numeric' or 'timestamp'"
+    ],
+    "usage": {
+     "input_tokens": 10469,
+     "output_tokens": 3178,
+     "cost_usd": 0.0,
+     "calls": 2,
+     "finish_reasons": [
+      "stop",
+      "stop"
+     ]
+    }
+   },
+   "tokens": {
+    "input": 10469,
+    "output": 3178
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 390.3
+  },
+  {
+   "index": 3,
+   "seed": 3,
+   "run_id": null,
+   "outcome": "failed",
+   "attempts": 0,
+   "draft": {
+    "valid": false,
+    "errors": [
+     "tables.customers.source_table: no collection by that name in the source",
+     "tables.payments.source_table: no collection by that name in the source",
+     "tables.0.columns.0.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.0.columns.5.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.0.columns.6.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.0.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.1.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.4.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.5.type: Input should be 'text', 'int', 'numeric' or 'timestamp'",
+     "tables.1.columns.6.type: Input should be 'text', 'int', 'numeric' or 'timestamp'"
+    ],
+    "usage": {
+     "input_tokens": 10469,
+     "output_tokens": 3671,
+     "cost_usd": 0.0,
+     "calls": 2,
+     "finish_reasons": [
+      "stop",
+      "stop"
+     ]
+    }
+   },
+   "tokens": {
+    "input": 10469,
+    "output": 3671
+   },
+   "cost_usd": 0.0,
+   "failure_kinds": [
+    "draft_invalid"
+   ],
+   "failed_checks": [],
+   "grade": null,
+   "wall_seconds": 457.4
+  }
+ ],
+ "prompts": {
+  "draft_sha256": "551e8aa36071f6fabe36e0db7159edee876b51164d7b66c53ba0556853460874",
+  "transform_sha256": "7fafd4db72fa6f38659b82f02684057157a2bbb786e502b70ddb0fb849449606",
+  "transform_mode": "fenced"
+ },
+ "amended": [
+  {
+   "date": "2026-12-23T03:10:47+00:00",
+   "what": [
+    "prompts added (the prompts are unchanged since the runs)"
+   ]
+  },
+  {
+   "date": "2026-12-23T05:10:00+00:00",
+   "what": [
+    "summary recomputed (not_run count added)"
+   ]
+  }
+ ]
+}

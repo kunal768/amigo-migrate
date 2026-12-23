@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { Logo } from "@/components/Logo"
 import { useOnboarding } from "@/lib/onboarding"
-import { startTour } from "@/lib/tour"
+import { startReviewTour, startTour } from "@/lib/tour"
 
 const GUIDE = "https://github.com/kunal768/amigo-migrate/blob/main/docs/getting-started.md"
 
@@ -24,9 +24,10 @@ export function AppShell() {
   const nav = useNavigate()
   const loc = useLocation()
   const onboarding = useOnboarding()
-  const setupOpen = onboarding.data && !onboarding.data.steps.slice(0, 3).every((s) => s.done)
+  const setupOpen = onboarding.data && !onboarding.data.steps.slice(0, 4).every((s) => s.done)
   const tour = () => {
-    if (loc.pathname !== "/") { nav("/"); setTimeout(startTour, 400) } else startTour()
+    if (/^\/contracts\/[^/]+$/.test(loc.pathname)) startReviewTour() // the Review screen has its own tour
+    else if (loc.pathname !== "/") { nav("/"); setTimeout(startTour, 400) } else startTour()
   }
   const logout = async () => {
     await api.post("/auth/logout").catch(() => undefined)
@@ -46,6 +47,7 @@ export function AppShell() {
           </Link>
           <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
             <NavLink to="/" end className={link}>Runs</NavLink>
+            <NavLink to="/contracts" className={link} data-tour="nav-contracts">Contracts</NavLink>
             <NavLink to="/verify" className={link} data-tour="nav-verify">Verify</NavLink>
             <NavLink to="/evals" className={link} data-tour="nav-evals">Evals</NavLink>
             <NavLink to="/audit" className={link} data-tour="nav-audit">Audit log</NavLink>
