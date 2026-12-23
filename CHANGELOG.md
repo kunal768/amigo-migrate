@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The approve dialog on the run page no longer says a live schema is kept when there is none.
 - **Runs refuse a contract that isn't approved.** `amigo run`, `amigo load`, New run and
   `POST /api/runs` refuse a config or task whose hash doesn't match its approval, and say why. A run
   resumed after its contract changed stops as `FAILED` (`contract_not_approved`). **Existing projects:**
@@ -41,6 +42,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It now also approves an orchestrated run (`mig-...`), not only an `amigo load`.
 
 ### Added
+
+- **A target DDL for an empty target.** When the target has no tables, a drafted contract names
+  `ddl/<name>/`, and after the contract is approved a model drafts the `CREATE TABLE`, index and
+  constraint statements from it (`amigo draft-ddl <name>`, or **Draft the DDL** on the Contracts page;
+  `POST /api/drafts/{name}/ddl`). The model sees the contract's table and column names, never its
+  mappings. The draft is checked against an allowlist of statements and built in a rolled-back scratch
+  schema on staging, then reviewed on its own screen and approved separately by an approver
+  (`POST /api/drafts/{name}/ddl/approve`, `amigo contract approve <name> --ddl`, audited as
+  `ddl_approved`). A run needs both approvals. See [docs/target-ddl.md](docs/target-ddl.md).
+- The first cutover into a target with no live schema renames `app_next` to `app`; rolling it back is
+  refused, since there is no `app_prev`.
 
 - **Review, approve and lock a contract.** A **Contracts** page and a **Review** screen show a draft as a
   diff against the approved contract, grouped by table, with the model's reason for each item. A person

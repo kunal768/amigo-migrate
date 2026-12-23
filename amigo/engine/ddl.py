@@ -5,12 +5,18 @@ amigo_meta     run bookkeeping: the chunk ledger (M2) and quarantined rows
 app_next       the shadow schema the transform writes into
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import psycopg
 from psycopg import sql
 
 READER = "amigo_reader"
+SCRATCH = "amigo_ddl_scratch"  # fixed, so names read from it are the same on every call
+
+
+class DDLError(RuntimeError):
+    """A DDL file failed to run (the database's message, first line: names, never row data)."""
 
 
 def recreate_shadow_schema(conn: psycopg.Connection, schema_file: Path, schema: str = "app_next") -> None:
@@ -29,6 +35,31 @@ def recreate_shadow_schema(conn: psycopg.Connection, schema_file: Path, schema: 
 def apply_file_in_schema(conn: psycopg.Connection, path: Path, schema: str) -> None:
     """Run an unqualified DDL file (indexes, constraints) inside `schema`."""
     _run_file_in_schema(conn, path, schema)
+
+
+def in_scratch_schema[T](files: dict[str, Path], use: Callable[[psycopg.Connection, str], T],
+                         db: str = "staging") -> T:
+    """Build the target DDL (schema, indexes and constraints files) in a scratch schema on `db`, with its
+    write login, and return use(conn, schema). The transaction is always rolled back: nothing is kept.
+
+    For checking a drafted DDL before a person approves it, and for describing the target a run will
+    build when the target has no live schema yet. `use` gets a connection inside that transaction and
+    must only read."""
+    from amigo.engine.connections import connect_writer
+
+    with connect_writer(db) as conn:
+        try:
+            conn.execute("SET LOCAL statement_timeout = '20s'")
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(SCRATCH)))
+            for key in ("schema_file", "indexes_file", "constraints_file"):
+                try:
+                    _run_file_in_schema(conn, files[key], SCRATCH)
+                except psycopg.Error as exc:
+                    first = (str(exc).strip().splitlines() or ["error"])[0]
+                    raise DDLError(f"{Path(files[key]).name}: {first}") from None
+            return use(conn, SCRATCH)
+        finally:
+            conn.rollback()
 
 
 def ensure_meta(conn: psycopg.Connection) -> None:

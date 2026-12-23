@@ -124,6 +124,38 @@ def seed_draft(state_db: Path, configs: Path, models: Path) -> None:
     store.add_audit("oscar", "operator", "drafted", None, {"name": "demo", "endpoint": endpoint.name, **result.usage})
 
 
+def seed_ddl_draft(state_db: Path, configs: Path, models: Path) -> None:
+    """demo_first: the demo contract pointed at a target DDL that doesn't exist yet (ddl/demo_first/), approved
+    by april, with its DDL drafted for oscar through the real DDL drafter and its checks (the stub's answer,
+    tests/fixtures/ddl_demo.json), waiting for review: the DDL Review screen and the Target DDL section."""
+    from amigo import contracts, drafts, profile
+    from amigo.checker.config import load_config
+    from amigo.drafter.ddl import draft_ddl
+    from amigo.models import Completion, load_endpoints
+    from amigo.models.fake import FakeModelClient
+    from amigo.orchestrator.store import Store
+
+    planned = drafts.planned_ddl(configs.parent, "demo_first")
+    text = (configs / "demo.toml").read_text()
+    for key, path in planned.items():
+        text = re.sub(rf'^{key} = ".*"$', f'{key} = "{path}"', text, flags=re.MULTILINE)
+    (configs / "demo_first.toml").write_text(text)
+    store = Store(state_db)
+    contracts.record(store, configs / "demo_first.toml", configs.parent / "tasks" / "demo.md", "april", via="cli")
+    cfg = load_config(configs / "demo_first.toml")
+    endpoint = load_endpoints(str(models)).endpoints["stub-ddl"]
+    inputs = drafts.ddl_inputs(cfg, (configs.parent / "tasks" / "demo.md").read_text(), {}, "Money as bigint cents.",
+                               profile.source_from_config(cfg), profile.hidden_columns(cfg), False)
+    answer = "```json\n" + (REPO / "tests" / "fixtures" / "ddl_demo.json").read_text() + "\n```"
+    result = draft_ddl(inputs, FakeModelClient([Completion(text=answer, input_tokens=6480, output_tokens=930, latency_s=0.1)]),
+                       endpoint, check=drafts.ddl_check(inputs.tables))
+    drafts.write_ddl_draft(result.files, configs.parent, "demo_first")
+    store.set_ddl_request("demo_first", "oscar", endpoint.name, result.usage,
+                          {"reasons": result.reasons, "open_questions": result.open_questions}, result.files)
+    store.add_audit("oscar", "operator", "ddl_drafted", None, {"contract": "demo_first", "endpoint": endpoint.name,
+                                                               "attempts": result.attempts, **result.usage})
+
+
 def seed_users(state_db: Path) -> None:
     from amigo.auth import AuthStore
 
@@ -212,6 +244,7 @@ def seed(state_db: Path, configs: Path, models: Path) -> dict:
     print(f"seeded {evaluation}", flush=True)
 
     seed_draft(state_db, configs, models)
+    seed_ddl_draft(state_db, configs, models)
 
     return {"rolled_back": rolled, "tool_text": tool_text, "failed": failed, "dry": dry, "awaiting": awaiting,
             "evaluation": evaluation, "password": PASSWORD,

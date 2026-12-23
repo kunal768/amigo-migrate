@@ -134,7 +134,8 @@ is. Replay it any time from **Help** (the ? icon in the top bar).
 
 ## 6. Your first dry run
 
-1. Put the target's DDL in `ddl/`.
+1. Put the target's DDL in `ddl/`. If the target has no tables yet, skip this:
+   the DDL is drafted after the contract ([Drafting the target DDL](target-ddl.md)).
 2. Draft the contract (Setup's Describe step, or `amigo draft --goal "..."`),
    review it and have an approver approve it. Or write `configs/migration.toml`
    and `tasks/migration.md` yourself and approve them with

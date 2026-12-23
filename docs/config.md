@@ -11,7 +11,7 @@ An Amigo project is a folder. `amigo init` creates one:
 | `configs/migration.toml` | The checker config: tables, column mapping, quarantine rules, invariants. |
 | `configs/models.toml` | Model endpoints and per-run budgets ([docs/models.md](models.md)). |
 | `tasks/migration.md` | The task description the agent reads. |
-| `ddl/` | The target's tables, indexes and foreign keys, applied to the shadow schema each run. |
+| `ddl/` | The target's tables, indexes and foreign keys, applied to the shadow schema each run. For a target with no tables yet, `ddl/<name>/` can be drafted and approved ([Drafting the target DDL](target-ddl.md)). |
 | `.env.example` | The connection strings and keys to put in `.env`. |
 
 The CLI and the server use the folder named by `AMIGO_PROJECT`, else the

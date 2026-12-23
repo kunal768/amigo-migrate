@@ -16,6 +16,7 @@ from amigo import contracts, cutover
 from amigo.agent.budget import Budget, BudgetExceeded
 from amigo.agent.loop import Agent, AttemptResult
 from amigo.checker.config import Config, load_config
+from amigo.engine import ddl
 from amigo.engine import runner as engine
 from amigo.engine.connections import connect_reader
 from amigo.engine.transform import TransformError
@@ -473,10 +474,22 @@ def _engine_status(db: str, engine_run_id: str | None) -> str | None:
     return row[0] if row else None
 
 
+def _ddl_files(cfg: Config) -> dict:
+    return {"schema_file": cfg.target_ddl.schema_file, "indexes_file": cfg.target_ddl.indexes_file,
+            "constraints_file": cfg.target_ddl.constraints_file}
+
+
+def _live_has_tables(tgt, cfg: Config) -> bool:
+    return tgt.execute("SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = %s)", (cfg.live_schema,)).fetchone()[0]
+
+
 def load_constraint_names(cfg: Config) -> frozenset[str]:
-    """The target's constraint names (the same on the live schema and the run's shadow schema)."""
+    """The target's constraint names (the same on the live schema and the run's shadow schema). An empty
+    target has no live schema yet: they come from the approved DDL, built in a rolled-back scratch schema."""
     with connect_reader("target") as tgt:
-        return constraint_names(tgt, cfg.live_schema)
+        if _live_has_tables(tgt, cfg):
+            return constraint_names(tgt, cfg.live_schema)
+    return ddl.in_scratch_schema(_ddl_files(cfg), constraint_names)
 
 
 def load_schemas(cfg: Config) -> dict:
@@ -489,5 +502,9 @@ def load_schemas(cfg: Config) -> dict:
     from amigo.connectors import open_source
 
     with open_source(cfg) as src, connect_reader("target") as tgt:
-        return {"source": src.describe(cfg),
-                "target": read_schema(tgt, cfg.live_schema, present_as=cfg.target_schema)}
+        source = src.describe(cfg)
+        if _live_has_tables(tgt, cfg):
+            return {"source": source, "target": read_schema(tgt, cfg.live_schema, present_as=cfg.target_schema)}
+    # An empty target (first migration): the structure the run will build, from the approved DDL.
+    return {"source": source, "target": ddl.in_scratch_schema(
+        _ddl_files(cfg), lambda conn, schema: read_schema(conn, schema, present_as=cfg.target_schema))}

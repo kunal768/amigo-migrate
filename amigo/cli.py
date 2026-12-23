@@ -44,7 +44,9 @@ def known_error(exc: Exception) -> str | None:
 
     from amigo.agent.budget import BudgetExceeded
     from amigo.checker.verify import VerifyRefused
+    from amigo.contracts import NotApproved
     from amigo.cutover import CutoverError
+    from amigo.ddl_review import NoContract
     from amigo.drafter import DraftError
     from amigo.drafts import DraftRefused
     from amigo.engine.runner import EngineError
@@ -53,6 +55,7 @@ def known_error(exc: Exception) -> str | None:
     from amigo.orchestrator.runner import RunRefused
     from amigo.orchestrator.states import InvalidTransition
     from amigo.profile import ProfileError
+    from amigo.review import ReviewError
 
     first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
     if isinstance(exc, psycopg.OperationalError):
@@ -67,7 +70,7 @@ def known_error(exc: Exception) -> str | None:
     if isinstance(exc, FileNotFoundError):
         return f"no such file: {exc.filename or first}"
     if isinstance(exc, (EngineError, CutoverError, RunRefused, VerifyRefused, TransformError, InvalidTransition,
-                        ProfileError, DraftError, DraftRefused)):
+                        ProfileError, DraftError, DraftRefused, ReviewError, NoContract, NotApproved)):
         return first + (". amigo status <run_id> shows a run." if isinstance(exc, (EngineError, CutoverError)) else "")
     if isinstance(exc, (BudgetExceeded, ModelError)):
         return f"{type(exc).__name__}: {first}"
@@ -134,6 +137,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--models", help="model endpoints (default: configs/models.toml in the project)")
     p.add_argument("--max-cost", type=float, default=2.0, help="drafting budget in USD (default 2.00)")
     p.add_argument("--force", action="store_true", help="replace an existing draft of that name")
+
+    p = sub.add_parser("draft-ddl", help="a model drafts the target DDL of an approved contract, for an empty target",
+                       description="For a target with no tables yet: ask a model endpoint to draft the CREATE TABLE, "
+                                   "index and constraint statements an approved contract needs. They are checked "
+                                   "(only table, type, index and constraint statements, unqualified names), built "
+                                   "in a rolled-back scratch schema on staging, compared with the contract, and "
+                                   "written to ddl/<name>.draft/. A person approves them with `amigo contract "
+                                   "approve <name> --ddl` or on the Review screen.")
+    p.add_argument("name", help="the approved contract: configs/<name>.toml")
+    p.add_argument("--note", default="", help="anything the DDL should follow, in plain English")
+    p.add_argument("--endpoint", help="model endpoint from the models file (default: its default_endpoint)")
+    p.add_argument("--models", help="model endpoints (default: configs/models.toml in the project)")
+    p.add_argument("--max-cost", type=float, default=1.0, help="drafting budget in USD (default 1.00)")
+    p.add_argument("--force", action="store_true", help="replace a DDL draft waiting for review")
 
     p = sub.add_parser("run", help="start an orchestrated run: the agent writes the transforms")
     p.add_argument("--config", help="checker config (default: the project's, from amigo.toml)")
@@ -236,6 +253,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "its latest approval. For a contract written by hand; a draft is approved on the Review screen.")
     ca.add_argument("name", help="the contract: configs/<name>.toml")
     ca.add_argument("--task", dest="contract_task", metavar="TASK", help="the task: tasks/<task>.md (default: the same name)")
+    ca.add_argument("--ddl", action="store_true",
+                    help="approve the target DDL of the approved contract instead: the draft in ddl/<name>.draft/ "
+                         "(after its checks), or the files the contract names when there is no draft")
     _add_signin(ca, "approves")
     cs = contract.add_parser("status", help="which contracts in configs/ are approved and unchanged")
     cs.add_argument("name", nargs="?", help="one contract (default: every one)")
@@ -503,9 +523,12 @@ def cmd_contract(args) -> int:
             p.stem for p in configs.glob("*.toml") if p.stem != "models" and "." not in p.stem)
         for name in names:
             st = contracts.status(store, configs / f"{name}.toml")
+            ddl = f", target DDL approved by {st['ddl_approved_by']}" if st.get("ddl_approved_by") else ""
             print(f"{name}: approved by {st['approved_by']} on {st['approved_at'][:16].replace('T', ' ')} UTC, "
-                  f"task tasks/{st['task']}.md" if st["approved"] else f"{name}: NOT APPROVED: {st['problem']}")
+                  f"task tasks/{st['task']}.md{ddl}" if st["approved"] else f"{name}: NOT APPROVED: {st['problem']}")
         return 0
+    if args.ddl:
+        return _approve_ddl(args, configs)
     config, task = configs / f"{args.name}.toml", tasks / f"{args.contract_task or args.name}.md"
     for path in (config, task):
         if not path.is_file():
@@ -519,6 +542,105 @@ def cmd_contract(args) -> int:
           task_sha256=approval["task_sha256"], ddl_sha256=approval["ddl_sha256"])
     print(f"approved {args.name} with tasks/{task.name} (config sha256 {approval['config_sha256'][:12]}..., "
           f"task sha256 {approval['task_sha256'][:12]}...), by {user}")
+    return 0
+
+
+def _approve_ddl(args, configs: Path) -> int:
+    from amigo import contracts, ddl_review, drafts, settings
+    from amigo.orchestrator.store import Store
+    from amigo.review import ReviewError
+
+    store = Store(settings.state_db_path())
+    config_path, cfg, _ = ddl_review.approved_contract(configs, store, args.name)
+    args.run_id = None
+    if not (decider := _decider(args, "approve_ddl", subject=f"ddl:{args.name}")):
+        return 1
+    user, role, audit, _ = decider
+    draft = drafts.ddl_draft_paths(configs.parent, args.name)
+    request = store.ddl_request(args.name) or {}
+    if draft["schema_file"].is_file():
+        if settings_sod() and request.get("requested_by") == user:
+            store.add_audit(user, role, "denied", None, {"reason": "separation_of_duties", "attempted": "approve_ddl",
+                                                         "contract": args.name, "via": "cli"})
+            print(f"amigo contract: separation of duties: {user} asked for this DDL draft; another person approves it",
+                  file=sys.stderr)
+            return 1
+        files = {k: p.read_text() for k, p in draft.items()}
+        try:
+            done = ddl_review.approve(configs, store, args.name, files, user)
+        except ReviewError as exc:
+            audit("approve_ddl_refused", contract=args.name, reason=str(exc), errors=exc.errors[:20])
+            for e in exc.errors[:20]:
+                print(f"  {e}", file=sys.stderr)
+            raise
+        approval, edited = done["approval"], done["edited_files"]
+    else:  # DDL written by hand where the contract names it
+        if contracts.ddl_missing(cfg):
+            raise FileNotFoundError(2, "no DDL draft and no DDL files", str(draft["schema_file"].parent))
+        files = {k: p.read_text() for k, p in ddl_review._targets(cfg).items()}
+        if errors := ddl_review.check(cfg, files):
+            audit("approve_ddl_refused", contract=args.name, reason="the DDL doesn't pass its checks", errors=errors[:20])
+            for e in errors[:20]:
+                print(f"  {e}", file=sys.stderr)
+            raise ReviewError("the DDL doesn't pass its checks", errors)
+        approval, edited = contracts.record_ddl(store, config_path, user, via="cli"), []
+    audit("ddl_approved", contract=args.name, requested_by=request.get("requested_by"),
+          ddl_sha256=approval["ddl_sha256"], contract_approval_id=approval["approval_id"], edited_files=edited)
+    print(f"approved the target DDL of {args.name} (sha256 {approval['ddl_sha256'][:12]}...), by {user}")
+    return 0
+
+
+def settings_sod() -> bool:
+    from amigo import settings
+    from amigo.auth import AuthStore
+
+    return AuthStore(settings.state_db_path()).get_settings()["separation_of_duties"]
+
+
+def cmd_draft_ddl(args) -> int:
+    from amigo import contracts, ddl_review, drafts, profile, settings
+    from amigo.auth import AuthStore
+    from amigo.drafter import DraftError
+    from amigo.drafter.ddl import draft_ddl
+    from amigo.models import load_endpoints
+    from amigo.models.openai_compat import OpenAICompatibleClient
+    from amigo.orchestrator.store import Store
+
+    configs = settings.configs_dir()
+    store = Store(settings.state_db_path())
+    config_path, cfg, approval = ddl_review.approved_contract(configs, store, args.name)
+    if not contracts.ddl_pending(store, config_path):
+        raise drafts.DraftRefused(f"the target DDL of {args.name} is already approved")
+    models = load_endpoints(args.models)
+    endpoint = models.endpoints.get(args.endpoint or models.default_endpoint)
+    if endpoint is None:
+        raise drafts.DraftRefused(f"no endpoint {args.endpoint!r} in {args.models}")
+    top = AuthStore(settings.state_db_path()).get_settings()["profile_top_values"]
+    inputs = drafts.ddl_inputs(cfg, Path(approval["task_path"]).read_text(), approval["answers"] or {}, args.note,
+                               profile.source_from_config(cfg), profile.hidden_columns(cfg), top)
+    try:
+        result = draft_ddl(inputs, OpenAICompatibleClient(endpoint), endpoint, check=drafts.ddl_check(inputs.tables),
+                           max_cost_usd=args.max_cost)
+    except DraftError as exc:
+        store.add_audit("local-cli", "operator", "ddl_draft_failed", None,
+                        {"contract": args.name, "endpoint": endpoint.name, "errors": exc.errors[:20], **exc.usage,
+                         "via": "cli"})
+        for e in exc.errors[:20]:
+            print(f"  {e}", file=sys.stderr)
+        raise
+    paths = drafts.write_ddl_draft(result.files, configs.parent, args.name, force=args.force)
+    store.set_ddl_request(args.name, "local-cli", endpoint.name, result.usage,
+                          {"reasons": result.reasons, "open_questions": result.open_questions}, result.files)
+    store.add_audit("local-cli", "operator", "ddl_drafted", None,
+                    {"contract": args.name, "endpoint": endpoint.name, "attempts": result.attempts, **result.usage,
+                     "via": "cli"})
+    u = result.usage
+    print(f"amigo draft-ddl: {len(inputs.tables)} tables, in {result.attempts} attempt(s); {u['input_tokens']} + "
+          f"{u['output_tokens']} tokens, ${u['cost_usd']:.4f}.\n  {paths['schema_file'].parent}", file=sys.stderr)
+    for q in result.open_questions:
+        print(f"  open question: {q}", file=sys.stderr)
+    print(f"Approve it on the Review screen or with `amigo contract approve {args.name} --ddl` before a run can use it.",
+          file=sys.stderr)
     return 0
 
 
@@ -609,7 +731,8 @@ def cmd_cutover(args) -> int:
         raise
     audit("approved", load_run_id=load_run_id, **({"config_hash": run["config_hash"]} if run else {"db": args.db}))
     live, prev, shadow = _schema_names(load_run_id, args.db)
-    print(f"cut over {args.run_id}: {shadow} is now {live}; the previous {live} is {prev} (approved by {user})")
+    after = f"the previous {live} is {prev}" if _schema_kept(prev, args.db) else f"the first {live}: the target had none, so there is no {prev}"
+    print(f"cut over {args.run_id}: {shadow} is now {live}; {after} (approved by {user})")
     return 0
 
 
@@ -620,6 +743,15 @@ def _schema_names(run_id: str, db: str) -> tuple[str, str, str]:
 
     with connect_reader(db) as conn:
         return schemas(ledger.get_run(conn, run_id))
+
+
+def _schema_kept(prev: str, db: str) -> bool:
+    """A cutover kept the earlier live schema aside as `prev` (a first cutover, into an empty target, didn't)."""
+    from amigo.cutover import schema_exists
+    from amigo.engine.connections import connect_reader
+
+    with connect_reader(db) as conn:
+        return schema_exists(conn, prev)
 
 
 def cmd_rollback(args) -> int:
@@ -838,6 +970,8 @@ def cmd_draft(args) -> int:
         ddl = drafts.ddl_from_folder(Path(args.target_ddl))
     elif project_cfg and project_cfg.live_schema == args.target_schema:
         ddl = {k: Path(getattr(project_cfg.target_ddl, k)) for k in drafts.DDL_FILES}
+    elif drafts.target_is_empty(args.target_schema):
+        ddl = {}  # the planned ddl/<name>/, drafted after the contract is approved
     else:
         raise drafts.DraftRefused(f"no target DDL for {args.target_schema}: pass --target-ddl FOLDER")
     models = load_endpoints(args.models)
@@ -849,7 +983,9 @@ def cmd_draft(args) -> int:
     tagged = profile.hidden_columns(project_cfg) if project_cfg else set()
     top = AuthStore(settings.state_db_path()).get_settings()["profile_top_values"]
     store = Store(settings.state_db_path())
-    inputs = drafts.gather(args.goal, source, args.target_schema, drafts.relative_ddl(ddl, configs_dir), tagged, top)
+    planned = None if args.target_ddl else drafts.relative_ddl(drafts.planned_ddl(configs_dir.parent, name), configs_dir)
+    inputs = drafts.gather(args.goal, source, args.target_schema, drafts.relative_ddl(ddl, configs_dir), tagged, top,
+                           planned=planned)
     try:
         result = draft(inputs, OpenAICompatibleClient(endpoint), endpoint, max_cost_usd=args.max_cost)
     except DraftError as exc:
@@ -905,7 +1041,7 @@ def _engine_status(args) -> int:
 COMMANDS = {
     "init": cmd_init, "serve": cmd_serve, "admin": cmd_admin, "run": cmd_run, "load": cmd_load, "resume": cmd_resume, "finalize": cmd_finalize, "abandon": cmd_abandon, "reject": cmd_reject,
     "verify": cmd_verify, "prune": cmd_prune, "eval": cmd_eval, "cutover": cmd_cutover, "rollback": cmd_rollback, "discard-prev": cmd_discard_prev, "status": cmd_status,
-    "profile": cmd_profile, "draft": cmd_draft, "contract": cmd_contract,
+    "profile": cmd_profile, "draft": cmd_draft, "draft-ddl": cmd_draft_ddl, "contract": cmd_contract,
 }
 
 if __name__ == "__main__":

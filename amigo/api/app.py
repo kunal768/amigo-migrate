@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from amigo import connections, contracts, review, settings
+from amigo import connections, contracts, ddl_review, drafts, review, settings
 from amigo.api import configs as config_edit
 from amigo.api import visibility
 from amigo.auth import AuthError, AuthStore, LoginBlocked, Principal, SetupCodeError
@@ -184,6 +184,22 @@ class ReviewBody(BaseModel):
 
 class ApproveContractBody(ReviewBody):
     confirm: str  # the draft's name, retyped
+
+
+class DdlDraftBody(BaseModel):
+    """Draft the target DDL of an approved contract (an empty target)."""
+
+    note: str = ""                   # anything the DDL should follow, in plain words
+    endpoint: str | None = None
+    force: bool = False              # replace a DDL draft waiting for review
+
+
+class DdlBody(BaseModel):
+    files: dict[str, str]            # schema_file, indexes_file, constraints_file -> SQL
+
+
+class ApproveDdlBody(DdlBody):
+    confirm: str                     # the contract's name, retyped
 
 
 class DraftBody(BaseModel):
@@ -514,8 +530,11 @@ def create_app(
         task_name = settings.project().get("task", config_name)
         approval = (contracts.status(store, config_file, tasks_dir / f"{task_name}.md") if config_error is None
                     else {"approved": False, "problem": config_error})
+        ddl_pending = config_error is None and contracts.ddl_pending(store, config_file)
         steps.append({"id": "contract", "title": "Review and approve the contract", "done": approval["approved"],
-                      "detail": {"config": config_name, "task": task_name, "draft": draft, **approval}})
+                      "detail": {"config": config_name, "task": task_name, "draft": draft, **approval,
+                                 "ddl_pending": ddl_pending,
+                                 "ddl_draft": ddl_pending and drafts.ddl_draft_paths(configs_dir.parent, config_name)["schema_file"].is_file()}})
         # Runs need the databases, a usable model and an approved contract. An untested model shows as open on
         # the checklist but doesn't block a run.
         ready = steps[0]["done"] and model_ok and steps[3]["done"]
@@ -802,7 +821,7 @@ def create_app(
         """A model drafts the contract: configs/<name>.draft.toml and tasks/<name>.draft.md. The target
         DDL is the project config's (its live schema must be target_schema). A draft is for review: no run
         uses it until a person approves it."""
-        from amigo import drafts, profile
+        from amigo import profile
         from amigo.drafter import DraftError, draft
 
         who, role = ctx
@@ -815,23 +834,28 @@ def create_app(
             raise HTTPException(400, "invalid schema or database name (give schema_name or mongodb, not both)")
         config_file = configs_dir / f"{settings.project().get('config', 'migration')}.toml"
         project_cfg = load_config(config_file) if config_file.is_file() else None
-        if project_cfg is None or project_cfg.live_schema != body.target_schema:
+        if (project_cfg is None or project_cfg.live_schema != body.target_schema) and not drafts.target_is_empty(body.target_schema):
             raise HTTPException(400, f"no target DDL for {body.target_schema}: the project config's live schema "
                                      "must be the target (or use amigo draft --target-ddl)")
         if body.mongodb:
             source = profile.ProfileSource("mongodb", database=body.mongodb)
         elif body.schema_name:
             source = profile.ProfileSource("postgres", schemas=[body.schema_name])
-        else:
+        elif project_cfg is not None:
             source = profile.source_from_config(project_cfg)
+        else:
+            raise HTTPException(400, "no source: give schema_name or mongodb (the project has no config to read it from)")
         models = load_endpoints(models_path)
         endpoint = models.endpoints.get(body.endpoint or models.default_endpoint)
         if endpoint is None:
             raise HTTPException(404, "unknown endpoint")
-        ddl = drafts.relative_ddl({k: getattr(project_cfg.target_ddl, k) for k in drafts.DDL_FILES}, configs_dir)
+        ddl = (drafts.relative_ddl({k: getattr(project_cfg.target_ddl, k) for k in drafts.DDL_FILES}, configs_dir)
+               if project_cfg is not None and project_cfg.live_schema == body.target_schema else {})
         try:
-            inputs = drafts.gather(body.goal, source, body.target_schema, ddl, profile.hidden_columns(project_cfg),
-                                   auth.get_settings()["profile_top_values"])
+            planned = drafts.relative_ddl(drafts.planned_ddl(configs_dir.parent, body.name), configs_dir)
+            tagged = profile.hidden_columns(project_cfg) if project_cfg is not None else set()
+            inputs = drafts.gather(body.goal, source, body.target_schema, ddl, tagged,
+                                   auth.get_settings()["profile_top_values"], planned=planned)
             result = draft(inputs, (client_factory or OpenAICompatibleClient)(endpoint), endpoint,
                            max_cost_usd=models.budgets.max_cost_usd)
             config_path, task_path = drafts.write(result, body.name, configs_dir, tasks_dir,
@@ -922,6 +946,121 @@ def create_app(
         load_review(name)
         review.discard(review_paths, store, name)
         audit(who, role, "draft_discarded", contract=name)
+        return {"name": name}
+
+    def load_ddl_review(name: str) -> dict:
+        try:
+            return ddl_review.load(configs_dir, store, name)
+        except review.ReviewError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except ddl_review.NoContract as exc:
+            raise HTTPException(409, str(exc)) from None
+        except FileNotFoundError:
+            raise HTTPException(404, f"no DDL draft for {name}") from None
+
+    def ddl_files(body: DdlBody) -> dict[str, str]:
+        if set(body.files) != set(drafts.DDL_FILES):
+            raise HTTPException(422, "files must hold schema_file, indexes_file and constraints_file")
+        return body.files
+
+    @app.get("/api/ddl")
+    def list_ddl(_=Depends(require("read"))):
+        """Approved contracts whose target DDL is still to be drafted or approved (an empty target)."""
+        return ddl_review.list_pending(configs_dir, store)
+
+    @app.post("/api/drafts/{name}/ddl")
+    def draft_target_ddl(name: str, body: DdlDraftBody, ctx=Depends(require("operate"))):
+        """A model drafts the target DDL of an approved contract, for an empty target: ddl/<name>.draft/. It is
+        built in a rolled-back scratch schema on staging and compared with the contract before it is saved."""
+        from amigo import profile
+        from amigo.drafter import DraftError
+        from amigo.drafter.ddl import draft_ddl
+
+        who, role = ctx
+        if len(body.note) > 4000:
+            raise HTTPException(400, "give a note of at most 4,000 characters")
+        try:
+            config_path, cfg, approval = ddl_review.approved_contract(configs_dir, store, name)
+        except review.ReviewError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except ddl_review.NoContract as exc:
+            raise HTTPException(409, str(exc)) from None
+        if not contracts.ddl_pending(store, config_path):
+            raise HTTPException(409, f"the target DDL of {name} is already approved; a contract with a target that "
+                                     "has tables doesn't need one drafted")
+        models = load_endpoints(models_path)
+        endpoint = models.endpoints.get(body.endpoint or models.default_endpoint)
+        if endpoint is None:
+            raise HTTPException(404, "unknown endpoint")
+        try:
+            inputs = drafts.ddl_inputs(cfg, Path(approval["task_path"]).read_text(), approval["answers"] or {},
+                                       body.note, profile.source_from_config(cfg), profile.hidden_columns(cfg),
+                                       auth.get_settings()["profile_top_values"])
+            result = draft_ddl(inputs, (client_factory or OpenAICompatibleClient)(endpoint), endpoint,
+                               check=drafts.ddl_check(inputs.tables), max_cost_usd=models.budgets.max_cost_usd)
+            drafts.write_ddl_draft(result.files, configs_dir.parent, name, force=body.force)
+        except DraftError as exc:
+            audit(who, role, "ddl_draft_failed", contract=name, endpoint=endpoint.name, errors=exc.errors[:20],
+                  **exc.usage)
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors[:20], "usage": exc.usage}) from None
+        except (drafts.DraftRefused, profile.ProfileError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        store.set_ddl_request(name, who.username, endpoint.name, result.usage,
+                              {"reasons": result.reasons, "open_questions": result.open_questions}, result.files)
+        audit(who, role, "ddl_drafted", contract=name, endpoint=endpoint.name, attempts=result.attempts,
+              open_questions=len(result.open_questions), **result.usage)
+        return {"name": name, "attempts": result.attempts, "open_questions": result.open_questions,
+                "usage": result.usage}
+
+    @app.get("/api/drafts/{name}/ddl")
+    def get_ddl_draft(name: str, _=Depends(require("read"))):
+        """A DDL draft for the Review screen: the three files, the tables and columns the contract needs,
+        the model's reason per table, and the DDL already approved (or null)."""
+        return load_ddl_review(name)
+
+    @app.put("/api/drafts/{name}/ddl")
+    def save_ddl_draft(name: str, body: DdlBody, ctx=Depends(require_any("operate", "decide"))):
+        """Save edits into the DDL draft. They must pass the static check and build in a scratch schema."""
+        who, role = ctx
+        load_ddl_review(name)
+        try:
+            ddl_review.save(configs_dir, store, name, ddl_files(body))
+        except review.ReviewError as exc:
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        audit(who, role, "ddl_edited", contract=name)
+        return load_ddl_review(name)
+
+    @app.post("/api/drafts/{name}/ddl/approve")
+    def approve_ddl_draft(name: str, body: ApproveDdlBody, ctx=Depends(require("decide"))):
+        """Approve the DDL as edited: writes the files the contract's target_ddl names and records their
+        SHA-256. The approver can't be the person who asked for the DDL draft (separation of duties)."""
+        who, role = ctx
+        current = load_ddl_review(name)
+        if body.confirm != name:
+            raise HTTPException(400, "confirm must be the contract's name, retyped")
+        request = current["request"] or {}
+        if auth.get_settings()["separation_of_duties"] and request.get("requested_by") == who.username:
+            audit(who, role, "denied", None, reason="separation_of_duties", attempted="approve_ddl", contract=name)
+            raise HTTPException(403, "separation of duties: the person who asked for a DDL draft can't approve it")
+        try:
+            done = ddl_review.approve(configs_dir, store, name, ddl_files(body), who.username)
+        except review.ReviewError as exc:
+            audit(who, role, "approve_ddl_refused", contract=name, reason=str(exc), errors=exc.errors[:20])
+            raise HTTPException(422, {"message": str(exc), "errors": exc.errors}) from None
+        approval = done["approval"]
+        audit(who, role, "ddl_approved", contract=name, requested_by=request.get("requested_by"),
+              ddl_sha256=approval["ddl_sha256"], contract_approval_id=approval["approval_id"],
+              edited_files=done["edited_files"])
+        return {"name": name, "approved_by": who.username, "approved_at": approval["ts"],
+                "ddl_sha256": approval["ddl_sha256"]}
+
+    @app.delete("/api/drafts/{name}/ddl")
+    def discard_ddl_draft(name: str, ctx=Depends(require_any("operate", "decide"))):
+        """Discard a DDL draft: deletes ddl/<name>.draft/ and the request."""
+        who, role = ctx
+        load_ddl_review(name)
+        ddl_review.discard(configs_dir, store, name)
+        audit(who, role, "ddl_draft_discarded", contract=name)
         return {"name": name}
 
     @app.post("/api/verifications", status_code=202)

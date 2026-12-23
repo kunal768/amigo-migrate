@@ -61,6 +61,7 @@ export function stepHint(step: Onboarding["steps"][number]): string {
     case "contract":
       if (step.done) return `${String(d.config)} was approved by ${String(d.approved_by)}.`
       if (d.draft) return `Review the draft of ${String(d.config)}, then an approver approves it.`
+      if (d.ddl_pending) return d.ddl_draft ? `The target DDL of ${String(d.config)} is waiting for review.` : `The contract is approved; draft the target's tables from it, then an approver approves them.`
       return String(d.problem ?? "An approver approves the contract before any run uses it.")
     case "first_run":
       return step.done ? "You've started a run." : "A dry run loads a sample into staging and never touches the target."

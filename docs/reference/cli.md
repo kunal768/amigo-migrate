@@ -6,13 +6,13 @@ Every command reads the project folder ([config.md](../config.md)).
 
 ```text
 usage: amigo [-h] [--version] [--debug]
-             {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
+             {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
              ...
 
 Chunked, verified data migrations.
 
 positional arguments:
-  {init,serve,admin,profile,draft,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
+  {init,serve,admin,profile,draft,draft-ddl,run,load,resume,finalize,abandon,rollback,discard-prev,status,reject,verify,prune,eval,contract,cutover}
     init                create a project folder: amigo.toml, a checker config, a task and a .env
                         template
     serve               run the API (and the built UI) on one origin
@@ -20,6 +20,7 @@ positional arguments:
     profile             profile the source: counts, NULL rates, keys, likely foreign keys (no
                         model)
     draft               a model drafts the migration contract (checker config and task) for review
+    draft-ddl           a model drafts the target DDL of an approved contract, for an empty target
     run                 start an orchestrated run: the agent writes the transforms
     load                start a new run with hand-written transforms
     resume              finish an interrupted run
@@ -156,6 +157,31 @@ options:
   --models MODELS       model endpoints (default: configs/models.toml in the project)
   --max-cost MAX_COST   drafting budget in USD (default 2.00)
   --force               replace an existing draft of that name
+```
+
+## amigo draft-ddl
+
+```text
+usage: amigo draft-ddl [-h] [--note NOTE] [--endpoint ENDPOINT] [--models MODELS]
+                       [--max-cost MAX_COST] [--force]
+                       name
+
+For a target with no tables yet: ask a model endpoint to draft the CREATE TABLE, index and
+constraint statements an approved contract needs. They are checked (only table, type, index and
+constraint statements, unqualified names), built in a rolled-back scratch schema on staging,
+compared with the contract, and written to ddl/<name>.draft/. A person approves them with `amigo
+contract approve <name> --ddl` or on the Review screen.
+
+positional arguments:
+  name                 the approved contract: configs/<name>.toml
+
+options:
+  -h, --help           show this help message and exit
+  --note NOTE          anything the DDL should follow, in plain English
+  --endpoint ENDPOINT  model endpoint from the models file (default: its default_endpoint)
+  --models MODELS      model endpoints (default: configs/models.toml in the project)
+  --max-cost MAX_COST  drafting budget in USD (default 1.00)
+  --force              replace a DDL draft waiting for review
 ```
 
 ## amigo run
@@ -384,7 +410,7 @@ options:
 ### amigo contract approve
 
 ```text
-usage: amigo contract approve [-h] [--task TASK] (--user USER | --approved-by USER)
+usage: amigo contract approve [-h] [--task TASK] [--ddl] (--user USER | --approved-by USER)
                               [--password-env PASSWORD_ENV]
                               name
 
@@ -398,6 +424,9 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --task TASK           the task: tasks/<task>.md (default: the same name)
+  --ddl                 approve the target DDL of the approved contract instead: the draft in
+                        ddl/<name>.draft/ (after its checks), or the files the contract names when
+                        there is no draft
   --user USER           your Amigo username; it needs the approver role, and is recorded as who
                         approves
   --approved-by USER    the same as --user (kept from earlier versions): the user signs in and is

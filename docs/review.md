@@ -21,7 +21,9 @@ accepts every item of a table at once. **Save** keeps your edits, removals, answ
 draft, so another person can pick it up. Accepting is per person: an approver accepts each item
 themselves, even after an operator has gone through the draft.
 
-The source, the target DDL and the schema names come from the project and can't be changed here.
+The source, the target DDL and the schema names come from the project and can't be changed here. When
+the target has no tables yet, the DDL is drafted and approved on its own after the contract: see
+[Drafting the target DDL](target-ddl.md).
 
 ### Sensitive tags
 
@@ -46,7 +48,7 @@ You confirm by typing the contract's name. Amigo then writes `configs/<name>.tom
 | --- | --- |
 | `config_sha256` | SHA-256 of the config file's bytes |
 | `checker_config_sha256` | SHA-256 of the parsed checker config |
-| `ddl_sha256` | SHA-256 of the target DDL files the config names |
+| `ddl_sha256` | SHA-256 of the target DDL files the config names, or `pending` when they are still to be drafted ([Drafting the target DDL](target-ddl.md)) |
 | `task_sha256` | SHA-256 of the task file's bytes |
 | who and when | the approver, the person who requested the draft, and the time |
 
@@ -61,7 +63,8 @@ every contract and whether it is approved.
 
 Every run checks, when it starts and again whenever it is resumed, that:
 
-- the config's bytes, the parsed config and the target DDL match the last approval;
+- the config's bytes, the parsed config and the target DDL match the last approval (a target DDL
+  drafted after the contract must match its own approval);
 - the task is the one approved with that config, with the same bytes.
 
 If anything differs, New run shows why and links to the Review screen, and the CLI prints it:

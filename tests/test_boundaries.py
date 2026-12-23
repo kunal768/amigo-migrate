@@ -104,7 +104,7 @@ FILE_ACCESS_MODULES = {
     "pathlib", "tomllib", "tomli", "glob", "shutil", "subprocess", "io", "fileinput",
     "amigo.settings",  # knows REPO_ROOT
     "amigo.checker",  # holds load_config and the mapping
-    "amigo.contracts", "amigo.review", "amigo.drafts", "amigo.drafter",  # read or write contracts and drafts
+    "amigo.contracts", "amigo.review", "amigo.ddl_review", "amigo.drafts", "amigo.drafter",  # read or write contracts and drafts
 }
 FILE_ACCESS_CALLS = {"open", "read_text", "read_bytes", "listdir", "scandir", "walk", "load_config", "__import__"}
 

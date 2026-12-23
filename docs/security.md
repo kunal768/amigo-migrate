@@ -89,6 +89,17 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   A drafted sensitive tag counts from the moment the draft exists; only an
   approver can remove one, and the removal is audited.
   See [Reviewing and approving](review.md).
+- **A drafted target DDL is approved on its own.** It may hold only
+  `CREATE TABLE`, `CREATE TYPE ... AS ENUM`, `CREATE INDEX`, `ALTER TABLE ...
+  ADD/VALIDATE CONSTRAINT` and `COMMENT ON` its own objects, with unqualified
+  names, no `GRANT`, `REVOKE`, `DROP`, role or function statements, and no
+  function calls but a short list of plain built-ins. It is
+  built in a scratch schema that is always rolled back, then approved by an
+  approver (separation of duties applies), and a run needs both approvals.
+  It runs only in `amigo/engine/ddl.py` with the target's write login, never
+  through a connection a model holds. The model sees the contract's table and
+  column names, never its mapping expressions. See
+  [Drafting the target DDL](target-ddl.md).
 - **Quarantined rows are kept until you prune them.** Rows a run set aside
   (`amigo_meta.rejected_rows`) and its chunk ledger stay in the destination
   database as an audit record, also for runs that failed. They can hold

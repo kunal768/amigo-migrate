@@ -33,9 +33,11 @@ const SHOTS: Record<string, Shot> = {
   } },
   runs: { user: "april", open: PATH("/", (p) => expect(p.getByText(seeds().awaiting).filter({ visible: true }).first()).toBeVisible()) },
   new_run: { user: "oscar", open: PATH("/runs/new", (p) => expect(p.getByText("What this run will check")).toBeVisible()) },
-  contracts: { user: "oscar", open: PATH("/contracts", (p) => expect(p.getByRole("heading", { name: "Waiting for review" })).toBeVisible()) },
+  contracts: { user: "oscar", open: PATH("/contracts", (p) => expect(p.getByTestId("ddl-demo_first")).toBeVisible()) },
   // The seeded draft of demo against the approved demo contract: changed, new, unchanged and dropped items.
   review: { user: "april", open: PATH("/contracts/demo", (p) => expect(p.getByTestId("review-progress")).toBeVisible()) },
+  // The seeded DDL draft of demo_first (a contract whose target has no tables yet), asked for by oscar.
+  ddl_review: { user: "april", open: PATH("/contracts/demo_first/ddl", (p) => expect(p.getByTestId("ddl-tables")).toBeVisible()) },
   review_operator: { user: "oscar", open: PATH("/contracts/demo", (p) => expect(p.getByTestId("review-progress")).toBeVisible()) },
   setup_describe: { user: "ada", open: PATH("/setup?step=describe", (p) => expect(p.getByRole("heading", { name: "Describe the migration" })).toBeVisible()) },
   setup_contract: { user: "ada", open: PATH("/setup?step=contract", (p) => expect(p.getByRole("heading", { name: "Review and approve the contract" })).toBeVisible()) },

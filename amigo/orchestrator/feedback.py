@@ -449,6 +449,61 @@ def render_draft_prompt(goal: str, source_schema: dict, target_schema: dict | No
     ]))]
 
 
+DDL_SYSTEM = """You draft the target DDL for a data migration into an empty target: the tables an approved
+migration contract loads, which don't exist yet. A person reviews and approves the DDL; Amigo then
+builds it in a fresh shadow schema for every run, and a separate model writes the transforms against it.
+
+Answer with one JSON object in a ```json fence, and nothing else:
+
+{
+  "tables": [{"name": "<target table>", "why": "<one line: types, keys and constraints chosen, and why>"}],
+  "schema_sql": "<CREATE TYPE ... AS ENUM and CREATE TABLE statements, with primary keys>",
+  "indexes_sql": "<CREATE INDEX statements, or empty>",
+  "constraints_sql": "<ALTER TABLE ... ADD CONSTRAINT statements (foreign keys, checks), or empty>",
+  "open_questions": ["<a question for the person, where the contract leaves a choice open>"]
+}
+
+Rules:
+- Create exactly the tables listed below, each with its key column as the primary key, and every column
+  listed for it. Pick PostgreSQL types that hold every value the source has (the source catalog and
+  profile say what it holds); a column the source can leave NULL stays nullable unless the task says
+  those rows are quarantined.
+- Names are unqualified: the files run with the search path set to the schema being built. No
+  schema-qualified name, no dollar quoting, no DO blocks, functions, triggers, views, grants or data.
+- schema_sql holds the tables with primary keys only; foreign keys go in constraints_sql and secondary
+  indexes in indexes_sql, because the engine adds them after the load. Index the columns foreign keys
+  use.
+- Every table has a "why": one line."""
+
+
+def ddl_contract_view(tables: list[dict]) -> list[dict]:
+    """The approved contract as the DDL drafter may see it: target table and column names, compared types,
+    keys and which source table each loads from. Never a mapping expression (CLAUDE.md)."""
+    out = []
+    for t in tables:
+        out.append({"table": t["name"], "loads_from": t["source_table"], "key": t["key"],
+                    "columns": [{"name": c, "compared_as": kind} for c, kind in t["columns"]],
+                    **({"rows_from_array": t["rows"]} if t.get("rows") else {})})
+    return out
+
+
+def render_ddl_prompt(note: str, task: str, answers: dict[str, str], tables: list[dict], source_schema: dict,
+                      profile: dict, internal: bool, tagged: set[tuple[str, str]] = frozenset(),
+                      target_name: str = "app") -> list[tuple[str, str]]:
+    """The DDL drafter's conversation. `tables` comes from ddl_contract_view's input: names and types only.
+    The same inputs give the same text, byte for byte, on every attempt."""
+    answered = "\n".join(f"- {q}\n  Answer: {a}" for q, a in sorted(answers.items())) or "(none)"
+    return [("system", DDL_SYSTEM), ("user", "\n\n".join([
+        "# What the person asking for the DDL wants", note.strip() or "(nothing more than the contract)",
+        "# The approved task description (what the transforms will do)", task.strip(),
+        "# The approver's answers to the contract's open questions", answered,
+        f"# Tables to create (the live schema will be {target_name}; runs build {target_name}_next)",
+        untrusted("approved contract: tables and columns", ddl_contract_view(tables)),
+        "# Source schema, as read from the database catalog", untrusted("source schema", source_schema),
+        "# Source profile", render_profile(profile, internal, tagged),
+    ]))]
+
+
 def render_draft_retry(errors: list[str]) -> str:
     """The second and last attempt: what was wrong, never the draft itself or a value from it."""
     listed = "\n".join(f"- {e[:MAX_SQL_LINE_CHARS]}" for e in errors[:20])

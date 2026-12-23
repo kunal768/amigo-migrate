@@ -36,6 +36,12 @@ answer only roles an admin has allowed to reveal and audit every call.
 | `PUT` | `/api/drafts/{name}` | operate or decide | Save edits into the draft |
 | `POST` | `/api/drafts/{name}/approve` | decide | Approve the draft as edited: writes configs/<name>.toml and tasks/<name>.md, records their SHA-256 with who and when |
 | `DELETE` | `/api/drafts/{name}` | operate or decide | Discard a draft: deletes its files and the draft request |
+| `GET` | `/api/ddl` | read | Approved contracts whose target DDL is still to be drafted or approved (an empty target) |
+| `POST` | `/api/drafts/{name}/ddl` | operate | A model drafts the target DDL of an approved contract, for an empty target: ddl/<name>.draft/ |
+| `GET` | `/api/drafts/{name}/ddl` | read | A DDL draft for the Review screen: the three files, the tables and columns the contract needs, the model's reason per table, and the DDL already approved (or null) |
+| `PUT` | `/api/drafts/{name}/ddl` | operate or decide | Save edits into the DDL draft |
+| `POST` | `/api/drafts/{name}/ddl/approve` | decide | Approve the DDL as edited: writes the files the contract's target_ddl names and records their SHA-256 |
+| `DELETE` | `/api/drafts/{name}/ddl` | operate or decide | Discard a DDL draft: deletes ddl/<name>.draft/ and the request |
 | `POST` | `/api/verifications` | operate | The checker alone, against a target another tool loaded, on the server's read connections |
 | `GET` | `/api/verifications` | read | Every verification, newest first |
 | `GET` | `/api/verifications/{ver_id}` | read | One verification: state, each table's chunks, and the report |

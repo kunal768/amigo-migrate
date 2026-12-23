@@ -68,3 +68,6 @@ A draft is not used by any run. `amigo draft` prints where to review it; through
 form opens the Review screen. A person reviews it there, a second person with the approver role
 approves it, and runs then refuse any contract whose hash doesn't match the approval. See
 [Reviewing and approving a contract](review.md).
+
+If the target has no tables yet, the draft names `ddl/<name>/` as its target DDL, and that DDL is
+drafted from the approved contract and approved separately: see [Drafting the target DDL](target-ddl.md).

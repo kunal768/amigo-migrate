@@ -619,7 +619,7 @@ function DescribeStep({ data }: { data: Onboarding }) {
 
 function ContractStep({ data }: { data: Onboarding }) {
   const step = data.steps.find((s) => s.id === "contract")!
-  const d = step.detail as { config: string; task: string; draft: boolean; approved: boolean; approved_by?: string; problem?: string }
+  const d = step.detail as { config: string; task: string; draft: boolean; approved: boolean; approved_by?: string; problem?: string; ddl_pending?: boolean; ddl_draft?: boolean }
   return (
     <div data-tour="setup-contract">
       <StepIntro title="Review and approve the contract" done={step.done} hint={stepHint(step)}>
@@ -628,10 +628,14 @@ function ContractStep({ data }: { data: Onboarding }) {
           Accept, edit or remove each item, answer the open questions and edit the task description.
         </p>
         <p>An approver other than the person who asked for the draft approves it. Runs use only an approved contract whose files still match.</p>
+        <p>If the target has no tables yet, the tables are drafted from the approved contract next, and approved on their own.</p>
       </StepIntro>
       <div className="rounded-lg border border-border bg-card p-4 text-[14px]">
         {d.draft
           ? <><p>The draft of <span className="font-mono">{d.config}</span> is waiting.</p><Link to={`/contracts/${d.config}`} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>Review the draft</Link></>
+          : d.ddl_pending
+            ? <><p>The contract is approved. The target has no tables yet: {d.ddl_draft ? "its DDL draft is waiting for review." : "draft its DDL from the approved contract."}</p>
+                <Link to={d.ddl_draft ? `/contracts/${d.config}/ddl` : "/contracts"} className={cn(buttonVariants({ size: "sm" }), "mt-2")}>{d.ddl_draft ? "Review the DDL" : "Draft the DDL"}</Link></>
           : d.approved
             ? <p><span className="font-mono">configs/{d.config}.toml</span> and <span className="font-mono">tasks/{d.task}.md</span> are approved{d.approved_by && <> by {d.approved_by}</>}.</p>
             : <><p>{d.problem}</p><Link to="/contracts" className={cn(buttonVariants({ size: "sm", variant: "outline" }), "mt-2")}>Contracts</Link></>}

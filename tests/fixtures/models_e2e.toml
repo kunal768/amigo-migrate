@@ -52,3 +52,13 @@ max_output_tokens = 4096
 supports_tools = false
 prices = { input = 0, cached_input = 0, output = 0 }
 stub = true
+
+[endpoints.stub-ddl]             # the same stub server, answering target DDL prompts (tests/fixtures/ddl_demo.json)
+base_url = "http://127.0.0.1:11556/ddl/valid/v1"
+model = "amigo-stub-ddl"
+locality = "internal"
+context_window = 32768
+max_output_tokens = 4096
+supports_tools = false
+prices = { input = 0, cached_input = 0, output = 0 }
+stub = true

@@ -614,3 +614,157 @@ the repo.
 - `scripts/convert_recordings.sh` keeps each README GIF under 5 MB (retrying at 6 fps / 80 colours, then
   5 fps / 64, and failing if still over) and takes recording names to convert only those.
   `c-goal-to-cutover.gif` is 4.9 MB at 8 fps / 96 colours.
+
+## Milestone 6: target DDL draft, for an empty target (branch `pivot/m6-target-ddl`)
+
+### What was done
+
+- **Drafting.** `amigo/drafter/ddl.py` (pure, no file I/O) asks a model for `schema.sql`, `indexes.sql`
+  and `constraints.sql` from an approved contract, with a reason per table and open questions. The
+  prompt (`feedback.render_ddl_prompt`) holds the contract's tables as names, keys and column names
+  (target column names are taken from `t.<col>` in the target expressions, never the expressions),
+  the approved task, the approver's answers, an optional note, the source catalog and the profile
+  through the same stripping as the contract drafter. Same loop as the contract drafter: one retry
+  with the errors only, no retry of a cut-off answer, the cost checked before each call
+  (`--max-cost`, default $1.00).
+- **Checks.** A static allowlist per file (`CREATE TABLE`, `CREATE TYPE ... AS ENUM`, `CREATE [UNIQUE]
+  INDEX`, `ALTER TABLE ... ADD/VALIDATE CONSTRAINT`, `COMMENT ON`), with a statement splitter that
+  respects quotes and comments, no qualified names, no dollar quoting, and a list of forbidden words
+  checked after referential actions are taken out. Then `engine/ddl.in_scratch_schema` builds the files
+  in `amigo_ddl_scratch` on staging, with the staging write login, in a transaction that is always
+  rolled back, and `drafts.compare_ddl` checks that exactly the contract's tables are created, each with
+  its key as the primary key and every column.
+- **Approval.** A contract approved before its DDL exists records `ddl_sha256 = "pending"`. The DDL is
+  reviewed on its own screen (`/contracts/<name>/ddl`), saved (each save is checked again) and approved
+  by an approver other than the requester (separation of duties), into a new `ddl_approvals` table.
+  `contracts.require` needs both approvals with matching hashes; the run snapshot keeps the DDL's hash
+  and approval id. API: `GET /api/ddl`, `POST/GET/PUT/DELETE /api/drafts/{name}/ddl`,
+  `POST /api/drafts/{name}/ddl/approve`, all audited. CLI: `amigo draft-ddl`, `amigo contract approve
+  --ddl` (the draft, or hand-written files at the config's paths).
+- **Empty target.** `amigo draft` and `POST /api/drafts` accept a target with no tables and name
+  `ddl/<name>/`. The agent's view of the target is built from the approved DDL in the scratch schema
+  while the live schema has no tables. The first cutover renames `app_next` to `app` with no
+  `app_prev`; a rollback of it is refused.
+- **UI.** Contracts gains a Target DDL section (draft form or Review link); the DDL Review screen
+  (three editors, what the contract needs, the checks' errors, approve dialog); the contracts list says
+  when only the DDL waits; Setup's contract step links to the DDL; the run page's approve dialog no
+  longer promises an `app_prev` that may not exist.
+- **Tests.** `tests/test_target_ddl.py` (static check cases, hand-written DDL passes, no mapping or
+  reference expressions in the prompt for the four datasets, stripped profile, byte-identical prefix on
+  retry, refusal with cost, database comparison, API flow with lock, separation of duties, 409s, dry run
+  needs both approvals, CLI) and `tests/test_empty_target.py` (agent view from the DDL equals the live
+  one, a broken DDL leaves nothing, first cutover and refused rollback). Boundaries: `amigo.ddl_review`
+  is a file-access module. e2e: `empty-target.spec.ts` repeats the milestone 5 flow into an empty
+  target (contract, DDL, dry run, run, first cutover, refused rollback); the screens test covers the DDL
+  Review screen and the Target DDL section in both themes and sizes, with axe.
+
+### Decisions
+
+- **The DDL is drafted after the contract is approved**, from the approved mapping, as the plan says.
+  Drafting both at once would make the approver review tables whose columns may still change.
+- **`pending` instead of a nullable column.** `approvals.ddl_sha256` is NOT NULL; a sentinel avoids a
+  table rebuild of the SQLite state DB.
+- **A separate `ddl_approvals` table**, so a DDL change needs a DDL approval only, and the contract's
+  approval record stays as it was.
+- **The scratch build is in the engine.** Only `amigo/engine/` may write the target; staging is used
+  for the check, with the staging write login, and the transaction is always rolled back. The model
+  never holds a connection.
+- **The model doesn't see expressions.** Column names are enough to create the columns; types come from
+  the source catalog and the person's note. This keeps the rule that no mapping expression from
+  `configs/` reaches a prompt.
+- **Open questions are shown, not required.** The approval records the files; the answer to a DDL
+  question is an edit to them.
+- **Rollback of a first cutover is refused, not recorded.** Cutover may update only
+  `amigo_meta.runs.status`, so it can't mark a run as "first cutover"; it checks for `app_prev`
+  instead and says why there is nothing to go back to.
+- **The e2e flow empties the shared development target** (`scripts/e2e_target.py`) in its own
+  Playwright project after the gate project, and resets it afterwards. A second server on another
+  port would race the first one's seed on the same database.
+
+### The allow-list, checked before the commit
+
+Asked to confirm that the DDL check refuses `GRANT`, `REVOKE`, `DROP`, `ALTER ROLE`, `CREATE FUNCTION`
+and anything outside the target schema. Those six were refused, but probing found three gaps, now
+closed:
+
+- A function call in a `DEFAULT`, `CHECK`, generated column or index expression passed
+  (`nextval('other.seq')`, `current_setting(...)`, `pg_sleep(...)`), and would run with the write
+  login on every insert. Only a list of plain built-ins may be called now.
+- An object id cast (`'other.seq'::regclass`) names another schema inside a string: refused, with
+  `PARTITION`.
+- `COMMENT ON ROLE / DATABASE / SCHEMA` was allowed: a comment may now only be on a table, column, type,
+  index or constraint (`COMMENT ON COLUMN table.column` is the one allowed dot).
+
+Unqualified names can't leave the schema: the engine sets `search_path` to the shadow schema alone
+(with `pg_catalog`, which Postgres refuses as a foreign key or partition parent). Tests: one per kind
+(`GRANT`, `REVOKE`, `DROP`, role statements, `CREATE FUNCTION` and the like, disallowed calls, outside
+the schema), each in every file, alone and after an allowed statement, plus what is still allowed and
+every benchmark's hand-written DDL. Without the call check 8 tests fail; without the comment
+restriction 5 do.
+
+### What broke
+
+- The forbidden-word list rejected `ON DELETE SET NULL` (`SET`): referential actions are now removed
+  before the check; `LIKE` was dropped from the list.
+- The demo's own constraints use `VALIDATE CONSTRAINT`: added to the allowlist.
+- In my own test, the wrong-key fixture also broke the foreign key; that case now has no constraints
+  file.
+- The first flow shot was taken before the endpoint list loaded; the run page shot is now a viewport
+  shot (the fixed approval bar covers a full-page one).
+- The contracts list showed a contract waiting only for its DDL as "Not approved" with the lock's
+  message, and a long message pushed the icon onto its own line.
+- `tests/test_engine.py::test_discard_prev_needs_the_run_id_retyped` expects a rollback after
+  `discard-prev` to say "does not exist". The new refusal message didn't; the message now says
+  "app_prev does not exist, so there is nothing to swap back", and the engine test is unchanged.
+
+### The gate: Chinook into an empty target (2026-12-22)
+
+Approved by the user: up to $0.60 on `claude-sonnet-5-6` for the two drafts; transforms by local
+`qwen2.5-coder:7b` (one dry run, default attempts), hand-written with `amigo load` if it fails. A scratch
+project outside the repo (`~/amigo-pivot-scratch/chinook-m6`, from `amigo init`) with its own state DB,
+an operator and an approver; the Claude key read from the repo's `.env` into the process environment
+only, never written to a file. `bench/datasets/chinook/load.sh` (2.8 s), then `chinook_app` (and its
+`_next` and `_prev`) dropped on target and staging.
+
+- **Contract draft** (`amigo draft`, goal only, `--max-cost 0.40`): one attempt, 15,816 input and 13,697
+  output tokens, **$0.1686**, 74 s. 11 tables, 25 invariants, 7 open questions; `target_ddl` names
+  `ddl/chinook/`. The bad rows were handled: orphan invoices quarantined (`orphan_customer`), their
+  lines and the lines of the missing invoice 9999 too (`no_loadable_invoice`).
+- **Review** (through `amigo serve` and the API, as the approver, who didn't ask for the draft):
+  `playlist_track` taken out with its four invariants (the model's own question: its `track_id` key
+  isn't unique), the seven questions answered, approved. 10 tables. The over-tagging seen in milestone
+  4 again: every bare `name` column (artist, genre, media type, playlist, track) is tagged as personal
+  looking; the tags were kept (only an approver may remove them, and the transforms go to an internal
+  endpoint anyway).
+- **DDL draft** (`amigo draft-ddl`, note "ids bigint, money numeric(10,2), timestamps timestamptz",
+  `--max-cost 0.40`): one attempt, 18,077 input and 2,914 output tokens, **$0.0653**, 16 s. 10 tables
+  with primary keys, 9 indexes, 9 foreign keys; passed the static check and the scratch build first
+  time. Read and approved unchanged (`amigo contract approve chinook --ddl`). **Paid total: $0.2339.**
+- **qwen2.5-coder:7b dry run** (`mig-1053d6e44ad2`, masked, internal, 3 attempts): **FAILED,
+  attempts_exhausted**, 14 min 35 s, 60,259 tokens, $0. Attempt 1 (5,281 tokens in, 127 s) wrote valid
+  SQL for all ten tables; the sample passed for eight, then `invoice` failed `invoice.quarantine` and
+  `invoice.row_count`: its statement filtered out the orphan invoices but never wrote them to
+  `amigo_meta.rejected_rows`, so `invoice_line` never ran. Attempts 2 and 3 each used up the three
+  malformed answers allowed: all six answers split the invoice transform into two statements,
+  although the feedback said each time to put the quarantine write in the same statement as a
+  data-modifying CTE. The same pattern as December's Pagila runs: once it settles on a shape, it
+  resubmits it.
+- **Hand-written transforms** for the drafted contract (one per table, kept in the scratch project;
+  not the reference's, whose tables and columns differ): sample on staging verified (10 chunks,
+  1.4 s); full load into the target loaded (10 chunks, 1.6 s); `amigo finalize` **60 of 60 checks
+  passed** (0.5 s); `amigo cutover --user arlo`: `chinook_app_next` became `chinook_app`, the first
+  live schema, with no `chinook_app_prev`. Rows: 275 artists, 59 customers, 412 invoices, 2,240 lines,
+  3,503 tracks; quarantined: 3 invoices (`orphan_customer`), 9 lines (`no_loadable_invoice`), as
+  planted.
+- **Found by the run:** `amigo cutover` printed "the previous chinook_app is chinook_app_prev" after a
+  first cutover, which kept nothing aside. It now says "the first chinook_app: the target had none,
+  so there is no chinook_app_prev" (test: `test_the_cli_says_a_first_cutover_kept_nothing_aside`).
+
+### Timings (AMIGO_SEED_SCALE=0.1)
+
+- The empty-target e2e flow: 16 s.
+- Gate before the allow-list work: ruff clean; `make test` 580 passed (307 s); `make e2e` 143 passed.
+- Final gate: ruff clean; `make test` **703 passed** (299 s; the allow-list cases are parametrized per
+  file); `make test-ui` 26 passed; `make e2e` **143 passed** (4.6 min); `go test` ok; `mkdocs build
+  --strict` ok; `gen_reference.py --check` ok. One rerun of `make test` after two CLI tests caught the
+  cutover message change (they stub the schema-name helper; the helper's signature was kept).
