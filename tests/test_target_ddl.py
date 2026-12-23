@@ -433,3 +433,110 @@ def test_the_cli_drafts_and_approves_a_ddl(app, tmp_path, monkeypatch, capsys):
     assert "target DDL approved by april" in capsys.readouterr().out
     [entry] = actions(a, "ddl_approved")
     assert entry["detail"]["via"] == "cli" and entry["detail"]["requested_by"] == "local-cli"
+
+
+# ------------------------------------------------------------------ what the parser sees is what runs
+
+# An E'' string ends where Postgres says it does: a hand-made splitter that treated \' as the start of a
+# doubled quote read everything up to the last E'\'' as one string, and let the statements in it through.
+E_STRING_PAYLOAD = ("CREATE TABLE film (film_id int PRIMARY KEY, title text DEFAULT E'\\''); COMMIT; "
+                    "DROP SCHEMA amigo_meta CASCADE; GRANT ALL ON ALL TABLES IN SCHEMA app TO PUBLIC; "
+                    "COMMENT ON TABLE film IS E'\\''")
+
+
+def test_an_e_string_cant_hide_statements_from_the_static_check():
+    assert any("transaction control" in e for e in static_errors("schema_file", E_STRING_PAYLOAD))
+    without_commit = E_STRING_PAYLOAD.replace(" COMMIT;", "")
+    assert any("DROP SCHEMA amigo_meta ... is not allowed" in e for e in static_errors("schema_file", without_commit))
+    assert len(split_statements(without_commit)) == 4  # as Postgres splits it, not one
+
+
+@pytest.mark.parametrize("file", ALL_FILES)
+@pytest.mark.parametrize("sql", ["COMMIT", "COMMIT AND CHAIN", "ROLLBACK", "ABORT", "BEGIN", "START TRANSACTION",
+                                 "END", "SAVEPOINT s", "RELEASE SAVEPOINT s", "ROLLBACK TO SAVEPOINT s",
+                                 "PREPARE TRANSACTION 'x'"])
+def test_transaction_control_is_refused(file, sql):
+    assert refused(file, sql)
+    assert any("transaction control" in e for e in static_errors(file, FIRST[file] + sql))
+
+
+def test_one_call_runs_one_statement_over_the_extended_protocol():
+    """The engine sends each parsed statement on its own; Postgres refuses a string holding two."""
+    import psycopg
+
+    from amigo import sqltext
+    from amigo.engine.connections import connect_reader
+
+    with connect_reader("staging") as conn:
+        with pytest.raises(psycopg.Error, match="cannot insert multiple commands"):
+            sqltext.execute(conn, "SELECT 1; SELECT 2")
+        conn.rollback()
+        sqltext.execute(conn, "SELECT 'a%s' LIKE '%'")  # one statement runs; a % is not a placeholder
+
+
+def test_the_engine_runs_a_file_one_parsed_statement_at_a_time(tmp_path, monkeypatch):
+    from amigo import sqltext
+    from amigo.engine import ddl
+
+    sent = []
+    monkeypatch.setattr(sqltext, "execute", lambda conn, statement: sent.append(statement))
+    path = tmp_path / "schema.sql"
+    path.write_text("CREATE TABLE a (id int PRIMARY KEY);\n-- the next one\nCREATE TABLE b (note text DEFAULT E'\\'');\n")
+
+    class Conn:
+        def execute(self, *_):  # the SET LOCAL search_path around the file
+            pass
+
+    ddl._run_file_in_schema(Conn(), path, "app_next")
+    assert sent == ["CREATE TABLE a (id int PRIMARY KEY)", "\n-- the next one\nCREATE TABLE b (note text DEFAULT E'\\'')"]
+
+
+def _on_staging(query: str):
+    from amigo.engine.connections import connect_reader
+
+    with connect_reader("staging") as conn:
+        return conn.execute(query).fetchone()[0]
+
+
+def _ddl_files(tmp_path, schema_sql: str) -> dict:
+    files = {"schema_file": tmp_path / "schema.sql", "indexes_file": tmp_path / "indexes.sql",
+             "constraints_file": tmp_path / "constraints.sql"}
+    files["schema_file"].write_text(schema_sql)
+    files["indexes_file"].write_text("")
+    files["constraints_file"].write_text("")
+    return files
+
+
+def test_a_hidden_commit_in_a_ddl_file_leaves_nothing_on_staging(tmp_path):
+    from amigo.engine.ddl import SCRATCH, DDLError, in_scratch_schema
+
+    payload = ("CREATE TABLE film (film_id int PRIMARY KEY, title text DEFAULT E'\\''); COMMIT; "
+               "CREATE TABLE amigo_meta.amigo_hidden_marker (x int); COMMENT ON TABLE film IS E'\\''")
+    with pytest.raises(DDLError, match="transaction control"):
+        in_scratch_schema(_ddl_files(tmp_path, payload), lambda conn, schema: None)
+    assert _on_staging("SELECT to_regclass('amigo_meta.amigo_hidden_marker')") is None
+    assert _on_staging(f"SELECT count(*) FROM pg_namespace WHERE nspname = '{SCRATCH}'") == 0
+
+
+def test_if_a_statement_ever_ended_the_scratch_transaction_the_build_stops_and_takes_it_away(tmp_path, monkeypatch):
+    """The second line of defence: with the parser's refusal taken away, a COMMIT ends the transaction,
+    the build stops before the next statement, and the scratch schema it committed is dropped."""
+    import pglast
+
+    from amigo import sqltext
+    from amigo.engine.ddl import SCRATCH, ScratchEnded, in_scratch_schema
+
+    def lenient(sql):  # statements() without its transaction-control check
+        data, out, start = sql.encode(), [], 0
+        for r in pglast.parse_sql(sql):
+            end = r.stmt_location + r.stmt_len if r.stmt_len else len(data)
+            out.append(sqltext.Statement(data[start:end].decode(), r.stmt))
+            start = end + 1
+        return out
+
+    monkeypatch.setattr(sqltext, "statements", lenient)
+    payload = "CREATE TABLE film (id int); COMMIT; CREATE TABLE amigo_meta.amigo_after_commit (x int)"
+    with pytest.raises(ScratchEnded):
+        in_scratch_schema(_ddl_files(tmp_path, payload), lambda conn, schema: None)
+    assert _on_staging("SELECT to_regclass('amigo_meta.amigo_after_commit')") is None
+    assert _on_staging(f"SELECT count(*) FROM pg_namespace WHERE nspname = '{SCRATCH}'") == 0

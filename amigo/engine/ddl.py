@@ -11,12 +11,18 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
+from amigo import sqltext
+
 READER = "amigo_reader"
 SCRATCH = "amigo_ddl_scratch"  # fixed, so names read from it are the same on every call
 
 
 class DDLError(RuntimeError):
     """A DDL file failed to run (the database's message, first line: names, never row data)."""
+
+
+class ScratchEnded(DDLError):
+    """A statement ended the scratch build's transaction."""
 
 
 def recreate_shadow_schema(conn: psycopg.Connection, schema_file: Path, schema: str = "app_next") -> None:
@@ -51,13 +57,22 @@ def in_scratch_schema[T](files: dict[str, Path], use: Callable[[psycopg.Connecti
         try:
             conn.execute("SET LOCAL statement_timeout = '20s'")
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(SCRATCH)))
+            _still_in_transaction(conn)
             for key in ("schema_file", "indexes_file", "constraints_file"):
                 try:
-                    _run_file_in_schema(conn, files[key], SCRATCH)
+                    _run_file_in_schema(conn, files[key], SCRATCH, after_each=_still_in_transaction)
                 except psycopg.Error as exc:
                     first = (str(exc).strip().splitlines() or ["error"])[0]
                     raise DDLError(f"{Path(files[key]).name}: {first}") from None
+            _still_in_transaction(conn)
             return use(conn, SCRATCH)
+        except ScratchEnded:
+            # Something committed part of the build (the parser refuses transaction control, so this is the
+            # second line of defence): take the scratch schema away and stop.
+            conn.rollback()
+            conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(SCRATCH)))
+            conn.commit()
+            raise
         finally:
             conn.rollback()
 
@@ -103,7 +118,23 @@ def create_landing_table(dst: psycopg.Connection, src: psycopg.Connection, sourc
     return f"amigo_landing.{name}"
 
 
-def _run_file_in_schema(conn: psycopg.Connection, path: Path, schema: str) -> None:
+def _run_file_in_schema(conn: psycopg.Connection, path: Path, schema: str, after_each=None) -> None:
+    """Run a DDL file's statements inside `schema`, as Postgres parses them, one call each over the
+    extended protocol (amigo/sqltext.py): never the file's text as one query, which would run a statement
+    a checker didn't see, and never transaction control."""
+    try:
+        parsed = sqltext.statements(Path(path).read_text())
+    except sqltext.SqlTextError as exc:
+        raise DDLError(f"{Path(path).name}: {exc}") from None
     conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
-    conn.execute(Path(path).read_text())
+    for statement in parsed:
+        sqltext.execute(conn, statement.text)
+        if after_each:
+            after_each(conn)
     conn.execute("SET LOCAL search_path = DEFAULT")
+
+
+def _still_in_transaction(conn: psycopg.Connection) -> None:
+    """The scratch build is one transaction, rolled back at the end: if a statement ended it, stop."""
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise ScratchEnded("a statement ended the scratch build's transaction; nothing more is run")

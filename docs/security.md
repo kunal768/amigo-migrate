@@ -98,8 +98,13 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   `CREATE TABLE`, `CREATE TYPE ... AS ENUM`, `CREATE INDEX`, `ALTER TABLE ...
   ADD/VALIDATE CONSTRAINT` and `COMMENT ON` its own objects, with unqualified
   names, no `GRANT`, `REVOKE`, `DROP`, role or function statements, and no
-  function calls but a short list of plain built-ins. It is
-  built in a scratch schema that is always rolled back, then approved by an
+  function calls but a short list of plain built-ins. The check reads the
+  files with Postgres's own parser (pglast), refuses transaction control
+  (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and the like), and the engine
+  then runs exactly the parsed statements, one call each over the extended
+  protocol, which refuses a string holding a second statement. It is
+  built in a scratch schema that is always rolled back (the build stops if a
+  statement ever ended its transaction), then approved by an
   approver (separation of duties applies), and a run needs both approvals.
   It runs only in `amigo/engine/ddl.py` with the target's write login, never
   through a connection a model holds. The model sees the contract's table and

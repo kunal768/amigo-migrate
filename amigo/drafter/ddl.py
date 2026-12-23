@@ -7,9 +7,11 @@ contract needs; a person approves them on their own.
 
 Like the contract drafter, this does no I/O. `check` is the caller's: it builds the files in a scratch
 schema (amigo/engine/ddl.py, rolled back) and returns what is wrong with them. Before that, the files
-must pass a static check here: only CREATE TABLE / TYPE / INDEX, ALTER TABLE ... ADD CONSTRAINT and
-COMMENT ON a table, column, type, index or constraint; no schema-qualified names, no object id casts, no
-dollar quoting, and no function calls but a few plain built-ins. The model never holds a connection.
+must pass a static check here, on Postgres's own parse tree (pglast): only CREATE TABLE / TYPE ... AS
+ENUM / INDEX, ALTER TABLE ... ADD or VALIDATE CONSTRAINT and COMMENT ON a table, column, type, index or
+constraint; no schema-qualified names, no object id casts, no dollar quoting, no subqueries, no
+transaction control, and no function calls but a few plain built-ins. The engine then runs exactly the
+parsed statements, one at a time. The model never holds a connection.
 
 The prompt holds target table and column names, compared types and keys from the contract, never a
 mapping expression; the approved task; the source catalog; and the source profile through
@@ -22,6 +24,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from pglast import ast
+from pglast.parser import scan
+
+from amigo import sqltext
 from amigo.checker.config import Config
 from amigo.drafter import ATTEMPTS, DraftError, _check_cost, _parse
 from amigo.models import Completion, Endpoint, Message, ModelClient
@@ -29,42 +35,28 @@ from amigo.orchestrator import feedback
 
 FILES = {"schema_sql": "schema_file", "indexes_sql": "indexes_file", "constraints_sql": "constraints_file"}
 NAMES = {"schema_file": "schema.sql", "indexes_file": "indexes.sql", "constraints_file": "constraints.sql"}
-# A comment only on what the files create: never on a role, database, schema or anything else.
-COMMENT = r"COMMENT\s+ON\s+(TABLE|COLUMN|TYPE|INDEX|CONSTRAINT)\b"
-ALLOWED = {  # what each file may hold, statement by statement
-    "schema_file": (r"CREATE\s+TYPE\s+\w+\s+AS\s+ENUM\b", r"CREATE\s+TABLE\b", COMMENT),
-    "indexes_file": (r"CREATE\s+(UNIQUE\s+)?INDEX\b", COMMENT),
-    "constraints_file": (r"ALTER\s+TABLE\s+(ONLY\s+)?\w+\s+ADD\s+CONSTRAINT\b",
-                         r"ALTER\s+TABLE\s+(ONLY\s+)?\w+\s+VALIDATE\s+CONSTRAINT\b", COMMENT),
+# What each file may hold, statement by statement: the parse tree's statement types (pglast, Postgres's
+# own parser). A COMMENT may name only what the files create: a table, column, type, index or constraint.
+ALLOWED = {
+    "schema_file": ("CreateEnumStmt", "CreateStmt", "CommentStmt"),
+    "indexes_file": ("IndexStmt", "CommentStmt"),
+    "constraints_file": ("AlterTableStmt", "CommentStmt"),
 }
-FORBIDDEN = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|COPY|EXECUTE|GRANT|REVOKE|DROP|TRUNCATE|FUNCTION|"
-                       r"PROCEDURE|TRIGGER|RULE|LANGUAGE|SET|RESET|DO|CALL|INHERITS|TABLESPACE|PARTITION|"
-                       # an object id cast ('other.seq'::regclass) names an object outside the schema
-                       r"REGCLASS|REGPROC|REGPROCEDURE|REGOPER|REGOPERATOR|REGTYPE|REGCONFIG|REGDICTIONARY|"
-                       r"REGNAMESPACE|REGROLE|REGCOLLATION)\b", re.IGNORECASE)
-# A word followed by "(" is a type modifier, a keyword's list, a table's columns, or a function call. A
-# DEFAULT, CHECK or generated column runs its functions with the engine's write login on every insert,
-# so only these plain built-ins may be called (nextval, set_config, pg_sleep, dblink... may not).
+COMMENT_ON = {"OBJECT_TABLE": 1, "OBJECT_INDEX": 1, "OBJECT_COLUMN": 2, "OBJECT_TABCONSTRAINT": 2, "OBJECT_TYPE": 1}
+ALTER_TABLE = {"AT_AddConstraint", "AT_ValidateConstraint"}
+INDEX_METHODS = {"btree", "hash", "gin", "gist", "brin"}
+# A DEFAULT, CHECK, generated column or index expression runs its functions with the engine's write login
+# on every insert, so only these plain built-ins may be called (nextval, set_config, pg_sleep, dblink...
+# may not). The parser writes some SQL-syntax calls as pg_catalog.<name> (trim -> btrim, position, substring).
 FUNCTIONS = frozenset({"now", "lower", "upper", "length", "char_length", "octet_length", "btrim", "ltrim", "rtrim",
                        "trim", "coalesce", "nullif", "abs", "round", "greatest", "least", "gen_random_uuid",
                        "position", "substring", "left", "right"})
-CALLABLE = FUNCTIONS | {
-    # types with a modifier
-    "varchar", "char", "character", "varying", "numeric", "decimal", "timestamp", "timestamptz", "time",
-    "timetz", "interval", "bit", "varbit", "float",
-    # keywords followed by a list or an expression
-    "key", "check", "unique", "enum", "include", "using", "default", "as", "where", "not", "and", "or", "in",
-    "with", "btree", "hash", "gin", "gist", "brin", "is", "between", "any", "all", "array",
-}
-CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
-# A table or index name followed by its column list: CREATE TABLE t (, REFERENCES t (, ON t (.
-NAMED = re.compile(r"\b(TABLE(\s+IF\s+NOT\s+EXISTS)?|REFERENCES|ON)\s+(ONLY\s+)?$", re.IGNORECASE)
-# COMMENT ON COLUMN table.column: the one dot that isn't a schema.
-COMMENT_COLUMN = re.compile(r"^(\s*COMMENT\s+ON\s+COLUMN\s+\w+)\s*\.\s*(\w+\s+IS\b)", re.IGNORECASE)
-# A foreign key's referential actions use DELETE, UPDATE and SET: fine, so they are removed before FORBIDDEN.
-REFERENTIAL = re.compile(r"\bON\s+(DELETE|UPDATE)\s+(SET\s+(NULL|DEFAULT)|CASCADE|RESTRICT|NO\s+ACTION)\b",
-                         re.IGNORECASE)
-QUALIFIED = re.compile(r"\b[A-Za-z_]\w*\s*\.\s*[A-Za-z_\"]")
+# An object id cast ('other.seq'::regclass) names an object outside the schema.
+OBJECT_ID_TYPES = frozenset({"regclass", "regproc", "regprocedure", "regoper", "regoperator", "regtype", "regconfig",
+                             "regdictionary", "regnamespace", "regrole", "regcollation", "oid"})
+# Nodes that never belong in the target DDL, by what the error calls them.
+FORBIDDEN_NODES = {"SelectStmt": "SELECT", "SubLink": "a subquery", "TableLikeClause": "LIKE",
+                   "PartitionBoundSpec": "PARTITION", "PartitionSpec": "PARTITION"}
 TARGET_COLUMN = re.compile(r"\bt\.(\w+)")
 
 
@@ -181,85 +173,110 @@ def validate(text: str, inputs: DdlInputs, check: Callable[[dict[str, str]], lis
 
 
 def static_errors(file_key: str, sql: str) -> list[str]:
-    """What a DDL file may not hold, statement by statement (positions and keywords only)."""
+    """What a DDL file may not hold, statement by statement, from its parse tree (amigo/sqltext.py)."""
     name = NAMES[file_key]
+    if _dollar_quoted(sql):
+        return [f"{name}: dollar quoting is not allowed"]
     try:
-        statements = split_statements(sql)
-    except ValueError as exc:
+        parsed = sqltext.statements(sql)
+    except sqltext.SqlTextError as exc:
         return [f"{name}: {exc}"]
     errors = []
-    for n, statement in enumerate(statements, 1):
-        code = _code_only(statement)
-        if not any(re.match(p, code.strip(), re.IGNORECASE) for p in ALLOWED[file_key]):
-            first = " ".join(code.split()[:3])
-            errors.append(f"{name}, statement {n}: {first} ... is not allowed here")
-        elif m := FORBIDDEN.search(REFERENTIAL.sub(" ", code)):
-            errors.append(f"{name}, statement {n}: {m.group(1).upper()} is not allowed in the target DDL")
-        elif QUALIFIED.search(COMMENT_COLUMN.sub(r"\1 \2", code)):
-            errors.append(f"{name}, statement {n}: a schema-qualified name; use unqualified names")
-        elif call := _function_call(code):
-            errors.append(f"{name}, statement {n}: {call}() is not allowed in the target DDL; only plain built-ins "
-                          f"({', '.join(sorted(FUNCTIONS))})")
+    for n, statement in enumerate(parsed, 1):
+        if problem := _statement_problem(file_key, statement):
+            errors.append(f"{name}, statement {n}: {problem}")
     return errors
 
 
+def split_statements(sql: str) -> list[str]:
+    """The statements of a DDL file as Postgres splits them, each as written (comments kept)."""
+    return [s.text for s in sqltext.statements(sql)]
 
-def _function_call(code: str) -> str | None:
-    """The first call of a function that isn't a plain built-in (names of tables and indexes followed by
-    their columns don't count)."""
-    for m in CALL.finditer(code):
-        word = m.group(1)
-        if word.lower() not in CALLABLE and not NAMED.search(code[:m.start()]):
-            return word
+
+def _statement_problem(file_key: str, statement: sqltext.Statement) -> str | None:
+    node = statement.node
+    kind = type(node).__name__
+    nodes = list(_walk(node))
+    kinds = {type(n).__name__ for n in nodes}
+    for forbidden, what in FORBIDDEN_NODES.items():  # in order: a subquery reports its SELECT
+        if forbidden in kinds:
+            return f"{what} is not allowed in the target DDL"
+    if kind not in ALLOWED[file_key]:
+        return f"{_first_words(statement.text)} ... is not allowed here"
+    if kind == "CommentStmt" and (problem := _comment_problem(node)):
+        return problem
+    if kind == "AlterTableStmt" and any(c.subtype.name not in ALTER_TABLE for c in node.cmds or ()):
+        return f"{_first_words(statement.text)} ... is not allowed here: only ADD or VALIDATE CONSTRAINT"
+    if kind == "CreateStmt":
+        if node.inhRelations:
+            return "INHERITS is not allowed in the target DDL"
+        if node.tablespacename or node.accessMethod or node.ofTypename:
+            return "TABLESPACE, USING and OF are not allowed in the target DDL"
+        if node.relation.relpersistence == "t":
+            return "a temporary table is not allowed in the target DDL"
+    if kind == "IndexStmt" and (node.tableSpace or node.accessMethod not in INDEX_METHODS):
+        return f"an index with tablespace or method {node.accessMethod} is not allowed in the target DDL"
+    if kind == "CreateEnumStmt" and len(node.typeName) != 1:
+        return "a schema-qualified name; use unqualified names"
+    for n in nodes:
+        if problem := _node_problem(n):
+            return problem
     return None
 
 
-def split_statements(sql: str) -> list[str]:
-    """Split on semicolons outside quotes and comments. Dollar quoting is refused."""
-    out, buf, i, n = [], [], 0, len(sql)
-    while i < n:
-        ch = sql[i]
-        if ch == "$" and re.match(r"\$\w*\$", sql[i:]):
-            raise ValueError("dollar quoting is not allowed")
-        if ch in ("'", '"'):
-            end = i + 1
-            while True:
-                end = sql.find(ch, end)
-                if end == -1:
-                    raise ValueError("a quote is not closed")
-                if sql[end + 1:end + 2] == ch:  # doubled quote: an escaped one
-                    end += 2
-                    continue
-                break
-            buf.append(sql[i:end + 1])
-            i = end + 1
-            continue
-        if sql.startswith("--", i):
-            end = sql.find("\n", i)
-            end = n if end == -1 else end
-            buf.append(sql[i:end])
-            i = end
-            continue
-        if sql.startswith("/*", i):
-            end = sql.find("*/", i + 2)
-            if end == -1:
-                raise ValueError("a comment is not closed")
-            buf.append(sql[i:end + 2])
-            i = end + 2
-            continue
-        if ch == ";":
-            out.append("".join(buf))
-            buf = []
-        else:
-            buf.append(ch)
-        i += 1
-    out.append("".join(buf))
-    return [s for s in out if _code_only(s).strip()]
+def _node_problem(n) -> str | None:
+    kind = type(n).__name__
+    if kind == "RangeVar" and (n.schemaname or n.catalogname):
+        return "a schema-qualified name; use unqualified names"
+    if kind == "TypeName":
+        names = [x.sval for x in n.names or ()]
+        if len(names) > 1 and names[:-1] != ["pg_catalog"]:
+            return "a schema-qualified name; use unqualified names"
+        if names and names[-1].lower() in OBJECT_ID_TYPES:
+            return f"{names[-1].upper()} is not allowed in the target DDL"
+    if kind == "FuncCall":
+        names = [x.sval for x in n.funcname]
+        if not (names[-1].lower() in FUNCTIONS and (len(names) == 1 or names[:-1] == ["pg_catalog"])):
+            return (f"{'.'.join(names)}() is not allowed in the target DDL; only plain built-ins "
+                    f"({', '.join(sorted(FUNCTIONS))})")
+    if kind == "A_Expr" and n.name and len(n.name) > 1 and [x.sval for x in n.name[:-1]] != ["pg_catalog"]:
+        return "a schema-qualified operator is not allowed in the target DDL"
+    if kind == "DefElem" and n.defname == "sequence_name":
+        return "SEQUENCE NAME is not allowed in the target DDL"
+    if kind == "Constraint" and n.indexspace:
+        return "TABLESPACE is not allowed in the target DDL"
+    return None
 
 
-def _code_only(statement: str) -> str:
-    """The statement without comments and with quoted strings and identifiers blanked."""
-    s = re.sub(r"--[^\n]*", " ", statement)
-    s = re.sub(r"/\*.*?\*/", " ", s, flags=re.DOTALL)
-    s = re.sub(r"'(?:[^']|'')*'", "''", s)
-    return re.sub(r'"(?:[^"]|"")*"', "x", s)
+def _comment_problem(node) -> str | None:
+    kind = node.objtype.name
+    if kind not in COMMENT_ON:
+        return f"COMMENT ON {kind.removeprefix('OBJECT_')} is not allowed: only on a table, column, type, index or constraint"
+    obj = node.object
+    names = [x.sval for x in obj.names] if type(obj).__name__ == "TypeName" else (
+        [x.sval for x in obj] if isinstance(obj, tuple) else [obj.sval])
+    if len(names) != COMMENT_ON[kind]:
+        return "a schema-qualified name; use unqualified names"
+    return None
+
+
+def _walk(node):
+    """Every node in a parse tree."""
+    yield node
+    for attr in node:
+        value = getattr(node, attr)
+        for v in (value if isinstance(value, tuple) else (value,)):
+            if isinstance(v, ast.Node):
+                yield from _walk(v)
+
+
+def _dollar_quoted(sql: str) -> bool:
+    try:
+        return any(t.name == "SCONST" and sql[t.start] == "$" for t in scan(sql))
+    except Exception:  # noqa: BLE001 - it doesn't scan: statements() says why
+        return False
+
+
+def _first_words(text: str) -> str:
+    code = " ".join(line for line in text.splitlines() if not line.lstrip().startswith("--"))
+    return " ".join(code.split()[:3])

@@ -39,19 +39,24 @@ The model sees:
 The draft lands in `ddl/<name>.draft/`. Before you see it, Amigo checks it twice, and sends the errors
 back to the model once if either check fails:
 
-1. **Statically.** `schema.sql` may only hold `CREATE TABLE`, `CREATE TYPE ... AS ENUM` and `COMMENT
+1. **Statically**, on the parse tree Postgres's own parser gives (pglast), so a string can't hide a
+   statement from the check. `schema.sql` may only hold `CREATE TABLE`, `CREATE TYPE ... AS ENUM` and `COMMENT
    ON`; `indexes.sql` only `CREATE [UNIQUE] INDEX` and `COMMENT ON`; `constraints.sql` only `ALTER
    TABLE ... ADD CONSTRAINT`, `ALTER TABLE ... VALIDATE CONSTRAINT` and `COMMENT ON`. A comment may
    only be on a table, column, type, index or constraint. Names must be unqualified: the engine runs
    each file with `search_path` set to the shadow schema alone. Refused anywhere in the files: `GRANT`,
    `REVOKE`, `DROP`, role statements, `CREATE FUNCTION` and triggers, `SET`, data statements,
-   partitions, inheritance, tablespaces, object id casts (`'other.seq'::regclass`) and dollar quoting.
+   partitions, inheritance, tablespaces, subqueries, transaction control (`BEGIN`, `COMMIT`,
+   `ROLLBACK`, `SAVEPOINT`, ...), object id casts (`'other.seq'::regclass`) and dollar quoting.
    A `DEFAULT`, `CHECK`, generated column or index expression runs with the write login on every
    insert, so it may call only plain built-ins: `now`, `lower`, `upper`, `length`, `char_length`,
    `octet_length`, `btrim`, `ltrim`, `rtrim`, `trim`, `coalesce`, `nullif`, `abs`, `round`,
    `greatest`, `least`, `gen_random_uuid`, `position`, `substring`, `left` and `right`.
 2. **In a database.** The engine builds the three files in a scratch schema on staging, with the
-   staging write login, inside a transaction that is always rolled back. What they create must be
+   staging write login, inside a transaction that is always rolled back. It runs the parsed statements
+   one call each over the extended protocol, never a file's text as one query, and stops if a statement
+   ever ended the transaction. Every other build of the DDL (the shadow schema, indexes and
+   constraints on staging and the target) runs it the same way. What they create must be
    exactly the contract's tables, each with its key as the primary key and every column the contract
    loads.
 

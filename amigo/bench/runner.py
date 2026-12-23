@@ -83,7 +83,7 @@ def source_query() -> Callable[[str], tuple | None]:
         with connect_source() as conn:
             conn.autocommit = True
             conn.execute("SET statement_timeout = '20s'")
-            return conn.execute(sql).fetchone()
+            return conn.execute(sql, prepare=True).fetchone()  # one statement only (extended protocol)
 
     return query
 
