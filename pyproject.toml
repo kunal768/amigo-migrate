@@ -46,7 +46,7 @@ dev = [
     "mongomock>=4.3",
     "pymongo>=4.6",
     "pytest",
-    "ruff==0.16.9",
+    "ruff==0.17.8",
 ]
 docs = [
     "mkdocs-material>=9.8.3",
