@@ -118,16 +118,21 @@ site (`scripts/mkdocs_hooks.py`). The site isn't published anywhere yet.
    `amigo/__init__.py` and `uv.lock` and dates its section in
    `CHANGELOG.md`, and run the nightly workflow on `main` by hand.
 2. Rehearse on TestPyPI: Actions > Release > Run workflow on `main`, with a
-   version such as `0.2.1.dev1` (TestPyPI, like PyPI, takes each version only
+   version such as `0.3.1rc1` (TestPyPI, like PyPI, takes each version only
    once, so each rehearsal needs a new one; empty uses the version in
    `pyproject.toml`). It builds the wheel and sdist the way a release does,
    with README links pointed at GitHub for the PyPI page, and uploads them
    to test.pypi.org only. Then check the package installs and serves:
 
        python -m venv /tmp/amigo-try && . /tmp/amigo-try/bin/activate
-       pip install -i https://test.pypi.org/simple/ \
-         --extra-index-url https://pypi.org/simple/ amigo-migrate==<version>
+       pip install --no-deps -i https://test.pypi.org/simple/ amigo-migrate==<version>
+       python -c "import importlib.metadata as m; print('\n'.join(r.split(';')[0] for r in m.requires('amigo-migrate') if 'extra ==' not in r))" \
+         | xargs pip install
        amigo --version && amigo init /tmp/amigo-proj
+
+   Install Amigo alone from TestPyPI, then its dependencies from PyPI.
+   Don't give pip both indexes at once: anyone can upload a package to
+   TestPyPI, and a fake `fastapi` there was picked up that way once.
 3. Publish a GitHub release with the tag `v<version>` on `main` and the
    changelog section as its notes. The release workflow checks the tag
    matches the version, uploads to PyPI, pushes the image to

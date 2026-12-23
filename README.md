@@ -1,6 +1,9 @@
 # Amigo
 
 [![CI](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal768/amigo-migrate/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/amigo-migrate)](https://pypi.org/project/amigo-migrate/)
+[![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue)](https://pypi.org/project/amigo-migrate/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 Verified data migrations, drafted by AI and approved by people.
 
@@ -118,11 +121,13 @@ description, model endpoints, the target's DDL and a `.env` template.
 [docs/config.md](docs/config.md) describes every file and setting.
 
 Amigo installs from PyPI with the web UI built in (Python 3.12 or later), or
-runs as a container image (both from v0.2.0):
+runs as a container image (both from v0.3.0):
 
     pip install amigo-migrate
     amigo init my-migration && cd my-migration
     amigo serve
+
+For a MongoDB source, install the extra: `pip install "amigo-migrate[mongodb]"`.
 
 Open http://127.0.0.1:8000 and choose **Set up Amigo**: enter the one-time
 setup code that `amigo serve` printed, and choose the first admin's username
@@ -263,6 +268,8 @@ checker enforces: [docs/design.md](docs/design.md).
 - **MigrationBench, further:** more hosted and local models, a leaderboard and a report, and a rerun
   from a clean clone.
 - **A MySQL source** and a GitHub Action that runs the checker in CI.
+- **Approve hand-written contracts from the UI and API.** Today a contract written by hand, rather than
+  drafted by a model, is approved with `amigo contract approve`.
 - **More evaluation scenarios** for `amigo eval` than the demo migration,
   and published results for local models.
 - **MongoDB, further:** ObjectId keys, quarantine rules and verify mode for
