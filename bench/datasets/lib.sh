@@ -1,8 +1,8 @@
 # Shared by every bench/datasets/<name>/fetch.sh and load.sh. Source it; don't run it.
 #
-# psql runs inside the compose containers (docker compose exec), so nothing needs a local psql or
-# the database passwords. Datasets live in the database `amigo` of the compose source, each in its own
-# schema, and their live target schemas in `amigo` on staging and target.
+# psql runs inside the compose containers (docker compose exec) when they are up, so nothing needs a
+# local psql; otherwise on_db uses the host's psql. Datasets live in the database `amigo` of the source,
+# each in its own schema, and their live target schemas in `amigo` on staging and target.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -10,10 +10,27 @@ CACHE="${AMIGO_BENCH_CACHE:-$REPO/bench/.cache}"   # downloads (git-ignored)
 
 compose() { (cd "$REPO" && docker compose "$@"); }
 
-# psql as the superuser on one compose service: on_db <source|staging|target> [psql args...]
+# psql as the superuser on one database: on_db <source|staging|target> [psql args...]
+# Inside the compose container when that service is running; otherwise (CI, where the databases are
+# plain service containers) the host's psql on the service's port (SOURCE_PORT, STAGING_PORT,
+# TARGET_PORT; default 5433, 5434, 5435) with POSTGRES_PASSWORD (from .env, else .env.example).
 on_db() {
   local service=$1; shift
-  compose exec -T -e PGOPTIONS="-c client_min_messages=warning" "$service" psql -U postgres -d amigo -v ON_ERROR_STOP=1 -q "$@"
+  if [ -n "$(compose ps --status running -q "$service" 2>/dev/null)" ]; then
+    compose exec -T -e PGOPTIONS="-c client_min_messages=warning" "$service" psql -U postgres -d amigo -v ON_ERROR_STOP=1 -q "$@"
+    return
+  fi
+  local port_var default
+  port_var="$(echo "$service" | tr '[:lower:]' '[:upper:]')_PORT"
+  case $service in source) default=5433 ;; staging) default=5434 ;; target) default=5435 ;; esac
+  PGPASSWORD="$(admin_password)" PGOPTIONS="-c client_min_messages=warning" \
+    psql -h "${PGHOST:-127.0.0.1}" -p "${!port_var:-$default}" -U postgres -d amigo -v ON_ERROR_STOP=1 -q "$@"
+}
+
+admin_password() {
+  if [ -n "${POSTGRES_PASSWORD:-}" ]; then echo "$POSTGRES_PASSWORD"; return; fi
+  local file="$REPO/.env"; [ -f "$file" ] || file="$REPO/.env.example"
+  sed -n 's/^POSTGRES_PASSWORD=//p' "$file" | tail -1
 }
 
 # Download $url to $dest unless it is already there, then check its SHA-256 (a mismatch stops the load).
