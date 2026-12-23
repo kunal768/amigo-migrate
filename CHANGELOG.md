@@ -131,6 +131,10 @@ an open benchmark with four datasets and hidden reference contracts, with prelim
 
 ### Fixed
 
+- **Security: a profile showed the min and max of tagged number and date columns.** `GET /api/profile`
+  returned them to any role, and `POST /api/profile` to operators. The profiler now computes nothing from
+  a tagged column (name and type only), and both endpoints cut tagged columns, by every contract's tags,
+  from a profile saved before the tag.
 - **Security: a target DDL could hide statements from its check.** The allow-list read `E'\''` as an
   unfinished string, so statements after it (a `COMMIT`, then `DROP` or `GRANT`) passed the check, and
   the engine ran the file's whole text as one query: an operator saving a DDL draft, or a model drafting

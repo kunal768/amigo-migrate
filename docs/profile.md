@@ -45,7 +45,10 @@ Across tables:
 ## No text values, and what a model sees
 
 A default profile holds no value of a text column. It does hold real values of other columns: the min
-and max of every number and date column, which are values from the source. `tests/test_profile.py`
+and max of every number and date column, which are values from the source. A column the contract tags
+sensitive is the exception: the profiler computes nothing from its values (no min, max, counts, lengths
+or shapes), so it holds only its name and type, in the saved file and in every API response. A profile
+saved before a column was tagged is cut the same way when the API returns it. `tests/test_profile.py`
 looks for every source text value in the default profile of the demo and of Pagila, and fails if one
 appears.
 

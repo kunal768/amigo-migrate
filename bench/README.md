@@ -161,9 +161,11 @@ the local endpoints are configured with.
   pagila-mongo drafts were invalid (wrong column types, unknown collection names).
 - llama3.1:8b is **incomplete**: it covers 1 of 4 datasets in full (demo-planted transform) plus the
   chinook transform track and the chinook e2e track (not run), and the run was stopped there. Its
-  demo-planted e2e pair has no result file. Run 1's draft timed out and run 2's was invalid. Then run 3's
-  draft passed validation with an expression Postgres rejects, and the uncaught SQL error ended the whole
-  pair (now recorded as `draft_sql_error`, see above).
+  demo-planted e2e pair has no result file: the pair crashed before its results were recorded. Run 1's
+  draft timed out and run 2's was invalid; those two runs appear only in the run log
+  (`docs/findings/pivot-log.md`), not in `results/`. Then run 3's draft passed validation with an
+  expression Postgres rejects, and the uncaught SQL error ended the whole pair (now recorded as
+  `draft_sql_error`, see above).
 
 ### Next steps
 

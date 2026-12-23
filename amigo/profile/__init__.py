@@ -18,6 +18,7 @@ their top values, never for tagged columns or columns whose names look personal;
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
 import re
@@ -66,6 +67,25 @@ def hidden_columns(cfg) -> set[tuple[str, str]]:
     return hide
 
 
+def is_tagged(hide: set[tuple[str, str]], table: str, column: str) -> bool:
+    """Is (table, column) tagged, or (a document path) under a tagged path?"""
+    return any(t == table and (column == c or column.startswith((f"{c}.", f"{c}[]"))) for t, c in hide)
+
+
+def without_tagged(found: dict, hide: set[tuple[str, str]]) -> dict:
+    """A profile with every tagged column cut to its name and type, for showing it: a profile saved before
+    a tag was added (or by an older Amigo) may still hold stats of a column tagged since."""
+    found = copy.deepcopy(found)
+    for t in found.get("tables", []):
+        for i, col in enumerate(t.get("columns", [])):
+            if is_tagged(hide, t["name"], col["name"]):
+                t["columns"][i] = {k: col[k] for k in ("name", "type", "nullable") if k in col} | {"sensitive": True}
+        for path, field_ in list(t.get("fields", {}).items()):
+            if is_tagged(hide, t["name"], path):
+                t["fields"][path] = {"types": field_.get("types", {}), "sensitive": True}
+    return found
+
+
 def build_profile(source: ProfileSource, top_values: bool = False, hide: set[tuple[str, str]] = frozenset()) -> dict:
     """Profile the source. `top_values` comes from the admin setting; `hide` from the config's tags."""
     started = time.monotonic()
@@ -73,7 +93,10 @@ def build_profile(source: ProfileSource, top_values: bool = False, hide: set[tup
 
     def allowed(table: str, column: str) -> bool:
         """May this column get top values? Never a tagged one, never one whose name looks personal."""
-        return (table, column) not in hide and not looks_personal(column)
+        return not is_tagged(hide, table, column) and not looks_personal(column)
+
+    def tagged(table: str, column: str) -> bool:
+        return is_tagged(hide, table, column)
     if source.kind == "postgres":
         if not source.schemas:
             raise ProfileError("no schema to profile: name one with --schema")
@@ -81,7 +104,7 @@ def build_profile(source: ProfileSource, top_values: bool = False, hide: set[tup
         from amigo.profile import postgres, suggest
 
         with connect_source() as conn:
-            tables = postgres.profile_schemas(conn, source.schemas, top_values, allowed)
+            tables = postgres.profile_schemas(conn, source.schemas, top_values, allowed, tagged)
             postgres.orphan_counts(conn, tables)
             likely = postgres.likely_foreign_keys(conn, tables)
         invariants = suggest.postgres_invariants(tables, likely)
@@ -94,7 +117,7 @@ def build_profile(source: ProfileSource, top_values: bool = False, hide: set[tup
 
         src = MongoSource.connect(source.database)
         try:
-            tables = mongodb.profile_database(src.db, top_values, allowed)
+            tables = mongodb.profile_database(src.db, top_values, allowed, tagged)
         finally:
             src.close()
         likely, invariants = [], suggest.mongodb_invariants(tables)

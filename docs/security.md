@@ -43,7 +43,9 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
       uv run amigo admin settings --reveal-roles none       # nobody (the default)
 - **Source profiles hold no text values by default** ([profiling](profile.md)):
   counts, rates and lengths, plus the min and max of numbers and dates, which
-  are real values. An admin can turn on `profile-top-values`, which adds the
+  are real values. Nothing is computed from a tagged column: it holds its name
+  and type only, in the saved profile and in every API response, for any role.
+  An admin can turn on `profile-top-values`, which adds the
   most common values of low-cardinality columns, never for tagged columns or
   columns whose names look personal; the change is audited. Before a profile
   reaches a model, tagged columns are cut to name and type, for every

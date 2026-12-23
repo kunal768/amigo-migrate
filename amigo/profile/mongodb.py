@@ -29,6 +29,7 @@ class _Path:
 
     def __init__(self):
         self.present = 0
+        self.sensitive = False
         self.types: Counter = Counter()
         self.number_min = self.number_max = None
         self.date_min = self.date_max = None
@@ -38,10 +39,13 @@ class _Path:
         self.hashes: set[str] = set()
         self.values: Counter = Counter()  # only when top values are on, and only while low-cardinality
 
-    def add(self, v: Any, keep_values: bool) -> None:
+    def add(self, v: Any, keep_values: bool, sensitive: bool = False) -> None:
         self.present += 1
         kind = _kind(v)
         self.types[kind] += 1
+        self.sensitive = sensitive
+        if sensitive:  # a tagged path: its type only, nothing computed from its values
+            return
         if kind in ("int", "double"):
             self.number_min = v if self.number_min is None else min(self.number_min, v)
             self.number_max = v if self.number_max is None else max(self.number_max, v)
@@ -71,6 +75,8 @@ class _Path:
             self.values.clear()
 
     def summary(self, documents: int, top_values: bool) -> dict:
+        if self.sensitive:
+            return {"types": dict(sorted(self.types.items())), "sensitive": True}
         out: dict[str, Any] = {"present": self.present, "missing_rate": None,
                                "types": dict(sorted(self.types.items()))}
         out["null_rate"] = round(self.types.get("null", 0) / self.present, 4) if self.present else 0.0
@@ -97,35 +103,39 @@ def _iso(d: dt.datetime) -> str:
     return d.astimezone(dt.UTC).isoformat().replace("+00:00", "Z")
 
 
-def _walk(value: Any, prefix: str, paths: dict[str, _Path], keep_values, seen: set[str]) -> None:
+def _walk(value: Any, prefix: str, paths: dict[str, _Path], keep_values, seen: set[str],
+          tagged=lambda path: False) -> None:
     if isinstance(value, dict):
         for k, v in value.items():
             path = f"{prefix}.{k}" if prefix else str(k)
-            _add(path, v, paths, keep_values, seen)
-            _walk(v, path, paths, keep_values, seen)
+            _add(path, v, paths, keep_values, seen, tagged)
+            _walk(v, path, paths, keep_values, seen, tagged)
     elif isinstance(value, list):
         for v in value:
-            _add(f"{prefix}[]", v, paths, keep_values, seen)
-            _walk(v, f"{prefix}[]", paths, keep_values, seen)
+            _add(f"{prefix}[]", v, paths, keep_values, seen, tagged)
+            _walk(v, f"{prefix}[]", paths, keep_values, seen, tagged)
 
 
-def _add(path, v, paths, keep_values, seen) -> None:
-    paths.setdefault(path, _Path()).add(v, keep_values(path))
+def _add(path, v, paths, keep_values, seen, tagged=lambda path: False) -> None:
+    secret = tagged(path)
+    paths.setdefault(path, _Path()).add(v, keep_values(path) and not secret, sensitive=secret)
     seen.add(path)
 
 
-def profile_database(db, top_values: bool = False, allowed=lambda collection, path: True) -> list[dict]:
+def profile_database(db, top_values: bool = False, allowed=lambda collection, path: True,
+                     tagged=lambda collection, path: False) -> list[dict]:
     """One entry per collection of `db` (a pymongo Database). `allowed(collection, path)`: may that path
-    get top values."""
+    get top values. `tagged(collection, path)`: the contract marks it (or a path above it) sensitive, so
+    it gets its types only: no value stats are computed for it."""
     out = []
     for name in sorted(db.list_collection_names()):
         if name.startswith("system."):
             continue
-        out.append(_profile_collection(db[name], top_values, allowed))
+        out.append(_profile_collection(db[name], top_values, allowed, tagged))
     return out
 
 
-def _profile_collection(coll, top_values: bool, allowed) -> dict:
+def _profile_collection(coll, top_values: bool, allowed, tagged=lambda collection, path: False) -> dict:
     count = coll.count_documents({})
     sampled = count > SAMPLE_ABOVE
     docs = (coll.aggregate([{"$sample": {"size": SAMPLE_DOCUMENTS}}], batchSize=BATCH) if sampled
@@ -141,12 +151,12 @@ def _profile_collection(coll, top_values: bool, allowed) -> dict:
         documents += 1
         id_types[_kind(doc.get("_id"))] += 1
         seen: set[str] = set()
-        _walk(doc, "", paths, keep, seen)
+        _walk(doc, "", paths, keep, seen, lambda path: tagged(coll.name, path))
         document_paths.update(seen)
     fields = {}
     for path in sorted(paths):
         summary = paths[path].summary(documents, top_values)
-        if "[]" not in path:
+        if "[]" not in path and not summary.get("sensitive"):
             summary["missing_rate"] = round(1 - document_paths[path] / documents, 4) if documents else 0.0
         fields[path] = summary
     ids = paths.get("_id")

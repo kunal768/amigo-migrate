@@ -369,6 +369,25 @@ def test_mongodb_tagged_and_personal_paths_are_stripped(shop):
     assert "min" in f["items[].qty"]  # other paths keep their stats
 
 
+def test_nothing_is_computed_from_a_tagged_column_or_path(demo, shop):
+    """A tagged column gets its name and type only (Postgres), a tagged path its types only (MongoDB, and
+    every path under it): no min, max, counts, lengths or shapes, whatever the endpoint."""
+    from amigo.engine.connections import connect_source
+    from amigo.profile import mongodb, postgres
+
+    with connect_source() as conn:
+        found = postgres.profile_schemas(conn, ["legacy"], tagged=lambda t, c: (t, c) == ("legacy.orders", "placed_at"))
+    placed = column(tables({"tables": found})["legacy.orders"], "placed_at")
+    assert set(placed) <= {"name", "type", "nullable", "sensitive"} and placed["sensitive"] is True
+    assert "min" in column(tables({"tables": found})["legacy.orders"], "id")  # untagged columns keep theirs
+    db = shop
+    found = mongodb.profile_database(db, tagged=lambda c, p: profile.is_tagged({(c, "items")}, c, p))
+    fields = {p: f for coll in found for p, f in coll["fields"].items()}
+    tagged = {p: f for p, f in fields.items() if p == "items" or p.startswith(("items.", "items[]"))}
+    assert tagged and all(set(f) == {"types", "sensitive"} for f in tagged.values())
+    assert any("min" in f or "length" in f for p, f in fields.items() if p not in tagged)
+
+
 def test_build_profile_reads_mongodb_through_the_read_only_connector(shop, monkeypatch):
     from amigo.connectors.mongodb import MongoSource
 

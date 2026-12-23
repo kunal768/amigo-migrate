@@ -767,6 +767,21 @@ def create_app(
 
     profiles_dir = configs_dir.parent / "profiles"
 
+    def every_tag() -> set[tuple[str, str]]:
+        """The tagged source columns of every contract in configs/, drafts included (a drafted tag counts
+        from the moment the draft exists). A config that doesn't load adds none."""
+        from amigo import profile
+
+        hide: set[tuple[str, str]] = set()
+        for path in sorted(configs_dir.glob("*.toml")):
+            if path.stem == "models":
+                continue
+            try:
+                hide |= profile.hidden_columns(load_config(path))
+            except (ValueError, OSError):
+                continue
+        return hide
+
     @app.post("/api/profile")
     def create_profile(body: ProfileBody, ctx=Depends(require("operate"))):
         """Profile the source through its read-only login, save it with the project, and return it. No raw
@@ -801,7 +816,7 @@ def create_app(
         profile.save(result, profiles_dir)
         audit(who, role, "profiled", profile=result["name"], raw_values=result["raw_values"],
               tables=len(result["tables"]))
-        return result
+        return profile.without_tagged(result, profile.hidden_columns(cfg) | every_tag())
 
     @app.get("/api/profile")
     def get_profile(name: str | None = None, _=Depends(require("read"))):
@@ -814,7 +829,9 @@ def create_app(
             raise HTTPException(400, str(exc)) from None
         if found is None:
             raise HTTPException(404, "no profile yet: POST /api/profile or amigo profile")
-        return {"profile": found, "saved": profile.saved(profiles_dir)}
+        # Cut tagged columns with every contract's tags as they are now, drafts included: a column tagged
+        # after the profile was saved shows its name and type only, like one tagged before.
+        return {"profile": profile.without_tagged(found, every_tag()), "saved": profile.saved(profiles_dir)}
 
     @app.post("/api/drafts")
     def create_draft(body: DraftBody, ctx=Depends(require("operate"))):

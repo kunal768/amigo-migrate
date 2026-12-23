@@ -883,3 +883,27 @@ model with HTTP 400 and accepts `seed`, so its result files record temperature a
 - **Not done (user's decision, wrapping up for 0.3.0):** the free-tier models, the rest of llama, and the
   clean-clone rerun. Listed as next steps in `bench/README.md`. The M7 gate's "at least six models" is
   not met: three models ran, one of them hosted.
+
+### Release 0.3.0: security review (2026-12-23)
+
+- **Fixed: the target DDL allow-list could be bypassed** with an `E'\''` string, and the engine ran each
+  DDL file's text as one query. Now parsed with pglast and run one statement at a time over the extended
+  protocol, on every path; invariant and bench comparison queries too. Tests in
+  `tests/test_target_ddl.py` and `tests/test_one_statement.py`.
+- **Fixed: profiles held the min and max of tagged number and date columns,** and `GET /api/profile`
+  returned them to any role. The profiler now computes nothing from a tagged column, and the profile
+  endpoints cut tagged columns from older saved profiles. Test:
+  `tests/test_api.py::test_no_profile_response_holds_a_value_of_a_tagged_column`.
+
+### Next steps
+
+- **Tagged-column detection gap** (from the 0.3.0 security review, judged not exploitable: only a trusted
+  contract author can cause it). `amigo/profile/__init__.py: hidden_columns` and the drafter's
+  `_source_columns` find a tagged column's source columns with `\bs\.(\w+)`. That misses a quoted
+  identifier (`s."Company"`) and attributes a column read through a subquery to the wrong table, so
+  such a column's stats are treated as untagged (and reach an endpoint not marked `internal` when its
+  name doesn't look personal). Fix: match quoted identifiers, and fail closed on an expression the
+  pattern can't resolve (hide every column it names), with a test for both shapes.
+- MigrationBench: the free-tier models, the rest of llama3.1:8b, the clean-clone rerun, more hosted
+  models (see `bench/README.md`).
+

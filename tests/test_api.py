@@ -411,6 +411,48 @@ def test_no_raw_tagged_value_appears_in_any_api_response(env, target):
     assert re.search(r"\[\d+ chars: ", chunks), "tagged values should appear as descriptions"
 
 
+TAGGED_LATER = [("customers", "created_at", "legacy.customers"), ("orders", "placed_at", "legacy.orders"),
+                ("orders", "customer_id", "legacy.orders")]
+STRIPPED_KEYS = {"name", "type", "nullable", "sensitive"}
+
+
+def test_no_profile_response_holds_a_value_of_a_tagged_column(env):
+    """CLAUDE.md: no API response, for any role, holds a raw value of a tagged column. A profile keeps the
+    min and max of number and date columns, so a tagged date or number would leak through it: the profiler
+    computes nothing from a tagged column, and the profile endpoints cut one tagged after the profile was
+    saved."""
+    def entries(p, wanted):
+        by_table = {t["name"]: t for t in p["tables"]}
+        return [next(c for c in by_table[src]["columns"] if c["name"] == col) for _, col, src in wanted]
+
+    with psycopg.connect(settings.source_dsn()) as conn:  # the raw values, read straight from the source
+        raw = {v for _, col, src in TAGGED_LATER[:2]
+               for v in conn.execute(f"SELECT min({col})::text, max({col})::text FROM {src}").fetchone()}
+    assert len(raw) >= 3  # the two columns can share a min or max
+    # Before the tags: the profile does hold those values (so the checks below can see a leak).
+    saved = env.client.post("/api/profile", json={"config": "demo"}, headers=env.as_("oscar"))
+    assert saved.status_code == 200, saved.text
+    assert all(v in saved.text for v in raw)
+    for table, column, _ in TAGGED_LATER:
+        r = env.client.put("/api/admin/column-tags", headers=env.as_("ada"),
+                           json={"config": "demo", "table": table, "column": column, "sensitive": True})
+        assert r.status_code == 200, r.text
+    # The profile saved before the tags, as every role sees it.
+    for user in USERS:
+        r = env.client.get("/api/profile", headers=env.as_(user))
+        assert r.status_code == 200, r.text
+        assert not [v for v in raw if v in r.text], user
+        assert all(set(c) <= STRIPPED_KEYS and c["sensitive"] for c in entries(r.json()["profile"], TAGGED_LATER))
+    # A new profile: nothing is computed from the tagged columns, in the response or the saved file.
+    for user in ("oscar", "solo"):  # the roles that may profile
+        r = env.client.post("/api/profile", json={"config": "demo"}, headers=env.as_(user))
+        assert r.status_code == 200, r.text
+        assert not [v for v in raw if v in r.text], user
+        assert all(set(c) <= STRIPPED_KEYS for c in entries(r.json(), TAGGED_LATER))
+    on_disk = (env.configs.parent / "profiles" / "postgres-legacy.json").read_text()
+    assert not [v for v in raw if v in on_disk]
+
+
 def test_people_see_config_names_in_errors_but_not_values_that_look_like_names(cfg):
     from amigo.api import visibility
     assert visibility.sql_error(cfg, 'column "email" of relation "customers" does not exist LINE 2: x') == \

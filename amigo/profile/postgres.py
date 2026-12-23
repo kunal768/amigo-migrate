@@ -62,17 +62,20 @@ N_DISTINCT = "SELECT attname, n_distinct FROM pg_stats WHERE schemaname = %s AND
 
 
 def profile_schemas(conn: psycopg.Connection, schemas: list[str], top_values: bool = False,
-                    allowed=lambda table, column: True) -> list[dict]:
-    """One entry per table. `allowed(table, column)`: may that column get top values."""
+                    allowed=lambda table, column: True, tagged=lambda table, column: False) -> list[dict]:
+    """One entry per table. `allowed(table, column)`: may that column get top values. `tagged(table,
+    column)`: the contract marks it sensitive, so it gets its name and type only: no value stats are
+    computed for it at all."""
     tables = []
     for schema, name, oid, estimate, partitioned in conn.execute(TABLES, (schemas,)).fetchall():
         if partitioned:
             estimate = conn.execute(PARTITION_ESTIMATE, (oid,)).fetchone()[0]
-        tables.append(_profile_table(conn, schema, name, oid, estimate, top_values, allowed))
+        tables.append(_profile_table(conn, schema, name, oid, estimate, top_values, allowed, tagged))
     return tables
 
 
-def _profile_table(conn, schema: str, name: str, oid: int, estimate: int, top_values: bool, allowed) -> dict:
+def _profile_table(conn, schema: str, name: str, oid: int, estimate: int, top_values: bool, allowed,
+                   tagged=lambda table, column: False) -> dict:
     qualified = f"{schema}.{name}"
     ident = sql.Identifier(schema, name)
     columns = [{"name": c, "type": typ, "nullable": nullable, "_base": base, "_enum": enum, "_array": array,
@@ -86,10 +89,14 @@ def _profile_table(conn, schema: str, name: str, oid: int, estimate: int, top_va
     sampled = row_count > SAMPLE_ABOVE
     source = _sample(ident, row_count) if sampled else ident
 
-    stats = _column_stats(conn, source, columns)
+    secret = {c["name"] for c in columns if tagged(qualified, c["name"])}
+    stats = _column_stats(conn, source, [c for c in columns if c["name"] not in secret])
     sample_rows = stats.pop("_rows")
     n_distinct = dict(conn.execute(N_DISTINCT, (schema, name)).fetchall()) if sampled else {}
     for col in columns:
+        if col["name"] in secret:
+            col["sensitive"] = True  # name, type and nullable only: nothing was computed from its values
+            continue
         _finish_column(col, stats[col["name"]], sample_rows, row_count, sampled, n_distinct.get(col["name"]))
 
     entry: dict[str, Any] = {
@@ -108,7 +115,7 @@ def _profile_table(conn, schema: str, name: str, oid: int, estimate: int, top_va
     entry["key_candidates"] = _key_candidates(conn, ident, entry)
     if top_values:
         for col in columns:
-            if col.get("low_cardinality") and allowed(qualified, col["name"]):
+            if col.get("low_cardinality") and allowed(qualified, col["name"]) and col["name"] not in secret:
                 col["top_values"] = _top_values(conn, source, col["name"])
     for col in columns:
         for private in [k for k in col if k.startswith("_")]:
@@ -184,7 +191,7 @@ def _key_candidates(conn, ident, entry: dict) -> list[str]:
     """Single integer, uuid or key-named text columns with no NULL and no repeat (a unique last_name is
     not a key). On a sampled table, the first three such columns are checked against the whole table."""
     rows = entry["sample_rows"] or entry["row_count"]
-    keyish = [c for c in entry["columns"] if c["null_rate"] == 0 and (
+    keyish = [c for c in entry["columns"] if c.get("null_rate") == 0 and (
         c["_base"] in INTEGER or c["_base"] == "uuid" or (c["_base"] in TEXT and KEY_NAME.search(c["name"])))]
     seen = [c for c in keyish if rows and c["distinct"] >= rows and not c.get("distinct_estimated")]
     if entry["sampled"]:
@@ -236,7 +243,7 @@ def likely_foreign_keys(conn: psycopg.Connection, tables: list[dict]) -> list[di
         own_key = keys.get(child["name"])
         for col in child["columns"]:
             name = col["name"]
-            if name == own_key or not re.search(r"_?id$", name, re.IGNORECASE) or col["null_rate"] == 1:
+            if name == own_key or not re.search(r"_?id$", name, re.IGNORECASE) or col.get("null_rate", 1) == 1:
                 continue
             for parent, pkey in keys.items():
                 if parent == child["name"] or (name, parent) in declared:
