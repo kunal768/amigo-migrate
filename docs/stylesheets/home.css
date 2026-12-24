@@ -1,0 +1,32 @@
+/* The landing page (docs/index.md): a centred hero and a caption under the recording. */
+.amigo-hero {
+  text-align: center;
+  max-width: 46rem;
+  margin: 1.5rem auto 2rem;
+}
+.amigo-hero h1 {
+  font-size: 2.4rem;
+  font-weight: 700;
+  line-height: 1.2;
+  margin-bottom: 1rem;
+  color: var(--md-default-fg-color);
+}
+.amigo-hero p {
+  font-size: 1.05rem;
+}
+.amigo-hero .md-button {
+  margin: 0.25rem;
+}
+.amigo-hero pre {
+  display: inline-block;
+  text-align: left;
+  margin-top: 1rem;
+}
+.amigo-caption {
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--md-default-fg-color--light);
+}
+@media screen and (max-width: 44.9375em) {
+  .amigo-hero h1 { font-size: 1.7rem; }
+}

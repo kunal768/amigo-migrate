@@ -1,7 +1,8 @@
 # The docs site: docs/ as a website. Build it with `make docs-build`, or preview it with
 # `make docs` (http://127.0.0.1:8001). CI builds it with --strict so broken links fail.
 site_name: Amigo
-site_description: Chunked, verified, AI-written data migrations.
+site_description: Verified data migrations, drafted by AI and approved by people.
+site_url: https://kunal768.github.io/amigo-migrate/
 repo_url: https://github.com/kunal768/amigo-migrate
 repo_name: kunal768/amigo-migrate
 edit_uri: edit/main/docs/
@@ -22,16 +23,26 @@ theme:
       primary: indigo
       toggle: { icon: material/weather-sunny, name: Switch to light mode }
   features:
+    - navigation.tabs
     - navigation.sections
     - navigation.top
     - content.code.copy
     - search.suggest
 
+extra_css:
+  - stylesheets/home.css
+
 markdown_extensions:
   - admonition
+  - attr_list
+  - md_in_html
   - tables
   - toc: { permalink: true }
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
 
 hooks:
   - scripts/mkdocs_hooks.py
